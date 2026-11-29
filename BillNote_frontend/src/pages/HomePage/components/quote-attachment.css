@@ -1,0 +1,17 @@
+/* Compact quote capsule styles live alongside .assistant-quote in reading-assistant.css. */
+.assistant-quote-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  color: var(--surface-subtle);
+  transition: background-color 140ms var(--ease-apple), color 140ms var(--ease-apple), transform 140ms var(--ease-spring);
+}
+.assistant-quote-remove:hover {
+  background: color-mix(in srgb, var(--surface-text) 10%, transparent);
+  color: var(--text-emphasis);
+}
+.assistant-quote-remove:active { transform: scale(0.9); }

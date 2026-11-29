@@ -1,0 +1,243 @@
+/* Accent is a preference; surfaces and control states have separate roles. */
+:root[data-accent="blue"] {
+  --accent-light-value:#1a62d6; --accent-dark-value:#6cb6ff;
+  --reading-accent-light:#1a62d6; --reading-accent-dark:#6cb6ff;
+  --reading-spot-light:#1a62d6; --reading-spot-dark:#2563eb;
+}
+:root[data-accent="slate"] {
+  --accent-light-value:#1f2328; --accent-dark-value:#f0f3f6;
+  --reading-accent-light:#0066dc; --reading-accent-dark:#58a6ff;
+  --reading-spot-light:#0066dc; --reading-spot-dark:#1f6feb;
+}
+:root[data-accent="indigo"] {
+  --accent-light-value:#5058b8; --accent-dark-value:#acb2ff;
+  --reading-accent-light:#5058b8; --reading-accent-dark:#acb2ff;
+  --reading-spot-light:#5058b8; --reading-spot-dark:#5058b8;
+}
+:root[data-accent="custom"] {
+  --accent-light-value:var(--custom-accent-light,#1a62d6); --accent-dark-value:var(--custom-accent-dark,#6cb6ff);
+  --reading-accent-light:var(--custom-accent-light,#1a62d6); --reading-accent-dark:var(--custom-accent-dark,#6cb6ff);
+  --reading-spot-light:var(--custom-accent-light,#1a62d6); --reading-spot-dark:var(--custom-accent-light,#1a62d6);
+}
+:root[data-accent="violet"] {
+  --accent-light-value:#6344d4; --accent-dark-value:#b49bff;
+  --reading-accent-light:#6344d4; --reading-accent-dark:#b49bff;
+  --reading-spot-light:#6344d4; --reading-spot-dark:#6d4aff;
+}
+:root[data-accent="green"] {
+  --accent-light-value:#1b7f4b; --accent-dark-value:#5cd68d;
+  --reading-accent-light:#1b7f4b; --reading-accent-dark:#5cd68d;
+  --reading-spot-light:#1b7f4b; --reading-spot-dark:#1f8f54;
+}
+:root[data-accent="teal"] {
+  --accent-light-value:#0d7480; --accent-dark-value:#56d4dd;
+  --reading-accent-light:#0d7480; --reading-accent-dark:#56d4dd;
+  --reading-spot-light:#0d7480; --reading-spot-dark:#0e8a96;
+}
+:root[data-accent="orange"] {
+  --accent-light-value:#c2500a; --accent-dark-value:#ff9f43;
+  --reading-accent-light:#c2500a; --reading-accent-dark:#ff9f43;
+  --reading-spot-light:#c2500a; --reading-spot-dark:#d95d0f;
+}
+:root[data-accent="rose"] {
+  --accent-light-value:#d12f5d; --accent-dark-value:#ff7aa2;
+  --reading-accent-light:#d12f5d; --reading-accent-dark:#ff7aa2;
+  --reading-spot-light:#d12f5d; --reading-spot-dark:#e03666;
+}
+
+html[data-accent] {
+  color-scheme:light;
+  --primary:var(--accent-light-value);
+  --primary-foreground:#ffffff;
+  --reading-accent:var(--reading-accent-light);
+  --reading-spot:var(--reading-spot-light);
+  --primary-light:color-mix(in srgb,var(--primary) 10%,var(--surface-page));
+  --surface-page:#ffffff;
+  --surface-shell:#f4f4f6;
+  --surface-panel:#f7f7f9;
+  --surface-raised:#ffffff;
+  --surface-input:#eff0f3;
+  --surface-hover:#eaecf0;
+  --surface-selected:color-mix(in srgb,var(--primary) 8%,#ffffff);
+  --surface-border:rgba(15,23,42,0.09);
+  --surface-border-strong:rgba(15,23,42,0.18);
+  --surface-hairline:rgba(15,23,42,0.06);
+  --surface-text:#1f2329;
+  --surface-description:#5c6370;
+  --surface-subtle:#5e6673;
+  --surface-user-message:color-mix(in srgb,var(--primary) 7%,#f3f4f7);
+  --surface-user-border:rgba(15,23,42,0.07);
+  --text-emphasis:#111318;
+  --control-active:var(--primary);
+  --control-active-foreground:var(--primary-foreground);
+  --action-primary-bg:var(--primary);
+  --action-primary-fg:var(--primary-foreground);
+  --control-off:#d2d5dc;
+  --control-thumb:#ffffff;
+  --control-off-thumb:#ffffff;
+  --focus-ring:var(--primary);
+  --surface-shadow:0 8px 28px rgba(15,23,42,0.06);
+  --canvas-shadow:0 1px 3px rgba(15,23,42,0.04),0 12px 32px -12px rgba(15,23,42,0.07);
+  --dialog-surface:linear-gradient(155deg,rgba(255,255,255,0.74),rgba(248,250,253,0.62));
+  --glass-bg:linear-gradient(155deg,rgba(255,255,255,0.60),rgba(248,250,253,0.48));
+  --glass-bg-strong:linear-gradient(155deg,rgba(255,255,255,0.68),rgba(248,250,253,0.56));
+  --glass-blur:blur(16px) saturate(190%);
+  --glass-border:0.75px solid rgba(15,23,42,0.11);
+  --glass-highlight:inset 0 1px 0 rgba(255,255,255,0.78),inset 0 -0.5px 0 rgba(15,23,42,0.04);
+  --glass-shadow:0 16px 42px -12px rgba(15,23,42,0.15),0 4px 12px -2px rgba(15,23,42,0.06);
+  --ease-apple:cubic-bezier(0.22,1,0.36,1);
+  --ease-spring:cubic-bezier(0.32,0.72,0,1);
+  --ease-exit:cubic-bezier(0.32,0,0.2,1);
+}
+html.dark[data-accent] {
+  color-scheme:dark;
+  --primary:var(--accent-dark-value);
+  --primary-foreground:#141518;
+  --reading-accent:var(--reading-accent-dark);
+  --reading-spot:var(--reading-spot-dark);
+  --surface-page:#191a1d;
+  --surface-shell:#131416;
+  --surface-panel:#1f2125;
+  --surface-raised:#26282e;
+  --surface-input:#222429;
+  --surface-hover:#2c2f36;
+  --surface-selected:color-mix(in srgb,var(--primary) 15%,#23252a);
+  --surface-border:rgba(255,255,255,0.09);
+  --surface-border-strong:rgba(255,255,255,0.18);
+  --surface-hairline:rgba(255,255,255,0.06);
+  --surface-text:#eceef2;
+  --surface-description:#a3a9b5;
+  --surface-subtle:#969daa;
+  --surface-user-message:color-mix(in srgb,var(--primary) 11%,#26282e);
+  --surface-user-border:rgba(255,255,255,0.08);
+  --text-emphasis:#ffffff;
+  --control-off:#464a54;
+  --control-thumb:#16181c;
+  --control-off-thumb:#d2d6df;
+  --surface-shadow:0 14px 36px rgba(0,0,0,0.34);
+  --canvas-shadow:inset 0 1px 0 rgba(255,255,255,0.04),0 16px 40px -14px rgba(0,0,0,0.48);
+  --dialog-surface:linear-gradient(155deg,rgba(44,46,54,0.76),rgba(26,28,34,0.66));
+  --glass-bg:linear-gradient(155deg,rgba(44,46,52,0.62),rgba(28,30,35,0.52));
+  --glass-bg-strong:linear-gradient(155deg,rgba(46,48,55,0.70),rgba(28,30,35,0.60));
+  --glass-blur:blur(16px) saturate(190%);
+  --glass-border:0.75px solid rgba(255,255,255,0.14);
+  --glass-highlight:inset 0 1px 0 rgba(255,255,255,0.22),inset 0 -0.5px 0 rgba(0,0,0,0.32);
+  --glass-shadow:0 20px 50px -12px rgba(0,0,0,0.58),0 6px 18px rgba(0,0,0,0.28);
+}
+/* Codex uses a distinct active-control color, even in a monochrome theme. */
+html[data-accent="slate"] { --control-active:#0066dc; --control-active-foreground:#fff; --control-thumb:#fff; --focus-ring:#0066dc; --action-primary-bg:#1f2328; --action-primary-fg:#fff; }
+html.dark[data-accent="slate"] { --primary-light:#2a2a2a; --control-active:#388bfd; --control-thumb:#fff; --focus-ring:#58a6ff; --action-primary-bg:#dedede; --action-primary-fg:#181818; }
+
+/* Apply the same semantic palette to routes and portals. */
+html[data-accent], html[data-accent] :is(.workspace,.settings-shell) {
+  --background:var(--surface-page); --foreground:var(--surface-text);
+  --card:var(--surface-panel); --card-foreground:var(--surface-text);
+  --popover:var(--surface-raised); --popover-foreground:var(--surface-text);
+  --muted:var(--surface-input); --muted-foreground:var(--surface-description);
+  --border:var(--surface-border); --input:var(--surface-border-strong);
+  --accent:var(--surface-hover); --accent-foreground:var(--surface-text);
+  --secondary:var(--surface-input); --secondary-foreground:var(--surface-text);
+  --ring:var(--focus-ring);
+  --sidebar:var(--surface-shell); --sidebar-foreground:var(--surface-text);
+  --sidebar-primary:var(--primary); --sidebar-primary-foreground:var(--primary-foreground);
+  --sidebar-accent:var(--surface-selected); --sidebar-accent-foreground:var(--text-emphasis);
+  --sidebar-border:var(--surface-border); --sidebar-ring:var(--focus-ring);
+}
+html[data-accent] {
+  --surface-canvas-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 0 0 1px color-mix(in srgb, var(--surface-border) 62%, transparent), 0 1px 3px rgba(15, 23, 42, 0.04), 0 12px 32px -12px rgba(15, 23, 42, 0.07);
+  --storage-cat-media: #2f9e44;
+  --storage-cat-notes: #2563eb;
+  --storage-cat-shots: #9333ea;
+  --storage-cat-vector: #ca8a04;
+  --storage-cat-db: #0d9488;
+}
+html.dark[data-accent] {
+  --surface-canvas-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), inset 0 0 0 1px rgba(255, 255, 255, 0.055), 0 16px 40px -14px rgba(0, 0, 0, 0.45);
+  --storage-cat-media: #3fb950;
+  --storage-cat-notes: #4d8eff;
+  --storage-cat-shots: #b374e0;
+  --storage-cat-vector: #d8bd4c;
+  --storage-cat-db: #2dd4bf;
+}
+html[data-accent] :is(.workspace,.workspace-rail,.settings-shell,.settings-rail) { background:var(--surface-shell); }
+html[data-accent] :is(.workspace-composer,.settings-card) { background:var(--surface-panel); }
+html[data-accent] :is(.settings-provider-item.is-active,.settings-rail-icon.is-active) {
+  background:var(--surface-selected); color:var(--text-emphasis); box-shadow:none;
+}
+html[data-accent] .settings-button.is-primary { background:var(--action-primary-bg); border-color:transparent; color:var(--action-primary-fg); }
+html[data-accent] :is(input,textarea)::placeholder { color:var(--surface-subtle); opacity:1; }
+html[data-accent] :is(input:not([type=checkbox]):not([type=radio]),textarea,[contenteditable=true]):focus { color:var(--text-emphasis); }
+html[data-accent] :is(
+  .startup-title,.workspace-compose-heading h1,.workspace-empty h1,
+  .settings-page h1,.settings-page-header h1,.settings-categories h1,.onboarding-card h1,
+  .organizer-title,.organizer-welcome h1,.reading-chat-header strong,
+  [data-slot=dialog-title],[data-slot=alert-dialog-title]
+) { color:var(--text-emphasis); }
+html[data-accent] :is(.workspace,.settings-shell) :is(button,a,summary,input,textarea):focus-visible { outline-color:var(--focus-ring); }
+
+/* Switches remain readable when the preferred accent is white. */
+html[data-accent] [data-slot=switch] { background:var(--control-off); box-shadow:none; }
+html[data-accent] [data-slot=switch][data-state=checked] { background:var(--control-active); }
+html[data-accent] [data-slot=switch-thumb] { background:var(--control-off-thumb); box-shadow:0 1px 3px #0003; }
+html[data-accent] [data-slot=switch-thumb][data-state=checked] { background:var(--control-thumb); }
+html[data-accent] [data-slot=checkbox][data-state=checked] { background:var(--control-active); border-color:var(--control-active); color:var(--control-active-foreground); }
+html[data-accent] [data-slot=button][data-variant=default], html[data-accent] [data-slot=button].bg-primary { background:var(--action-primary-bg); color:var(--action-primary-fg); }
+
+/* Reading surfaces use neutral fills, with accent reserved for links/emphasis. */
+html[data-accent] .markdown-body a:not(.origin-link a) { color:var(--primary); }
+html[data-accent] .markdown-body .origin-link a { background:var(--primary-light); color:var(--primary); }
+html[data-accent] :is(.reader-body .markdown-body,.mindmap-reader .markmap-foreign) :is(strong,b) { color:var(--primary); }
+html[data-accent] :is(.reader-body .markdown-body,.mindmap-reader .markmap-foreign) :is(strong,b) code { color:inherit; }
+html[data-accent] :is(.reader-body .markdown-body,.mindmap-reader .markmap-foreign) mark { color:var(--primary); background:var(--primary-light); border-radius:3px; padding-inline:.15em; }
+html[data-accent] :is(.reader-body .markdown-body,.mindmap-reader .markmap-foreign) code:not(pre code) {
+  color:var(--foreground); background:var(--surface-input); border-radius:4px; box-shadow:inset 0 0 0 1px var(--surface-border); padding-inline:.2em;
+}
+html[data-accent] ::selection { background:color-mix(in srgb,var(--primary) 22%,transparent); color:var(--text-emphasis); }
+html[data-accent] :is(input,textarea,[contenteditable=true]) { caret-color:var(--primary); }
+html[data-accent] :is(.workspace-topbar,.reader-tools) button[aria-pressed=true] { background:var(--surface-selected); color:var(--text-emphasis); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--primary) 20%,transparent); }
+html[data-accent] [data-slot=select-trigger]:not(:disabled) > svg { opacity:1; }
+html[data-accent] [data-slot=select-item]:is([data-highlighted],[data-state=checked]) svg { color:inherit; }
+html[data-accent] ::-webkit-scrollbar { width:8px; height:8px; }
+html[data-accent] ::-webkit-scrollbar-track { background:transparent; }
+html[data-accent] ::-webkit-scrollbar-corner { background:transparent; }
+html[data-accent] ::-webkit-scrollbar-button { display:none; width:0; height:0; }
+html[data-accent] ::-webkit-scrollbar-thumb { background:color-mix(in srgb,var(--surface-text) 16%,transparent); border:2px solid transparent; background-clip:padding-box; border-radius:999px; }
+html[data-accent] ::-webkit-scrollbar-thumb:hover { background-color:color-mix(in srgb,var(--surface-text) 30%,transparent); }
+
+/* Radial View Transitions for light/dark theme switching (expand on dark, contract on light). */
+/* Only freeze the small rail controls during capture instead of invalidating the entire DOM tree with '*'. */
+html[data-theme-transition] :is(.workspace-rail .workspace-icon, .workspace-theme-thumb, .workspace-theme-btn) {
+  transition: none !important;
+}
+html[data-theme-transition]::view-transition-group(root) {
+  animation: none;
+}
+html[data-theme-transition]::view-transition-old(root),
+html[data-theme-transition]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+html[data-theme-transition="to-dark"]::view-transition-old(root) {
+  z-index: 1;
+}
+html[data-theme-transition="to-dark"]::view-transition-new(root) {
+  z-index: 9999;
+}
+html[data-theme-transition="to-light"]::view-transition-old(root) {
+  z-index: 9999;
+}
+html[data-theme-transition="to-light"]::view-transition-new(root) {
+  z-index: 1;
+}
+html[data-reduced-motion="true"]::view-transition-group(*),
+html[data-reduced-motion="true"]::view-transition-old(*),
+html[data-reduced-motion="true"]::view-transition-new(*) {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}

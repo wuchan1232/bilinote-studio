@@ -1,0 +1,4 @@
+.assistant-web-control { display:flex;align-items:center;gap:4px;flex-wrap:wrap; }
+.assistant-web-control button:disabled { opacity:.45;cursor:not-allowed; }
+.assistant-web-control .assistant-web-mode { width:auto;max-width:150px;min-height:26px;padding:4px 6px;font-size:11px; }
+.assistant-web-error { font-size:11px; }
