@@ -2,9 +2,11 @@
 
 ## 当前活跃预览
 
-- 无（`0.4.2` 正式版实装与公开发布验收已完成，所有历史开发与隔离测试预览服务均已按任务 ID 与 PID 精确停止释放）。
+- 无（`0.4.2` 前端性能与交互优化 T1~T6 桌面端原子热更新实装与启动验收已完成，所有历史开发与隔离测试预览服务均已按任务 ID 与 PID 精确停止释放）。
 
 ## 已停止历史预览
+
+- **`127.0.0.1:21483/ui-preview.html`**（`task-383`，纯前端模拟预览 `pnpm dev:warm`，未启后端、未触碰正式版 `8483`）：用户人工体验验收 `0.4.2` 前端性能与交互优化（T1~T6）完成后，已于 2026-12-01 按任务 ID 停止释放，不再可访问。
 
 - **`127.0.0.1:21483/ui-preview.html`**（`task-360`，纯前端模拟预览 `pnpm dev:warm`，未启后端、未触碰正式版 `8483`）：`0.4.2` 前端性能与交互优化（T6）探针实测完成后，已于 2026-12-01 按任务 ID 停止释放并核对 `21483` 端口空闲，不再可访问。
 - **`127.0.0.1:21483/ui-preview.html`**（`task-82`，纯前端模拟预览 `pnpm dev:warm`，未启后端、未触碰正式版 `8483`）：`0.4.2` 前端性能与交互优化（T1~T5）探针实测完成后，已于 2026-12-01 核对进程归属并停止释放，不再可访问。
@@ -26,8 +28,9 @@
 
 ## 正式安装环境
 
-- **正式安装**：`E:\AI-Tools\BiliNote` 经用户明确授权已于 2026-11-27 原子热更新实装至 **`0.4.2`**（`local-release-0.4.2`，桌面 `0.4.2` + 后端 `0.4.2` + 内置纯 Python BSD 许可 `pypdf 7.1.1`，默认 `127.0.0.1:8483`；通过 `cua-driver` `launch_app` 在用户主桌面 `WinSta0\Default` 拉起 `Start-BiliNote-Studio.cmd`，主窗口 `BiliNote Studio` 与单实例 IPC 窗均已确认可见，独立搜索服务 `BiliNote-Search` 未受影响，动态进程 PID 以实时系统查询为准）。已完成全量启动核验：`GET /api/sys_health`（`backend/ffmpeg/db` 全部 `ok`）、`GET /api/system/check-update` 返回 `current_version: "0.4.2"`、`_internal/build-info.json` 为 `"0.4.2"` 且 `pypdf_bundled: true`、**`14/14` 篇**既有笔记全部可读无损（含免费无损重排的历史异常版本 `94bce453`，原目录已先备份至 `.BiliNote-dev/local-release-0.4.2/note-repair-backup/`；实装阶段 3,195/3,195 受保护文件零变动，重排后仅目标 3 个文件更新、其余 3,192 个受保护文件 SHA256 零变动）、SQLite `PRAGMA integrity_check` 为 `ok`。
+- **正式安装**：`E:\AI-Tools\BiliNote` 当前运行 **`0.4.2`**（桌面端已于 2026-12-01 经用户明确授权通过 `local-release-0.4.2-fe-perf` 原子热更新实装前端性能与交互优化 `T1~T6`，仅更新 `app.exe` 与 `BiliNoteStudio.exe`，SHA256 `2393b73f412de87766bb8fbf3be9cad705cc61b8dd96ad357dd1b1b9516100c1`；后端 `0.4.2`、`_internal` 及启动器零变动，默认 `127.0.0.1:8483`；已通过 `cua-driver` `launch_app` 在主桌面 `WinSta0\Default` 拉起 `Start-BiliNote-Studio.cmd`，主窗口 `BiliNote Studio` 与单实例 IPC 窗均可见）。已完成启动后全量验真：`GET /api/sys_health`（`backend/ffmpeg/db` 全部 `ok`）、`_internal/build-info.json` 为 `"0.4.2"` 且 `pypdf_bundled: true`、全部 9 篇笔记与 8 个整理会话状态 100% 一致、1,357/1,357 受保护文件 SHA256 零变动、SQLite `PRAGMA integrity_check` 为 `ok`。
 - **回滚备份**：
-  - 本次 `0.4.1 → 0.4.2` 全量实装备份与一键回滚脚本：`e:\agy work\bilinote studio\.BiliNote-dev\local-release-0.4.2\backup`（及 `Rollback.ps1`、`note-repair-backup/`）。
+  - 本次 `0.4.2` 前端性能优化（T1~T6）桌面端备份与一键回滚脚本：`e:\agy work\bilinote studio\.BiliNote-dev\local-release-0.4.2-fe-perf\backup`（及 `Rollback.ps1`）。
+  - 历史 `0.4.1 → 0.4.2` 全量实装备份与一键回滚脚本：`e:\agy work\bilinote studio\.BiliNote-dev\local-release-0.4.2\backup`（及 `Rollback.ps1`、`note-repair-backup/`）。
   - 历史 `0.4.0 → 0.4.1` 与 `0.3.0 → 0.4.0` 实装备份留存：`e:\agy work\bilinote studio\.BiliNote-dev\local-release-0.4.1\backup` 与 `.BiliNote-dev\local-release-0.4.0\backup`。
 - 后续开发未经另行明确授权仍不得修改、停止、重启或覆盖 `E:\AI-Tools\BiliNote`。
