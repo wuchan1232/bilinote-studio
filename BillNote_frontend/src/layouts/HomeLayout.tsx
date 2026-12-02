@@ -2,6 +2,7 @@ import { type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, us
 import { Layers, SlidersHorizontal } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
 import { resolveSidebarTransition, type SidebarSnapshot } from '@/utils/sidebarTransition'
+import { freezeReaderWidth } from '@/utils/freezeReaderWidth'
 import { useDistillQueueStore } from '@/store/distillQueueStore'
 import WorkspaceRail from './WorkspaceRail'
 import { useWorkspaceShell } from './WorkspaceShellContext'
@@ -73,6 +74,13 @@ export default function HomeLayout({ NoteForm, ConfigureForm, Preview, History, 
   const [sidebarOverlaps, setSidebarOverlaps] = useState(false)
 
   const setExpanded = useCallback((open: boolean) => {
+    if (!creating && !sidebarOverlaps && open !== readingExpanded) {
+      freezeReaderWidth({
+        transitionEl: sidebarRef.current,
+        properties: ['width'],
+        fallbackMs: 370,
+      })
+    }
     setSidebarAnimated(true)
     if (open) window.dispatchEvent(new Event('bilinote-close-outline'))
     if (!open && sidebarRef.current?.contains(document.activeElement)) {
@@ -83,7 +91,7 @@ export default function HomeLayout({ NoteForm, ConfigureForm, Preview, History, 
       setReadingExpanded(open)
       try { localStorage.setItem('bilinote-reading-sidebar-v1', open ? 'open' : 'closed') } catch { /* Session state still works. */ }
     }
-  }, [creating])
+  }, [creating, readingExpanded, sidebarOverlaps])
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 760px)')

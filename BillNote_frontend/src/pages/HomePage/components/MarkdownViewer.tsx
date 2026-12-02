@@ -38,11 +38,11 @@ import { noteStyles } from '@/constant/note.ts'
 import { noteStyleLabel } from '@/utils/noteGeneration'
 import { MarkdownHeader } from '@/pages/HomePage/components/MarkdownHeader.tsx'
 import { scrollMotion } from '@/utils/motion'
+import { freezeReaderWidth } from '@/utils/freezeReaderWidth'
 import VideoBanner from '@/pages/HomePage/components/VideoBanner.tsx'
 import ReaderPane from '@/pages/HomePage/components/ReaderPane'
 import { rehypeNoteOutline, resolveChapter, scrollToChapter } from '@/utils/noteOutline'
 import ReadingSelection, { rehypeReadingBlocks, type SelectionAnnotationDraft } from './ReadingSelection'
-import RelatedNotesSection from './RelatedNotesSection'
 import type { AssistantAnnotationDraft } from './ChatPanel'
 import { useReadingAssistantStore, permanentSessionKey, type ReadingAttachment } from '@/store/readingAssistantStore'
 import { resolveStructuredNote, structuredNoteToMindmapMarkdown } from '@/types/structuredNote'
@@ -59,6 +59,7 @@ const GenerationDetailsDialog = lazy(() => import('./GenerationDetailsDialog'))
 const ChatPanel = lazy(() => import('@/pages/HomePage/components/ChatPanel.tsx'))
 const TranscriptViewer = lazy(() => import('@/pages/HomePage/components/transcriptViewer.tsx'))
 const SelectionAnnotationDialog = lazy(() => import('./SelectionAnnotationDialog'))
+const RelatedNotesSection = lazy(() => import('./RelatedNotesSection'))
 
 interface MarkdownViewerProps {
   status: 'idle' | 'loading' | 'success' | 'failed'
@@ -574,24 +575,37 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const showChat: false | 'half' | 'full' = rightDockTab === 'chat' ? chatLayoutMode : false
   const layoutMode: 'closed' | 'half' | 'full' =
     rightDockTab === null ? 'closed' : rightDockTab === 'chat' ? chatLayoutMode : 'half'
+  const freezeForRightDock = useCallback((closing = false) => {
+    const readerPanel = document.querySelector<HTMLElement>('[data-reading-reader-panel]')
+    freezeReaderWidth({
+      transitionEl: readerPanel,
+      properties: ['flex-grow', 'flex-basis', 'width'],
+      fallbackMs: closing ? 230 : 310,
+    })
+  }, [])
+
   const setShowTranscribe = useCallback((open: boolean) => {
     if (open) {
       if (!canUseTranscript) return
+      freezeForRightDock(false)
       setChatLayoutMode(prev => (prev === 'full' ? 'half' : prev))
       setRightDockTab('transcript')
     } else {
+      freezeForRightDock(true)
       setRightDockTab(prev => (prev === 'transcript' ? null : prev))
     }
-  }, [canUseTranscript])
+  }, [canUseTranscript, freezeForRightDock])
   const setShowChat = useCallback((next: false | 'half' | 'full') => {
     if (!next) {
+      freezeForRightDock(true)
       setRightDockTab(prev => (prev === 'chat' ? null : prev))
       return
     }
     if (!canUseChat) return
+    freezeForRightDock(false)
     setChatLayoutMode(next)
     setRightDockTab('chat')
-  }, [canUseChat])
+  }, [canUseChat, freezeForRightDock])
   useEffect(() => {
     if (!viewerActive || !currentTask || !canUseChat) return
     const onKeyDown = (event: KeyboardEvent) => {
@@ -599,12 +613,15 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
       if ((event.ctrlKey || event.metaKey) && event.key === '.') {
         if (document.querySelector('[role="dialog"], .fixed.z-40[aria-label="笔记阅读器"]')) return
         event.preventDefault()
-        setRightDockTab(prev => (prev === 'chat' ? null : 'chat'))
+        setRightDockTab(prev => {
+          freezeForRightDock(prev === 'chat')
+          return prev === 'chat' ? null : 'chat'
+        })
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [viewerActive, currentTask, canUseChat])
+  }, [viewerActive, currentTask, canUseChat, freezeForRightDock])
   const imageChatTarget = useMemo<NoteImageChatTarget | null>(() => {
     if (!currentTask) return null
     const taskId = currentTask.id
@@ -624,13 +641,14 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     if (current.length + quotes.length > 8) { toast.error('每条消息最多 8 份引用或附件，每次选段合为 1 份'); return false }
     useReadingAssistantStore.getState().attach(key, quotes)
     if (openChat) {
+      freezeForRightDock(false)
       setRightDockTab('chat')
       requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-reading-chat-panel] textarea')?.focus())
     } else {
       toast.success('已加入对话引用')
     }
     return true
-  }, [currentTaskId])
+  }, [currentTaskId, freezeForRightDock])
   const [viewMode, setViewMode] = useState<'map' | 'preview'>('preview')
   const [mountedDockTabs, setMountedDockTabs] = useState<{ chat: boolean; transcript: boolean }>({ chat: false, transcript: false })
   useEffect(() => {
@@ -894,13 +912,15 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   }, [])
 
   const handleCloseRightDock = useCallback(() => {
+    freezeForRightDock(true)
     setRightDockTab(null)
-  }, [])
+  }, [freezeForRightDock])
 
   const handleChatModeChange = useCallback((next: 'half' | 'full') => {
+    freezeForRightDock(false)
     setChatLayoutMode(next)
     setRightDockTab('chat')
-  }, [])
+  }, [freezeForRightDock])
 
   const handleRefineSelection = useCallback((texts: string[]) => {
     if (!currentTaskId) return
@@ -1068,7 +1088,11 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                   )}
                 </div>
                 </ReadingSelection>
-                {currentTaskId && <RelatedNotesSection taskId={currentTaskId} />}
+                {currentTaskId && (
+                  <Suspense fallback={null}>
+                    <RelatedNotesSection taskId={currentTaskId} />
+                  </Suspense>
+                )}
                 </NoteImageChatContext.Provider>
               </ReaderPane>
             </div>

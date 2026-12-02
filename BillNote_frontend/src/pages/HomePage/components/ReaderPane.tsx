@@ -15,6 +15,7 @@ import './reader.css'
 import ReadingOutline from './ReadingOutline'
 import ReadingOutlineRail from './ReadingOutlineRail'
 import { attachReaderPan } from '@/utils/readerPan'
+import { freezeReaderWidth } from '@/utils/freezeReaderWidth'
 import ReaderDisplayMenu from './ReaderDisplayMenu'
 
 const MemoizedOutline = memo(ReadingOutline)
@@ -106,10 +107,19 @@ export default function ReaderPane({ taskId, versionId, content, title, children
   const [outlineOpen, setOutlineOpen] = useState(false)
   const [outlineAnimate, setOutlineAnimate] = useState(false)
   const toggleOutline = useCallback((open: boolean) => {
+    if (!outlineOverlay && open !== outlineOpen) {
+      freezeReaderWidth({
+        bodyEl: article.current,
+        viewportEl: viewport.current,
+        transitionEl: viewport.current,
+        properties: ['padding-left'],
+        fallbackMs: 270,
+      })
+    }
     setOutlineAnimate(true)
     if (open) workspaceTopbar?.closeSidebar?.()
     setOutlineOpen(open)
-  }, [workspaceTopbar])
+  }, [outlineOpen, outlineOverlay, workspaceTopbar])
   const closeOutline = useCallback(() => toggleOutline(false), [toggleOutline])
   useEffect(() => {
     const onCloseOutline = () => setOutlineOpen(false)
