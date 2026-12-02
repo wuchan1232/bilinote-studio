@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { StructuredQuiz } from '@/types/structuredNote'
 import { AskChatIcon, CheckCircleIcon, CrossCircleIcon, HairlineCloseIcon, MiniStatusGlyph } from './AnnotationIcons'
 
@@ -26,12 +26,12 @@ interface Props {
   sectionSummary: string
   expanded: boolean
   initialPickedKey?: string | null
-  onExpandedChange: (next: boolean) => void
+  onExpandedChange: (sectionId: string, next: boolean) => void
   onAskAssistant: (payload: QuizAskPayload) => void
   onAnswer?: (payload: QuizAnswerPayload) => void
 }
 
-export default function MorphingQuizCapsule({
+function MorphingQuizCapsule({
   quiz,
   sectionId,
   sectionTitle,
@@ -194,12 +194,12 @@ export default function MorphingQuizCapsule({
         }}
         onClick={event => {
           event.stopPropagation()
-          if (!expanded) onExpandedChange(true)
+          if (!expanded) onExpandedChange(sectionId, true)
         }}
         onKeyDown={event => {
           if (expanded && event.key === 'Escape') {
             event.stopPropagation()
-            onExpandedChange(false)
+            onExpandedChange(sectionId, false)
           }
         }}
       >
@@ -213,7 +213,7 @@ export default function MorphingQuizCapsule({
           tabIndex={expanded ? -1 : 0}
           onClick={event => {
             event.stopPropagation()
-            onExpandedChange(true)
+            onExpandedChange(sectionId, true)
           }}
         >
           <span className={`mini-dot${answered ? (isCorrect ? ' is-pass' : ' is-fail') : ''}`}>
@@ -237,7 +237,7 @@ export default function MorphingQuizCapsule({
               aria-label="收起自测"
               onClick={event => {
                 event.stopPropagation()
-                onExpandedChange(false)
+                onExpandedChange(sectionId, false)
               }}
             >
               <HairlineCloseIcon />
@@ -343,3 +343,5 @@ export default function MorphingQuizCapsule({
     </div>
   )
 }
+
+export default memo(MorphingQuizCapsule)

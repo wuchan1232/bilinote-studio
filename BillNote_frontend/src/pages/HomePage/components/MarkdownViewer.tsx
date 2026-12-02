@@ -50,7 +50,6 @@ import { findPreferredReadableVersion, hasReadableContent, hasReadableTranscript
 import { useWorkspaceTopbar } from '@/layouts/WorkspaceTopbarContext'
 import StructuredNoteReader, { type StructuredFocusAnchor } from './StructuredNoteReader/StructuredNoteReader'
 import type { QuizAnswerPayload, QuizAskPayload } from './StructuredNoteReader/MorphingQuizCapsule'
-import SelectionAnnotationDialog from './SelectionAnnotationDialog'
 
 const Idle = lazy(() => import('@/components/Lottie/Idle.tsx'))
 const GenerationProgress = lazy(() => import('./GenerationProgress'))
@@ -59,6 +58,7 @@ const RefineNoteDialog = lazy(() => import('./RefineNoteDialog'))
 const GenerationDetailsDialog = lazy(() => import('./GenerationDetailsDialog'))
 const ChatPanel = lazy(() => import('@/pages/HomePage/components/ChatPanel.tsx'))
 const TranscriptViewer = lazy(() => import('@/pages/HomePage/components/transcriptViewer.tsx'))
+const SelectionAnnotationDialog = lazy(() => import('./SelectionAnnotationDialog'))
 
 interface MarkdownViewerProps {
   status: 'idle' | 'loading' | 'success' | 'failed'
@@ -1185,14 +1185,18 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
             </div>
           </div>
         )}>
-        <SelectionAnnotationDialog
-          draft={annoDraft}
-          taskId={currentTaskId}
-          defaultSectionId={structuredNote?.sections?.[0]?.id || ''}
-          defaultSectionTitle={structuredNote?.sections?.[0]?.title || ''}
-          onClose={handleCloseAnnoDraft}
-          onCreated={handleCreatedManualAnnotation}
-        />
+        {annoDraft && (
+          <Suspense fallback={null}>
+            <SelectionAnnotationDialog
+              draft={annoDraft}
+              taskId={currentTaskId}
+              defaultSectionId={structuredNote?.sections?.[0]?.id || ''}
+              defaultSectionTitle={structuredNote?.sections?.[0]?.title || ''}
+              onClose={handleCloseAnnoDraft}
+              onCreated={handleCreatedManualAnnotation}
+            />
+          </Suspense>
+        )}
         {refinement && currentTask && refinement.taskId === currentTask.id && refinement.versionId === (selectedVersion?.ver_id || currentVerId) && (
           <Suspense fallback={null}>
             <RefineNoteDialog key={`${refinement.taskId}:${refinement.versionId}:${(refinement.sectionIds || []).join(',')}`} task={currentTask} versionId={refinement.versionId} texts={refinement.texts} sectionIds={refinement.sectionIds} originalProtocol={selectedVersion?.protocol} originalModel={modelName && refinementProvider ? { provider_id: refinementProvider, model_name: modelName } : null} onClose={() => setRefinement(null)} onApplied={updated => {
