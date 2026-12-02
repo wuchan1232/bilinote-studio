@@ -4,7 +4,7 @@
 
 BiliNote Studio 是基于 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote) v2.4.5 独立维护的非官方二次开发桌面版。在保留视频转写、AI 总结、截图、思维导图与导出链路的基础上，全面聚焦**高信噪比结构化阅读、单实体悬浮音视频回看、后台无感蒸馏队列、主动回忆自测复习、课程级批量生产与计划式资料库整理**。
 
-> **版本状态（最新公开正式版 `v0.4.2`）**：已公开发布 Windows x64 安装包，下载见 [GitHub Releases (`v0.4.2`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.4.2)，详见 [0.4.2 发布说明](docs/releases/0.4.2.md)、[0.4.2 验收记录](docs/releases/0.4.2-validation.md) 与 [CHANGELOG.md](CHANGELOG.md)（累计包含 `0.4.1` 静态配图视觉分块/失败状态机/顶栏加固与 `0.4.2` 长文结构化 JSON 渲染修复）。
+> **版本状态（最新公开正式版 `v0.5.0`）**：已公开发布 Windows x64 安装包，下载见 [GitHub Releases (`v0.5.0`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.5.0)，详见 [0.5.0 发布说明](docs/releases/0.5.0.md)、[0.5.0 验收记录](docs/releases/0.5.0-validation.md) 与 [CHANGELOG.md](CHANGELOG.md)（本版全面优化结构化阅读渲染、三栏过渡零漂移、毛玻璃层数、悬浮播放器锚定与高频微交互体验）。
 
 https://github.com/user-attachments/assets/6b312937-4a66-4b2c-b808-c16d896c64bf
 
@@ -94,9 +94,9 @@ https://github.com/user-attachments/assets/6b312937-4a66-4b2c-b808-c16d896c64bf
 
 ### 1. Windows 安装（推荐）
 
-前往 [GitHub Releases (`v0.4.2`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.4.2) 下载单一 Windows x64 安装包 `BiliNote-Studio-0.4.2-windows-x64-setup.exe`（`79,516,566` 字节）及校验文件 `SHA256SUMS.txt`，核对 SHA-256（`30b955c30d6abb98b7308f65f5d504d6517d8c6c7c93cc388af1159c21232fd3`）后运行安装。
+前往 [GitHub Releases (`v0.5.0`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.5.0) 下载单一 Windows x64 安装包 `BiliNote-Studio-0.5.0-windows-x64-setup.exe`（`79,541,354` 字节）及校验文件 `SHA256SUMS.txt`，核对 SHA-256（`0a01aa2d9c849f06ee607b4e0b50ac0be4d8803da02871476c6ecd0e6d37a4a7`）后运行安装。
 
-- **独立身份与数据分离**：公开安装版应用标识 `com.bilinote.studio`，后端端口 `38484`，用户数据位于 `%LOCALAPPDATA%\BiliNoteStudio`，不覆盖原版 BiliNote，也不会自动导入旧数据库；Studio `0.2.0 / 0.3.0 / 0.4.x` 覆盖安装自动保留数据。
+- **独立身份与数据分离**：公开安装版应用标识 `com.bilinote.studio`，后端端口 `38484`，用户数据位于 `%LOCALAPPDATA%\BiliNoteStudio`，不覆盖原版 BiliNote，也不会自动导入旧数据库；Studio `0.2.0 / 0.3.0 / 0.4.x / 0.5.0` 覆盖安装自动保留数据。
 - **外部依赖说明**：首次使用视频生成功能需本机已安装 FFmpeg 并配置转写与大模型服务；仅阅读、管理资料或导入 `.srt/.vtt` 字幕及本地文档不需要 FFmpeg。
 - **公开包裁剪范围**：保留全部阅读/自测/整理与 4 格式导出功能（内置纯 Python BSD `pypdf 7.1.1` 解析本地 PDF）；不内置 FFmpeg、PDF 导出（PyMuPDF）、本地 Whisper 或抖音链接下载。详细说明见 [用户指南](docs/studio/USER_GUIDE.md)。
 
@@ -132,6 +132,7 @@ pnpm dev:warm
 
 ## 文档与上游致谢
 
+- [0.5.0 发布说明](docs/releases/0.5.0.md) 与 [0.5.0 验收记录](docs/releases/0.5.0-validation.md)
 - [0.4.2 发布说明](docs/releases/0.4.2.md) 与 [0.4.2 验收记录](docs/releases/0.4.2-validation.md)
 - [0.4.0 发布说明](docs/releases/0.4.0.md) 与 [0.4.0 验收记录](docs/releases/0.4.0-validation.md)
 - [变更记录（全版本说明）](CHANGELOG.md)

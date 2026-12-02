@@ -1,17 +1,18 @@
 # BiliNote Studio：Agent 接手说明
 
-整理日期：2026-11-27（America/Los_Angeles）。
+整理日期：2026-12-02（America/Los_Angeles）。
 
 ## 当前仓库状态与版本口径
 
-- **主开发工作区与本地正式版**：`e:\agy work\bilinote studio` 已定版 **`0.4.2`**（在 `0.4.1` 基础上修复长文/多段知识笔记二次合并 Pass 2 与教程合并的 Schema v1 提示词模板缺失、新增非标准 JSON 变体幂等适配器与三阶段自测答案匹配，并增加损坏裸 JSON 拒绝落盘红线），按用户授权同步实装至 **`E:\AI-Tools\BiliNote`**。
-- **`0.4.2` 核心修复**：
-  - `backend/app/gpt/prompt.py` 抽取统一 `STRUCTURED_NOTE_SCHEMA_TEMPLATE`，接入全部结构化生成/二次合并/教程合并提示词与 `_repair_json_once`，并补齐 Pass 2 / 教程合并的 `STRUCTURED_SCREENSHOT_RULES`；
-  - `backend/app/models/structured_note.py` 新增幂等 `_coerce_variant_document` / `_coerce_variant_section` 无损适配 `chapters` / `concept_block` / `comparison_table` / `param_table` / `flow_chain` / 顶层 `quiz` 并升级三阶段自测答案匹配；
-  - `backend/app/gpt/universal_gpt.py` 新增 `_looks_like_unparsed_structured_json` 拦阻损坏/截断结构化 JSON 退化为纯文本落盘，同时继续放行合法 Markdown。
-- **版本字段现状**：`BillNote_frontend/package.json`、`BillNote_frontend/package-lock.json`（根包）、`BillNote_frontend/src-tauri/Cargo.toml`、`BillNote_frontend/src-tauri/Cargo.lock`（`app` 包）、`BillNote_frontend/src-tauri/tauri.conf.json`、`BillNote_frontend/src/pages/SettingPage/about.tsx`、`backend/app/services/system_maintenance.py`、`tools/build_editions.py` 均已统一对齐为 `0.4.2`。
-- **历史 `0.4.1` 与 `0.4.0` 验收记录**：见 [0.4.2 发布说明](releases/0.4.2.md)、[0.4.1 发布说明](releases/0.4.1.md)、[0.4.0 修复隔离真实验收报告](0.4.0-fix-validation-2026-11-25/VALIDATION_REPORT.md) 及 `0.4.0` 分阶段验收报告（[4A](0.4.0-m4a-validation-2026-11-22/VALIDATION_REPORT.md) / [4B](0.4.0-m4b-validation-2026-11-22/VALIDATION_REPORT.md) / [4C+4D](0.4.0-m4cd-validation-2026-11-22/VALIDATION_REPORT.md)）。
-- **本地回滚备份**：历史 `0.4.0 → 0.4.1` 与 `0.3.0 → 0.4.0` 全量实装备份留存于 `.BiliNote-dev\local-release-0.4.1` 与 `.BiliNote-dev\local-release-0.4.0`；本次 `0.4.1 → 0.4.2` 备份留存于 `.BiliNote-dev\local-release-0.4.2`。
+- **主开发工作区与公开发行版**：`e:\agy work\bilinote studio` 当前已定版并公开发布 **`0.5.0`**（在 `0.4.2` 基础上完成 T1~T6 全套前端渲染性能、三栏宽度冻结、毛玻璃合成层瘦身、悬浮播放器贴底锚定与微交互/减动效打磨）；本机正式版 `E:\AI-Tools\BiliNote` 当前运行含 T1~T6 热更新的 `0.4.2` 桌面端 + `0.4.2` 后端，本次公开打包未改动或重启正式版。
+- **`0.5.0` 核心升级**：
+  - 隔离 `playbackClockStore` 与懒加载 `SelectionAnnotationDialog`，播放与批注打字期间阅读正文树 0 次重渲染；
+  - 拆分并记忆化 `NoteSection` / `HoverBubble` / `AnnotationPopover` / `MorphingQuizCapsule`，悬停切换批注点 0 次重渲染；
+  - 新增 `freezeReaderWidth` 并在侧栏/目录/AI 助手/原文参照过渡期间冻结正文宽度（长笔记 Layout 耗时降至 `0.40–2.50 ms`、锚点漂移 `0 px`），懒加载 `RelatedNotesSection`；
+  - `.reading-block-pick` 按需启用 `backdrop-filter`（常驻毛玻璃层数 `43 → 9`），`MiniMediaPlayer` 缩放保持贴底锚定，批注悬停与段落勾选加入 `135ms` 防抖并补全其余 12 个样式文件的 `reduced-motion` 守卫。
+- **版本字段现状**：`BillNote_frontend/package.json`、`BillNote_frontend/package-lock.json`（根包）、`BillNote_frontend/src-tauri/Cargo.toml`、`BillNote_frontend/src-tauri/Cargo.lock`（`app` 包）、`BillNote_frontend/src-tauri/tauri.conf.json`、`BillNote_frontend/src/pages/SettingPage/about.tsx`、`backend/app/services/system_maintenance.py`、`tools/build_editions.py` 均已统一对齐为 `0.5.0`。
+- **历史版本发布与验收记录**：见 [0.5.0 发布说明](releases/0.5.0.md)、[0.5.0 验收记录](releases/0.5.0-validation.md)、[0.4.2 发布说明](releases/0.4.2.md)、[0.4.1 发布说明](releases/0.4.1.md)、[0.4.0 修复隔离真实验收报告](0.4.0-fix-validation-2026-11-25/VALIDATION_REPORT.md) 及 `0.4.0` 分阶段验收报告（[4A](0.4.0-m4a-validation-2026-11-22/VALIDATION_REPORT.md) / [4B](0.4.0-m4b-validation-2026-11-22/VALIDATION_REPORT.md) / [4C+4D](0.4.0-m4cd-validation-2026-11-22/VALIDATION_REPORT.md)）。
+- **本地回滚备份**：历史实装备份留存于 `.BiliNote-dev\local-release-0.4.2-fe-perf`、`.BiliNote-dev\local-release-0.4.2`、`.BiliNote-dev\local-release-0.4.1` 与 `.BiliNote-dev\local-release-0.4.0`。
 
 ## 必须先读的文件
 

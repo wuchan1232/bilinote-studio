@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.5.0] — 2026-12-02
+
+围绕**前端阅读渲染性能、三栏开关零漂移流畅度、毛玻璃合成层瘦身、悬浮播放器贴底锚定与微交互/无障碍减动效打磨**完成的性能与体验升级版，详见 [0.5.0 发布说明](docs/releases/0.5.0.md) 与 [0.5.0 验收记录](docs/releases/0.5.0-validation.md)。
+
+### Performance
+
+- **播放时钟与批注弹窗状态隔离**：新增独立 `playbackClockStore` 并将 `SelectionAnnotationDialog` 拆为懒加载组件，音视频播放与批注弹窗连续输入期间主阅读正文树重渲染均降至 `0` 次。
+- **结构化阅读器细粒度记忆化**：拆出记忆化的 `NoteSection`、`HoverBubble`、`AnnotationPopover` 与 `MorphingQuizCapsule`，悬停切换句末批注点正文重渲染降至 `0` 次，打开详注/展开自测题仅局部更新对应节点。
+- **三栏开合过渡冻结正文宽度**：新增 `freezeReaderWidth` 接入左侧栏、目录与 AI 助手/原文参照分栏切换，同时懒加载 `RelatedNotesSection`，12 倍长笔记过渡中间帧 Layout 耗时降至 `0.40–2.50 ms`，阅读锚点漂移 `0 px`。
+- **按需启用毛玻璃合成层**：`.reading-block-pick` 仅在可见态启用 `backdrop-filter`，阅读页常驻毛玻璃层数从 43 降至 9。
+
+### Changed
+
+- **迷你播放器缩放贴底锚定**：`MiniMediaPlayer` 贴底状态在容器/窗口缩放后保持 `16px` 底距，手动上移至中部时保持原位置。
+- **悬停防抖与全站无障碍减动效补全**：句末批注悬停气泡与段落勾选按钮新增 `135ms` 显示防抖（移开立即隐藏，键盘焦点与已选中态即时响应）；收敛 `.quiz-opt` 过渡属性；为其余 12 个 CSS/CSS Module 文件补齐应用级与系统级 `reduced-motion` 守卫。
+
 ## [0.4.2] — 2026-11-27
 
 围绕**长文/多段知识笔记二次合并（Pass 2）与教程合并结构化 JSON 渲染稳定性**完成的紧急质量修复版，详见 [0.4.2 发布说明](docs/releases/0.4.2.md)。
