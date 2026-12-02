@@ -30,3 +30,5 @@
 .appearance-colors button:hover:not([aria-pressed=true]) { background:var(--surface-hover); color:var(--foreground); }.appearance-modes button:focus-visible,.appearance-colors button:focus-visible { outline:2px solid var(--primary); outline-offset:3px; }
 .appearance-dialog { font-family:var(--ui-font); font-size:var(--ui-font-size); color:var(--foreground); }.appearance-dialog fieldset { padding:12px 0; }.appearance-dialog legend { font-weight:500; margin-bottom:8px; color:var(--text-emphasis); }
 .appearance-dialog-footer { display:flex; justify-content:space-between; gap:12px; border-top:1px solid var(--border); padding-top:16px; color:var(--muted-foreground); font-size:12px; }.appearance-dialog-footer a,.appearance-dialog-footer button { color:var(--primary); }
+html[data-reduced-motion="true"] :is(.appearance-modes button, .appearance-mini) { transition:none; }
+@media (prefers-reduced-motion: reduce) { :is(.appearance-modes button, .appearance-mini) { transition:none; } }

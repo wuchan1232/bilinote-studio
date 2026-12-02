@@ -4,3 +4,11 @@
 .card:hover {
   background-color: #f7f7f7;
 }
+:global(html[data-reduced-motion="true"]) .card {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .card {
+    transition: none;
+  }
+}

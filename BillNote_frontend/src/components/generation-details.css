@@ -42,3 +42,5 @@
 @media(max-width:640px){.generation-comparison-columns{grid-template-columns:1fr}.generation-report-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .generation-settings-grid [data-slot=select-trigger].choice-trigger { width:100%; min-height:32px; padding:5px 10px; border-radius:8px; font-size:12px; }
 [data-slot=select-trigger].choice-trigger.metadata-choice { width:100%; border-radius:10px; }
+html[data-reduced-motion="true"] :is(.generation-settings-fields--compact .generation-sub-details > summary, .generation-settings-grid input, .generation-comparison-model, .generation-details-tabs button) { transition:none; }
+@media (prefers-reduced-motion: reduce) { :is(.generation-settings-fields--compact .generation-sub-details > summary, .generation-settings-grid input, .generation-comparison-model, .generation-details-tabs button) { transition:none; } }

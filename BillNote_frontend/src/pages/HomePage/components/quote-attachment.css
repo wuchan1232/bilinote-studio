@@ -15,3 +15,5 @@
   color: var(--text-emphasis);
 }
 .assistant-quote-remove:active { transform: scale(0.9); }
+html[data-reduced-motion="true"] .assistant-quote-remove { transition: none; }
+@media (prefers-reduced-motion: reduce) { .assistant-quote-remove { transition: none; } }

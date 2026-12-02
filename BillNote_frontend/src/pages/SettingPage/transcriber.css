@@ -36,3 +36,5 @@
   .transcriber-field-note { grid-column:1 / -1; }
   .transcriber-hint { margin-left:0; }
 }
+html[data-reduced-motion="true"] :is(.transcriber-field > input, .transcriber-key > input, .transcriber-key > button) { transition:none; }
+@media (prefers-reduced-motion: reduce) { :is(.transcriber-field > input, .transcriber-key > input, .transcriber-key > button) { transition:none; } }

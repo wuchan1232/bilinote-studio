@@ -5,3 +5,11 @@
 .menuBar:hover {
   background-color: var(--accent);
 }
+:global(html[data-reduced-motion="true"]) .menuBar {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .menuBar {
+    transition: none;
+  }
+}

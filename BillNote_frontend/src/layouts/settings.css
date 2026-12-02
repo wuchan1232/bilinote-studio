@@ -205,3 +205,5 @@ body:has(.settings-shell) .global-theme-toggle { display:none; }
 .settings-detail--with-back .settings-back-arrow { width:auto; height:28px; gap:6px; padding:0 8px 0 4px; font-size:13px; color:var(--muted-foreground); }
 .settings-detail--with-back .settings-back-arrow:hover { color:var(--foreground); }
 .settings-detail--with-back .settings-page { padding-left:24px; padding-top:8px; }
+html[data-reduced-motion="true"] :is(.settings-rail-icon, .settings-menu-item, .settings-field input, .settings-model-add input, .settings-button, .settings-model-row > label input, .settings-search) { transition:none; }
+@media (prefers-reduced-motion: reduce) { :is(.settings-rail-icon, .settings-menu-item, .settings-field input, .settings-model-add input, .settings-button, .settings-model-row > label input, .settings-search) { transition:none; } }

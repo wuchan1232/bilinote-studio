@@ -158,3 +158,13 @@
   font-size: 11px;
   color: var(--muted-foreground);
 }
+
+html[data-reduced-motion="true"] .cmd-palette-item {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmd-palette-item {
+    transition: none;
+  }
+}

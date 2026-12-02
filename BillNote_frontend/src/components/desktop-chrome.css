@@ -80,3 +80,5 @@ html.dark .studio-window-controls {
 .studio-chrome--preview .preview-banner { display: none; }
 .studio-chrome--preview .preview-app :is(.workspace, .settings-shell, .onboarding-screen) { height: calc(100dvh - var(--studio-titlebar-height)); }
 @media (max-width: 600px) { .studio-window-controls button { width: 24px; } }
+html[data-reduced-motion="true"] .studio-window-controls button { transition: none; }
+@media (prefers-reduced-motion: reduce) { .studio-window-controls button { transition: none; } }
