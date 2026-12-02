@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState, useEffect, useMemo, useCallback, memo, FC } from 'react'
 import { useSourceNavigationStore } from '@/store/sourceNavigationStore'
+import { usePlaybackClockStore } from '@/store/playbackClockStore'
 import { resolveQuoteTargets } from '@/utils/quoteSource'
 import { renderedNoteMarkdown, resolveSearchTarget, scrollToSearchMatch } from '@/utils/searchLocation'
 import ReactMarkdown from 'react-markdown'
@@ -49,6 +50,7 @@ import { findPreferredReadableVersion, hasReadableContent, hasReadableTranscript
 import { useWorkspaceTopbar } from '@/layouts/WorkspaceTopbarContext'
 import StructuredNoteReader, { type StructuredFocusAnchor } from './StructuredNoteReader/StructuredNoteReader'
 import type { QuizAnswerPayload, QuizAskPayload } from './StructuredNoteReader/MorphingQuizCapsule'
+import SelectionAnnotationDialog from './SelectionAnnotationDialog'
 
 const Idle = lazy(() => import('@/components/Lottie/Idle.tsx'))
 const GenerationProgress = lazy(() => import('./GenerationProgress'))
@@ -64,6 +66,7 @@ interface MarkdownViewerProps {
 
 const remarkPlugins = [gfm, remarkMath]
 const rehypePlugins = [rehypeKatex, rehypeSlug, rehypeNoteOutline, rehypeReadingBlocks]
+const EMPTY_TRANSCRIPT_SEGMENTS: never[] = []
 // Inserted by backend/app/gpt/universal_gpt.py when a long transcript is generated in parts.
 const SEGMENT_NOTICE = '以下保留各来源分段的完整正文，未进行跨段模型合并。'
 const SOURCE_SEGMENT = /^来源分段\s*\d+\s*$/
@@ -404,21 +407,17 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const [mediaInfo, setMediaInfo] = useState<NoteMediaInfo | null>(null)
   const [miniPlayerOpen, setMiniPlayerOpen] = useState(false)
   const [mediaSeekCommand, setMediaSeekCommand] = useState<MediaSeekCommand | null>(null)
-  const [playbackTime, setPlaybackTime] = useState<number | null>(null)
   const [structuredAnchor, setStructuredAnchor] = useState<StructuredFocusAnchor | null>(null)
   const [upgradingStructured, setUpgradingStructured] = useState(false)
   const [quizAnswers, setQuizAnswers] = useState<Record<string, string>>({})
   const [userAnnotations, setUserAnnotations] = useState<UserAnnotationRecord[]>([])
   const [annoDraft, setAnnoDraft] = useState<SelectionAnnotationDraft | null>(null)
-  const [annoTitleInput, setAnnoTitleInput] = useState('')
-  const [annoDetailInput, setAnnoDetailInput] = useState('')
-  const [annoSaving, setAnnoSaving] = useState(false)
   const defaultGenerationModel = usePurposeModelStore(state => state.defaults.generation)
 
   useEffect(() => {
     setMiniPlayerOpen(false)
     setMediaSeekCommand(null)
-    setPlaybackTime(null)
+    usePlaybackClockStore.getState().setSeconds(null)
     setTranscriptJumpTime(null)
     if (!currentTaskId) {
       setMediaInfo(null)
@@ -465,35 +464,15 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
 
   const openSelectionAnnotator = useCallback((draft: SelectionAnnotationDraft) => {
     setAnnoDraft(draft)
-    const compact = draft.text.replace(/\s+/g, ' ').trim()
-    setAnnoTitleInput(compact.slice(0, 24) + (compact.length > 24 ? '…' : ''))
-    setAnnoDetailInput('')
   }, [])
 
-  const submitManualAnnotation = useCallback(async () => {
-    if (!currentTaskId || !annoDraft || !annoDetailInput.trim() || annoSaving) return
-    setAnnoSaving(true)
-    try {
-      const created = await createUserAnnotation(currentTaskId, {
-        section_id: annoDraft.sectionId || structuredNote?.sections?.[0]?.id || '',
-        section_title: annoDraft.sectionTitle || structuredNote?.sections?.[0]?.title || '',
-        block_id: annoDraft.blockId || '',
-        anchor_text: annoDraft.text.slice(0, 240),
-        title: annoTitleInput.trim(),
-        detail: annoDetailInput.trim(),
-        source: 'manual',
-      })
-      setUserAnnotations(prev => [...prev, created])
-      setAnnoDraft(null)
-      setAnnoTitleInput('')
-      setAnnoDetailInput('')
-      toast.success('已添加正文批注')
-    } catch {
-      toast.error('保存批注失败，请重试')
-    } finally {
-      setAnnoSaving(false)
-    }
-  }, [annoDetailInput, annoDraft, annoSaving, annoTitleInput, currentTaskId, structuredNote])
+  const handleCloseAnnoDraft = useCallback(() => {
+    setAnnoDraft(null)
+  }, [])
+
+  const handleCreatedManualAnnotation = useCallback((created: UserAnnotationRecord) => {
+    setUserAnnotations(prev => [...prev, created])
+  }, [])
 
   const handleSaveAssistantAnnotation = useCallback(async (draft: AssistantAnnotationDraft) => {
     if (!currentTaskId) return
@@ -637,10 +616,10 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
         setRightDockTab('chat')
       } }
   }, [currentTask, activeVersionId])
-  const addQuotes = (quotes: ReadingAttachment[], openChat = true) => {
-    if (!currentTask) return false
+  const addQuotes = useCallback((quotes: ReadingAttachment[], openChat = true) => {
+    if (!currentTaskId) return false
     if (quotes.some(q => (q.text?.length || 0) > 50000)) { toast.error('单次引用最多 5 万字，请减少选中内容'); return false }
-    const key = permanentSessionKey(currentTask.id)
+    const key = permanentSessionKey(currentTaskId)
     const current = useReadingAssistantStore.getState().sessions[key]?.attachments || []
     if (current.length + quotes.length > 8) { toast.error('每条消息最多 8 份引用或附件，每次选段合为 1 份'); return false }
     useReadingAssistantStore.getState().attach(key, quotes)
@@ -651,7 +630,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
       toast.success('已加入对话引用')
     }
     return true
-  }
+  }, [currentTaskId])
   const [viewMode, setViewMode] = useState<'map' | 'preview'>('preview')
   const [mountedDockTabs, setMountedDockTabs] = useState<{ chat: boolean; transcript: boolean }>({ chat: false, transcript: false })
   useEffect(() => {
@@ -761,8 +740,9 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner) }
   }, [source, currentTask, currentVerId, selectedContent, structuredNote, hasReadableBody, canUseTranscript, rightDockTab, chatLayoutMode, setCurrentVerId])
 
-  const askQuizAssistant = (payload: QuizAskPayload) => {
-    if (!currentTask) return
+  const currentTaskTitle = currentTask?.audioMeta?.title || '笔记'
+  const askQuizAssistant = useCallback((payload: QuizAskPayload) => {
+    if (!currentTaskId) return
     const optionsText = payload.quiz.options.map(opt => `${opt.key}. ${opt.text}`).join('\n')
     const picked = payload.quiz.options.find(opt => opt.key === payload.pickedKey)
     const contextText = [
@@ -776,13 +756,13 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     const attachment: ReadingAttachment = {
       id: crypto.randomUUID(),
       type: 'quote',
-      name: `${currentTask.audioMeta?.title || '笔记'} · ${payload.sectionTitle} 自测`,
+      name: `${currentTaskTitle} · ${payload.sectionTitle} 自测`,
       text: contextText,
-      taskId: currentTask.id,
+      taskId: currentTaskId,
       versionId: activeVersionId,
     }
     addQuotes([attachment], true)
-  }
+  }, [activeVersionId, addQuotes, currentTaskId, currentTaskTitle])
 
   const [translatingCaptions, setTranslatingCaptions] = useState(false)
 
@@ -850,9 +830,10 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
 
   const seekLocalMedia = useCallback((seconds: number, autoPlay = true) => {
     if (!playerAvailable) return
+    const nextSec = Math.max(0, seconds)
     setMiniPlayerOpen(true)
-    setMediaSeekCommand({ seconds: Math.max(0, seconds), autoPlay, nonce: Date.now() })
-    setPlaybackTime(Math.max(0, seconds))
+    setMediaSeekCommand({ seconds: nextSec, autoPlay, nonce: Date.now() })
+    usePlaybackClockStore.getState().setSeconds(nextSec)
   }, [playerAvailable])
 
   const jumpNoteTime = useCallback((seconds: number, originUrl: string | null) => {
@@ -890,16 +871,57 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     }
   }, [activeVersionId, currentTask, mediaAvailable, onlineEmbed, seekLocalMedia, setShowTranscribe])
 
-  const playerExternalUrl = useMemo(() => {
-    if (!currentTask) return null
-    const sec = Math.floor(playbackTime ?? mediaSeekCommand?.seconds ?? 0)
-    return buildOriginTimeUrl(
-      currentTask.audioMeta?.platform || currentTask.formData?.platform,
-      currentTask.audioMeta?.video_id,
-      currentTask.formData?.video_url,
-      sec,
-    )
-  }, [currentTask, playbackTime, mediaSeekCommand])
+  const taskPlatform = currentTask?.audioMeta?.platform || currentTask?.formData?.platform
+  const taskVideoId = currentTask?.audioMeta?.video_id
+  const taskVideoUrl = currentTask?.formData?.video_url
+  const buildPlayerExternalUrl = useCallback((seconds: number) => {
+    return buildOriginTimeUrl(taskPlatform, taskVideoId, taskVideoUrl, Math.floor(seconds))
+  }, [taskPlatform, taskVideoId, taskVideoUrl])
+
+  const handlePlayerTimeUpdate = useCallback((seconds: number) => {
+    usePlaybackClockStore.getState().setSeconds(seconds)
+  }, [])
+
+  const handlePlayerUnavailable = useCallback(() => {
+    setMediaInfo({ available: false, media_type: null, size: 0, url: null })
+    if (!onlineEmbed) {
+      setMiniPlayerOpen(false)
+    }
+  }, [onlineEmbed])
+
+  const handlePlayerClose = useCallback(() => {
+    setMiniPlayerOpen(false)
+  }, [])
+
+  const handleCloseRightDock = useCallback(() => {
+    setRightDockTab(null)
+  }, [])
+
+  const handleChatModeChange = useCallback((next: 'half' | 'full') => {
+    setChatLayoutMode(next)
+    setRightDockTab('chat')
+  }, [])
+
+  const handleRefineSelection = useCallback((texts: string[]) => {
+    if (!currentTaskId) return
+    setRefinement({ taskId: currentTaskId, versionId: activeVersionId, texts })
+  }, [activeVersionId, currentTaskId])
+
+  const handleRefineSection = useCallback((sectionId: string) => {
+    if (!currentTaskId) return
+    setRefinement({ taskId: currentTaskId, versionId: activeVersionId, texts: [], sectionIds: [sectionId] })
+  }, [activeVersionId, currentTaskId])
+
+  const handleTranscriptSeekTime = useCallback((sec: number) => {
+    if (playerAvailable) {
+      seekLocalMedia(sec, true)
+    }
+  }, [playerAvailable, seekLocalMedia])
+
+  const handleTranscriptTogglePlayer = useCallback(() => {
+    if (!playerAvailable) return
+    setMiniPlayerOpen(open => !open)
+  }, [playerAvailable])
 
   if (status === 'idle' || !currentTask) {
     return (
@@ -942,7 +964,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
         setViewMode(next)
       }}
     >
-      <ReadingChatLayout mode={layoutMode} dockKind={rightDockTab === 'transcript' ? 'transcript' : 'chat'} onCloseChat={() => setRightDockTab(null)} reader={
+      <ReadingChatLayout mode={layoutMode} dockKind={rightDockTab === 'transcript' ? 'transcript' : 'chat'} onCloseChat={handleCloseRightDock} reader={
         <div className="reading-note-column relative flex min-h-0 min-w-0 flex-1 flex-col">
         {hasReadableBody ? (
           effectiveViewMode === 'map' ? (
@@ -990,7 +1012,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                   title={currentTask.audioMeta?.title || '笔记'}
                   onQuote={addQuotes}
                   onAnnotate={!currentTask.archived_at ? openSelectionAnnotator : undefined}
-                  onRefine={!currentTask.archived_at ? texts => setRefinement({ taskId: currentTask.id, versionId: activeVersionId, texts }) : undefined}
+                  onRefine={!currentTask.archived_at ? handleRefineSelection : undefined}
                 >
                 <div className={'markdown-body select-text w-full px-2'}>
                   {structuredNote ? (
@@ -1010,11 +1032,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                       onAnswerQuiz={handleAnswerQuiz}
                       onEditUserAnnotation={!currentTask.archived_at ? handleEditUserAnnotation : undefined}
                       onDeleteUserAnnotation={!currentTask.archived_at ? handleDeleteUserAnnotation : undefined}
-                      onRefineSection={
-                        !currentTask.archived_at
-                          ? sectionId => setRefinement({ taskId: currentTask.id, versionId: activeVersionId, texts: [], sectionIds: [sectionId] })
-                          : undefined
-                      }
+                      onRefineSection={!currentTask.archived_at ? handleRefineSection : undefined}
                     />
                   ) : (
                     <>
@@ -1118,21 +1136,16 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
           mediaType={mediaInfo?.media_type}
           synthetic={Boolean(mediaInfo?.synthetic)}
           onlineEmbed={mediaAvailable ? null : onlineEmbed}
-          transcriptSegments={currentTask?.transcript?.segments || []}
+          transcriptSegments={currentTask?.transcript?.segments || EMPTY_TRANSCRIPT_SEGMENTS}
           spliceSegments={mediaSpliceSegments}
           durationHint={currentTask?.audioMeta?.duration || 0}
           seekCommand={mediaSeekCommand}
-          externalUrl={playerExternalUrl}
+          buildExternalUrl={buildPlayerExternalUrl}
           translatingCaptions={translatingCaptions}
           onTranslateCaptions={currentTaskId ? handleTranslateCaptions : undefined}
-          onTimeUpdate={setPlaybackTime}
-          onUnavailable={() => {
-            setMediaInfo({ available: false, media_type: null, size: 0, url: null })
-            if (!onlineEmbed) {
-              setMiniPlayerOpen(false)
-            }
-          }}
-          onClose={() => setMiniPlayerOpen(false)}
+          onTimeUpdate={handlePlayerTimeUpdate}
+          onUnavailable={handlePlayerUnavailable}
+          onClose={handlePlayerClose}
         />
         </div>}
         chat={currentTask && (
@@ -1145,12 +1158,9 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                     taskId={currentTask.id}
                     active={rightDockTab === 'chat'}
                     mode={chatLayoutMode}
-                    onModeChange={next => {
-                      setChatLayoutMode(next)
-                      setRightDockTab('chat')
-                    }}
+                    onModeChange={handleChatModeChange}
                     onSaveAssistantAnnotation={!currentTask.archived_at ? handleSaveAssistantAnnotation : undefined}
-                    onClose={() => setRightDockTab(null)}
+                    onClose={handleCloseRightDock}
                   />
                 </Suspense>
               )}
@@ -1162,93 +1172,27 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                     taskId={currentTask.id}
                     baseURL={baseURL}
                     highlightTime={transcriptJumpTime}
-                    playbackTime={playbackTime}
                     mediaAvailable={playerAvailable}
                     playerOpen={miniPlayerOpen}
                     translatingCaptions={translatingCaptions}
                     onTranslateCaptions={handleTranslateCaptions}
-                    onSeekTime={(sec) => {
-                      if (playerAvailable) {
-                        seekLocalMedia(sec, true)
-                      }
-                    }}
-                    onTogglePlayer={() => {
-                      if (!playerAvailable) return
-                      setMiniPlayerOpen(open => !open)
-                    }}
-                    onClose={() => setRightDockTab(null)}
+                    onSeekTime={handleTranscriptSeekTime}
+                    onTogglePlayer={handleTranscriptTogglePlayer}
+                    onClose={handleCloseRightDock}
                   />
                 </Suspense>
               )}
             </div>
           </div>
         )}>
-        {annoDraft && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 backdrop-blur-[2px]"
-            onClick={() => !annoSaving && setAnnoDraft(null)}
-          >
-            <div
-              role="dialog"
-              aria-label="添加正文批注"
-              className="w-full max-w-md rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] p-4 shadow-xl backdrop-blur-xl"
-              onClick={e => e.stopPropagation()}
-            >
-              <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-foreground">记批注</h3>
-                {annoDraft.sectionTitle && (
-                  <span className="max-w-[200px] truncate text-[11px] text-muted-foreground">{annoDraft.sectionTitle}</span>
-                )}
-              </div>
-              <blockquote className="mb-3 line-clamp-2 rounded-lg border-l-2 border-[var(--reading-accent,var(--primary))] bg-[color-mix(in_srgb,var(--reading-accent,var(--primary))_8%,transparent)] px-2.5 py-1.5 text-xs text-muted-foreground">
-                “{annoDraft.text}”
-              </blockquote>
-              <div className="space-y-2">
-                <input
-                  type="text"
-                  maxLength={80}
-                  placeholder="批注短标题（悬停预览显示）"
-                  className="w-full rounded-xl border border-[var(--surface-hairline)] bg-[var(--surface-input)] px-3 py-1.5 text-xs text-foreground outline-none focus:border-[var(--reading-accent,var(--primary))]"
-                  value={annoTitleInput}
-                  onChange={e => setAnnoTitleInput(e.target.value)}
-                />
-                <textarea
-                  autoFocus
-                  rows={4}
-                  maxLength={4000}
-                  placeholder="写下你的理解、反例或待查事项…（Ctrl+Enter 保存）"
-                  className="w-full resize-none rounded-xl border border-[var(--surface-hairline)] bg-[var(--surface-input)] px-3 py-2 text-xs leading-relaxed text-foreground outline-none focus:border-[var(--reading-accent,var(--primary))]"
-                  value={annoDetailInput}
-                  onChange={e => setAnnoDetailInput(e.target.value)}
-                  onKeyDown={e => {
-                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                      e.preventDefault()
-                      void submitManualAnnotation()
-                    }
-                  }}
-                />
-              </div>
-              <div className="mt-3 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  disabled={annoSaving}
-                  className="rounded-full border border-[var(--surface-hairline)] px-3 py-1 text-xs text-muted-foreground hover:text-foreground"
-                  onClick={() => setAnnoDraft(null)}
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  disabled={annoSaving || !annoDetailInput.trim()}
-                  className="rounded-full bg-[var(--reading-accent,var(--primary))] px-3.5 py-1 text-xs font-medium text-white hover:opacity-90 disabled:opacity-45"
-                  onClick={() => void submitManualAnnotation()}
-                >
-                  {annoSaving ? '保存中…' : '保存批注'}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        <SelectionAnnotationDialog
+          draft={annoDraft}
+          taskId={currentTaskId}
+          defaultSectionId={structuredNote?.sections?.[0]?.id || ''}
+          defaultSectionTitle={structuredNote?.sections?.[0]?.title || ''}
+          onClose={handleCloseAnnoDraft}
+          onCreated={handleCreatedManualAnnotation}
+        />
         {refinement && currentTask && refinement.taskId === currentTask.id && refinement.versionId === (selectedVersion?.ver_id || currentVerId) && (
           <Suspense fallback={null}>
             <RefineNoteDialog key={`${refinement.taskId}:${refinement.versionId}:${(refinement.sectionIds || []).join(',')}`} task={currentTask} versionId={refinement.versionId} texts={refinement.texts} sectionIds={refinement.sectionIds} originalProtocol={selectedVersion?.protocol} originalModel={modelName && refinementProvider ? { provider_id: refinementProvider, model_name: modelName } : null} onClose={() => setRefinement(null)} onApplied={updated => {

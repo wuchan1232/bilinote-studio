@@ -1,6 +1,7 @@
 'use client'
 
 import { useTaskStore } from '@/store/taskStore'
+import { usePlaybackClockStore } from '@/store/playbackClockStore'
 import { scrollMotion } from '@/utils/motion'
 import {
   findSegmentIndexForTime,
@@ -24,7 +25,6 @@ interface Segment {
 const TranscriptViewer = ({
   onClose,
   highlightTime,
-  playbackTime,
   taskId,
   mediaAvailable = false,
   playerOpen = false,
@@ -35,7 +35,6 @@ const TranscriptViewer = ({
 }: {
   onClose?: () => void
   highlightTime?: number | null
-  playbackTime?: number | null
   taskId?: string
   baseURL?: string
   mediaAvailable?: boolean
@@ -48,6 +47,7 @@ const TranscriptViewer = ({
   const currentTaskId = useTaskStore(state => state.currentTaskId)
   const resolvedTaskId = taskId || currentTaskId
   const task = useTaskStore(state => state.tasks.find(item => item.id === resolvedTaskId) || null)
+  const playbackTime = usePlaybackClockStore(state => state.seconds)
   const [activeSegment, setActiveSegment] = useState<number | null>(null)
   const [showTranslation, setShowTranslation] = useState(true)
   const segmentRefs = useRef<(HTMLButtonElement | null)[]>([])

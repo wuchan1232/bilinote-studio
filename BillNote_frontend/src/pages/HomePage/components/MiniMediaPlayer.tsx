@@ -137,6 +137,7 @@ interface MiniMediaPlayerProps {
   durationHint?: number
   seekCommand: MediaSeekCommand | null
   externalUrl?: string | null
+  buildExternalUrl?: (seconds: number) => string | null
   translatingCaptions?: boolean
   onTranslateCaptions?: (options?: { force?: boolean }) => void | Promise<void>
   onTimeUpdate?: (seconds: number) => void
@@ -198,6 +199,7 @@ export default function MiniMediaPlayer({
   durationHint = 0,
   seekCommand,
   externalUrl,
+  buildExternalUrl,
   translatingCaptions = false,
   onTranslateCaptions,
   onTimeUpdate,
@@ -622,9 +624,11 @@ export default function MiniMediaPlayer({
     if (currentTime >= maxSec) setPlaying(false)
   }, [open, synthetic, isEmbedMode, playing, currentTime, duration, durationHint])
 
+  const lastAppliedSeekNonceRef = useRef<number | null>(null)
   // 响应外部 seek 命令
   useEffect(() => {
     if (!open || !seekCommand) return
+    lastAppliedSeekNonceRef.current = seekCommand.nonce
     const target = Math.max(0, seekCommand.seconds)
     setCurrentTime(target)
     setEmbedCaptionOffset(0)
@@ -676,6 +680,16 @@ export default function MiniMediaPlayer({
     if (!media || synthetic || isEmbedMode) return
     media.muted = muted
   }, [muted, synthetic, isEmbedMode, getActiveMediaEl])
+
+  const effectiveExternalSeconds = Math.floor(
+    seekCommand && lastAppliedSeekNonceRef.current !== seekCommand.nonce
+      ? Math.max(0, seekCommand.seconds)
+      : currentTime,
+  )
+  const resolvedExternalUrl = useMemo(() => {
+    if (buildExternalUrl) return buildExternalUrl(effectiveExternalSeconds)
+    return externalUrl ?? null
+  }, [buildExternalUrl, effectiveExternalSeconds, externalUrl])
 
   const seekTo = useCallback((seconds: number) => {
     const maxSec = duration > 0 ? duration : Math.max(seconds, 0)
@@ -1567,9 +1581,9 @@ export default function MiniMediaPlayer({
                       )}
                     </button>
                   )}
-                  {externalUrl && (
+                  {resolvedExternalUrl && (
                     <a
-                      href={externalUrl}
+                      href={resolvedExternalUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="apple-pip-icon"
