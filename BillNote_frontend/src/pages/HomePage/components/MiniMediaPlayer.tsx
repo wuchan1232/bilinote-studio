@@ -529,11 +529,13 @@ export default function MiniMediaPlayer({
     const syncBounds = (isInitial: boolean) => {
       const rect = host.getBoundingClientRect()
       if (rect.width < 120 || rect.height < 120) return
+      const prevBounds = boundsRef.current
       const nextBounds: ContainerBounds = {
         width: Math.round(rect.width),
         height: Math.round(rect.height),
         bottomClearance: 16,
       }
+      boundsRef.current = nextBounds
       setBounds(nextBounds)
       setFloating(prev => {
         const exp = isInitial ? defaultExpanded : videoExpandedRef.current
@@ -552,13 +554,25 @@ export default function MiniMediaPlayer({
             top: maxTop,
           }
         }
+        const prevTotalH = currentTotalHeight(prev.width, exp, null)
+        const prevMaxTop = Math.max(
+          FLOATING_VIDEO_EDGE_MARGIN,
+          prevBounds.height - prevTotalH - prevBounds.bottomClearance,
+        )
+        const wasDockedBottom = prev.top >= prevMaxTop - 8
         const nextWidth = clampVideoWidth(prev.width, nextBounds)
         const displayW = displayWidthFor(nextWidth, exp, null)
         const minLeft = FLOATING_VIDEO_EDGE_MARGIN
         const maxLeft = Math.max(minLeft, nextBounds.width - displayW - FLOATING_VIDEO_EDGE_MARGIN)
         const dockedLeft = prev.dockX === 'left' ? minLeft : maxLeft
+        const nextTotalH = currentTotalHeight(nextWidth, exp, null)
+        const nextMaxTop = Math.max(
+          FLOATING_VIDEO_EDGE_MARGIN,
+          nextBounds.height - nextTotalH - nextBounds.bottomClearance,
+        )
+        const targetTop = wasDockedBottom ? nextMaxTop : prev.top
         const extra = extraHeightForClamping(nextWidth, exp, null)
-        const clamped = clampVideoPosition(dockedLeft, prev.top, displayW, nextBounds, extra)
+        const clamped = clampVideoPosition(dockedLeft, targetTop, displayW, nextBounds, extra)
         return { width: nextWidth, left: clamped.left, top: clamped.top, dockX: prev.dockX }
       })
     }
