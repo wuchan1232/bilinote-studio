@@ -1,9 +1,8 @@
-"""基于标签、章节词项与可选向量索引的库内相关笔记轻量推荐。"""
+"""基于标签与章节词项的库内相关笔记轻量推荐。"""
 from __future__ import annotations
 
 import json
 import math
-import os
 import re
 from collections import Counter
 from pathlib import Path
@@ -113,47 +112,8 @@ def _extract_note_profile(folder: Path, task: dict[str, Any], tags: list[str]) -
         "tags": normalized_tags,
         "tag_set": {t.casefold() for t in normalized_tags},
         "tokens": _tokenize(weighted_text),
-        "query_text": f"{title} {' '.join(section_titles[:6])}".strip()[:500],
         "created_at": str(task.get("createdAt") or ""),
     }
-
-
-def _optional_vector_scores(query_text: str, candidate_ids: list[str]) -> dict[str, float]:
-    """仅在已存在 ChromaDB 向量目录时尝试轻量语义加权；不可用或失败时静默降级。"""
-    if not query_text or not candidate_ids:
-        return {}
-    vector_dir = os.getenv("VECTOR_DB_DIR", "vector_db")
-    if not os.path.isdir(vector_dir):
-        return {}
-    try:
-        from app.services.vector_store import get_vector_store
-
-        store = get_vector_store()
-        client = getattr(store, "_client", None)
-        if client is None:
-            return {}
-        existing = set()
-        for col in client.list_collections():
-            name = getattr(col, "name", None) or (col if isinstance(col, str) else "")
-            if name:
-                existing.add(name)
-        scores: dict[str, float] = {}
-        for cid in candidate_ids[:24]:
-            if cid not in existing:
-                continue
-            try:
-                hits = store.query(cid, query_text, top_k=1)
-                if hits:
-                    dist = hits[0].get("distance")
-                    if isinstance(dist, (int, float)):
-                        sim = max(0.0, min(1.0, 1.0 - float(dist)))
-                        if sim > 0.25:
-                            scores[cid] = sim
-            except Exception:
-                continue
-        return scores
-    except Exception:
-        return {}
 
 
 def find_related_notes(task_id: str, *, limit: int = 3) -> list[dict[str, Any]]:
@@ -219,28 +179,16 @@ def find_related_notes(task_id: str, *, limit: int = 3) -> list[dict[str, Any]]:
         base_score = lex_sim * 0.72 + tag_sim * 0.48
         lexical_ranked.append((base_score, cand, shared_tags))
 
-    # 仅对词项/标签初筛靠前的候选尝试可选向量加权，避免全库扫描开销
-    lexical_ranked.sort(key=lambda row: row[0], reverse=True)
-    top_ids = [row[1]["task_id"] for row in lexical_ranked[:12]]
-    vec_scores = _optional_vector_scores(target_profile["query_text"], top_ids)
-
     scored: list[dict[str, Any]] = []
     for base_score, cand, shared_tags in lexical_ranked:
-        v_sim = vec_scores.get(cand["task_id"], 0.0)
-        final_score = max(base_score, base_score * 0.65 + v_sim * 0.45) if v_sim > 0 else base_score
-        if final_score < MIN_RELATED_SCORE:
+        if base_score < MIN_RELATED_SCORE:
             continue
-        if shared_tags:
-            reason = f"共同标签：{' · '.join(shared_tags[:2])}"
-        elif v_sim >= 0.45:
-            reason = "主题语义高度相关"
-        else:
-            reason = "知识点与章节内容相关"
+        reason = f"共同标签：{' · '.join(shared_tags[:2])}" if shared_tags else "知识点与章节内容相关"
         scored.append({
             "task_id": cand["task_id"],
             "title": cand["title"],
             "platform": cand["platform"],
-            "score": round(min(1.0, final_score), 3),
+            "score": round(min(1.0, base_score), 3),
             "shared_tags": shared_tags,
             "reason": reason,
         })
