@@ -417,6 +417,8 @@ export default function Transcriber() {
                 value={newModelName}
                 onChange={e => setNewModelName(e.target.value)}
               />
+            </div>
+            <div className="settings-field">
               <label htmlFor="transcriber-model-target">HF repo_id 或本地路径</label>
               <Input
                 id="transcriber-model-target"

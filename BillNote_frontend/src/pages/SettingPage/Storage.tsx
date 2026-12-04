@@ -137,11 +137,11 @@ export default function StoragePage() {
           </div>
         ) : summary ? (
           <>
-            <div className="flex flex-col gap-3 border-b border-[var(--surface-hairline)] px-4 py-3.5">
+            <div className="flex flex-col gap-3 border-b border-[var(--surface-hairline)] py-4">
               <div className="flex items-baseline justify-between gap-2">
                 <div>
-                  <h2 className="text-[13px] font-medium text-foreground">合计占用</h2>
-                  <p className="mt-0.5 text-[11.5px] text-muted-foreground">
+                  <h2 className="text-[length:var(--ui-font-size)] font-medium text-foreground">合计占用</h2>
+                  <p className="mt-0.5 text-[12px] text-[var(--settings-copy-muted)]">
                     {hoveredCat
                       ? `${hoveredCat.label} · ${formatBytes(hoveredCat.bytes)}（${formatShare(hoveredCat.bytes, totalBytes)}）`
                       : '不含已下载的本地 Whisper 语音模型体积'}
@@ -215,7 +215,7 @@ export default function StoragePage() {
               return (
                 <div
                   key={cat.id}
-                  className="settings-row transition-colors"
+                  className="settings-row -mx-[18px] px-[18px] transition-colors"
                   style={active ? { backgroundColor: 'var(--surface-hover)' } : undefined}
                   onMouseEnter={() => setHoveredCatId(cat.id)}
                   onMouseLeave={() => setHoveredCatId(null)}
@@ -337,7 +337,7 @@ export default function StoragePage() {
         </div>
 
         {pendingRestoreFile && (
-          <div className="mx-4 mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 text-xs">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 text-xs">
             <span className="flex items-center gap-1.5 text-foreground">
               <ShieldAlert size={14} className="shrink-0 text-amber-500" />
               <span>即将恢复「{pendingRestoreFile.name}」，系统会先自动预备份当前数据。确认继续？</span>
