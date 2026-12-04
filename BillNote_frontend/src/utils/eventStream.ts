@@ -1,6 +1,11 @@
 import type { ChatStreamEvent } from '@/services/chatStream'
 
-export async function readEventStream(response: Response, onEvent: (event: ChatStreamEvent) => boolean | void, signal?: AbortSignal) {
+export async function readJsonEventStream<T extends { type: string }>(
+  response: Response,
+  allowedTypes: readonly string[],
+  onEvent: (event: T) => boolean | void,
+  signal?: AbortSignal,
+) {
   if (!response.body) throw new Error('流式响应为空')
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
@@ -10,8 +15,8 @@ export async function readEventStream(response: Response, onEvent: (event: ChatS
   const processFrame = (frame: string) => {
     const data = frame.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n')
     if (!data) return false
-    const event = JSON.parse(data) as ChatStreamEvent
-    if (!['start', 'status', 'tool_event', 'work_log', 'delta', 'done', 'error'].includes(event.type)) throw new Error('流式事件格式异常')
+    const event = JSON.parse(data) as T
+    if (!allowedTypes.includes(event.type)) throw new Error('流式事件格式异常')
     return Boolean(onEvent(event))
   }
   try {
@@ -34,4 +39,10 @@ export async function readEventStream(response: Response, onEvent: (event: ChatS
     await reader.cancel().catch(() => {})
     reader.releaseLock()
   }
+}
+
+const CHAT_EVENT_TYPES = ['start', 'status', 'tool_event', 'work_log', 'delta', 'done', 'error'] as const
+
+export async function readEventStream(response: Response, onEvent: (event: ChatStreamEvent) => boolean | void, signal?: AbortSignal) {
+  return readJsonEventStream<ChatStreamEvent>(response, CHAT_EVENT_TYPES, onEvent, signal)
 }

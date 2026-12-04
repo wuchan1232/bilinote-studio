@@ -172,3 +172,29 @@ body:has(.backend-status-trigger) .organizer-compose-area { padding-bottom:58px;
 .organizer-clarify button small { font-size:11px; color:var(--surface-description); }
 .organizer-clarify .organizer-clarify-more { border-style:dashed; color:var(--surface-description); }
 .organizer-compose-toolbar > .organizer-settings-button ~ .ai-controls { margin-left:0; }
+
+/* Assistant Markdown typography & overflow protection */
+.assistant-markdown { font-size: var(--ui-font-size, 13.5px); line-height: 1.75; color: var(--surface-text); overflow-wrap: anywhere; }
+.assistant-markdown > :first-child { margin-top: 0; }
+.assistant-markdown > :last-child { margin-bottom: 0; }
+.assistant-markdown h1, .assistant-markdown h2, .assistant-markdown h3, .assistant-markdown h4 { font-weight: 600; letter-spacing: -0.015em; margin: 1.15em 0 0.5em; line-height: 1.35; }
+.assistant-markdown h1 { font-size: 1.25em; }
+.assistant-markdown h2 { font-size: 1.14em; }
+.assistant-markdown h3 { font-size: 1.05em; }
+.assistant-markdown p { margin: 0.65em 0; }
+.assistant-markdown ul, .assistant-markdown ol { margin: 0.55em 0; padding-left: 1.4em; }
+.assistant-markdown ul { list-style: disc; }
+.assistant-markdown ol { list-style: decimal; }
+.assistant-markdown li { margin: 0.25em 0; }
+.assistant-markdown blockquote { margin: 0.75em 0; padding: 0.4em 0.9em; border-left: 3px solid color-mix(in oklab, var(--reading-accent, var(--primary)) 52%, transparent); background: var(--surface-panel); border-radius: 0 8px 8px 0; color: var(--surface-description); }
+.assistant-markdown a { color: var(--reading-accent, var(--primary)); text-decoration: underline; text-underline-offset: 3px; }
+.assistant-markdown hr { border: 0; border-top: 1px solid var(--surface-hairline); margin: 1em 0; }
+.assistant-inline-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.88em; padding: 0.12em 0.42em; border-radius: 6px; background: color-mix(in oklab, var(--foreground) 7%, transparent); }
+.assistant-table-wrap { overflow-x: auto; margin: 0.85em 0; border: 1px solid var(--surface-border); border-radius: 10px; }
+.assistant-table-wrap table { width: 100%; border-collapse: collapse; font-size: 0.92em; }
+.assistant-table-wrap th, .assistant-table-wrap td { padding: 8px 11px; text-align: left; border-bottom: 1px solid var(--surface-hairline); vertical-align: top; }
+.assistant-table-wrap th { font-weight: 600; background: var(--surface-panel); white-space: nowrap; }
+.assistant-table-wrap tr:last-child td { border-bottom: 0; }
+html[data-reduced-motion="true"] .organizer-spin,
+html[data-reduced-motion="true"] .organizer-message:last-of-type { animation: none; }
+html[data-reduced-motion="true"] .organizer-composer textarea { transition: none; }

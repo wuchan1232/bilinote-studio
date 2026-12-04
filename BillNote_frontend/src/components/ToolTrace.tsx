@@ -1,7 +1,17 @@
 import type { ToolEvent } from '@/services/chat'
 import './tool-trace.css'
 
-const names: Record<string, string> = { search_web: '搜索', read_web_page: '读取网页', native_search: '原生搜索' }
+const names: Record<string, string> = {
+  search_web: '搜索网页',
+  read_web_page: '读取网页',
+  native_search: '原生搜索',
+  search_library: '检索笔记库',
+  read_note_sections: '读取笔记章节',
+  lookup_note_transcript: '查找原片转录',
+  list_library_overview: '概览资料库',
+  search_videos: '搜索公开视频',
+  propose_organize_plan: '生成整理计划',
+}
 const states: Record<string, string> = { succeeded: '完成', failed: '失败', cached: '复用缓存', blocked: '未执行', unconfirmed: '证据不足' }
 const safeLink = (value?: string) => {
   try { const url = new URL(value || ''); return url.protocol === 'https:' && !url.username && !url.password ? url.href : undefined } catch { return undefined }

@@ -6,6 +6,7 @@ import { getPreviewTasks, previewAdapter, previewDefaultModels, resetPreviewData
 import '@/index.css'
 import { graphPreview, graphPreviewAdapter, loadGraphPreview } from './graphPreviewAdapter'
 import { setChatStreamTransport } from '@/services/chatStream'
+import { messageOrganizerSession, setOrganizerStreamTransport } from '@/services/organizer'
 import { previewChatStream } from './previewChatStream'
 import { upgradePreview, upgradePreviewAdapter, loadUpgradePreview, upgradeChatStream } from './upgradePreviewAdapter'
 import { distillationPreview, distillationPreviewAdapter, loadDistillationPreview } from './distillationPreviewAdapter'
@@ -21,6 +22,22 @@ if (useSyntheticPreviewAdapter) {
   setCustomJobStreamConnector(createPreviewJobStreamConnector())
 }
 setChatStreamTransport(upgradePreview ? upgradeChatStream : graphPreview ? async () => { throw new Error('此环境只验证整理流程，请返回交互预览试用阅读聊天') } : previewChatStream)
+if (useSyntheticPreviewAdapter) {
+  setOrganizerStreamTransport(async (sessionId, body) => {
+    const session = await messageOrganizerSession(sessionId, body)
+    const lastText = [...session.history].reverse().find(item => item.role === 'assistant')?.content || ''
+    const encoder = new TextEncoder()
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'meta', session_id: sessionId })}\n\n`))
+        if (lastText) controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'delta', text: lastText })}\n\n`))
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done', session })}\n\n`))
+        controller.close()
+      },
+    })
+    return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })
+  })
+}
 const { useTaskStore } = await import('@/store/taskStore')
 await useTaskStore.persist.rehydrate()
 let tasks = getPreviewTasks()

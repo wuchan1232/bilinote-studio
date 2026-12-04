@@ -6,6 +6,7 @@ import './work-progress.css'
 
 const phaseNames: Record<string, string> = {
   searching: '正在搜索', search_web: '正在搜索', native_search: '正在搜索',
+  searching_videos: '正在搜索公开视频', proposing_plan: '正在生成整理计划',
   read_web: '正在读取网页', reading_web: '正在读取网页', read_web_page: '正在读取网页',
   tool: '正在使用工具', retrieving: '正在查找资料', reading_notes: '正在读取笔记',
   generating: '正在组织回答', compacting: '正在压缩上下文',

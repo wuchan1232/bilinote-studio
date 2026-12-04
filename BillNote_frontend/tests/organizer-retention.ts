@@ -19,6 +19,17 @@ async function run() {
   const { useOrganizerStore: store } = await import('@/store/organizerStore')
   const calls: { path: string; body: Record<string, unknown> }[] = []
   request.defaults.adapter = async config => { calls.push({ path: config.url || '', body: typeof config.data === 'string' ? JSON.parse(config.data) : config.data || {} }); return mock.previewAdapter(config) }
+  api.setOrganizerStreamTransport(async (sessionId, body) => {
+    const session = await api.messageOrganizerSession(sessionId, body)
+    const encoder = new TextEncoder()
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done', session })}\n\n`))
+        controller.close()
+      },
+    })
+    return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })
+  })
   const notesBefore = await request.get('/notes')
   assert.equal((await api.getOrganizerRetention()).limit, 10, 'Mock and server default retain ten sessions')
   const first = await api.previewOrganizerRetention('create')

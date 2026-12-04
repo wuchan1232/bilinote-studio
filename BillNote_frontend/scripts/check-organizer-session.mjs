@@ -1,9 +1,19 @@
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
+import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const organizerPageSource = fs.readFileSync(path.join(root, 'src/pages/OrganizerPage/index.tsx'), 'utf8')
+if (organizerPageSource.includes('OrganizerScopePicker')) {
+  console.error('FAIL: OrganizerPage/index.tsx 仍残留常驻 OrganizerScopePicker')
+  process.exit(1)
+}
+if (organizerPageSource.includes('setInterval')) {
+  console.error('FAIL: OrganizerPage/index.tsx 仍残留 setInterval 轮询')
+  process.exit(1)
+}
 const require = createRequire(import.meta.url)
 const { build } = createRequire(require.resolve('vite/package.json'))('esbuild')
 for (const name of ['organizer-session', 'organizer-retention']) {
