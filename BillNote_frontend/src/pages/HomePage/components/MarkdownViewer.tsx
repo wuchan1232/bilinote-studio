@@ -892,8 +892,6 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
               durationHint={currentTask?.audioMeta?.duration || 0}
               seekCommand={mediaSeekCommand}
               buildExternalUrl={buildPlayerExternalUrl}
-              translatingCaptions={translatingCaptions}
-              onTranslateCaptions={currentTaskId ? handleTranslateCaptions : undefined}
               onTimeUpdate={handlePlayerTimeUpdate}
               onUnavailable={handlePlayerUnavailable}
               onClose={handlePlayerClose}

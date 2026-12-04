@@ -7,7 +7,6 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import {
@@ -16,7 +15,6 @@ import {
   ChevronRight,
   ExternalLink,
   Languages,
-  Loader2,
   Pause,
   PictureInPicture2,
   Play,
@@ -31,8 +29,6 @@ import {
   findSegmentIndexForTime,
   formatMediaTime,
   hasTranslatedCaptions,
-  hasUntranslatedCaptions,
-  isForeignTranscript,
   nextPlaybackRate,
   type MediaConcatSegment,
   type OnlineVideoEmbed,
@@ -138,8 +134,6 @@ interface MiniMediaPlayerProps {
   seekCommand: MediaSeekCommand | null
   externalUrl?: string | null
   buildExternalUrl?: (seconds: number) => string | null
-  translatingCaptions?: boolean
-  onTranslateCaptions?: (options?: { force?: boolean }) => void | Promise<void>
   onTimeUpdate?: (seconds: number) => void
   onPlayingChange?: (playing: boolean) => void
   onUnavailable?: () => void
@@ -200,8 +194,6 @@ export default function MiniMediaPlayer({
   seekCommand,
   externalUrl,
   buildExternalUrl,
-  translatingCaptions = false,
-  onTranslateCaptions,
   onTimeUpdate,
   onPlayingChange,
   onUnavailable,
@@ -1270,15 +1262,7 @@ export default function MiniMediaPlayer({
   const activeCaptionOriginal = (activeCaptionSegment?.text || '').trim()
   const activeCaptionTranslated = (activeCaptionSegment?.translated_text || '').trim()
   const captionsTranslated = useMemo(() => hasTranslatedCaptions(transcriptSegments), [transcriptSegments])
-  const captionsPartiallyMissing = useMemo(
-    () => captionsTranslated && hasUntranslatedCaptions(transcriptSegments),
-    [captionsTranslated, transcriptSegments],
-  )
-  const captionsNeedTranslate = useMemo(
-    () => !captionsTranslated && isForeignTranscript(transcriptSegments),
-    [captionsTranslated, transcriptSegments],
-  )
-  const canShowTranslateAction = hasTranscriptCaptions && (captionsTranslated || (captionsNeedTranslate && Boolean(onTranslateCaptions)))
+  const canShowTranslateAction = hasTranscriptCaptions && captionsTranslated
 
   const activeCaptionPrimary = useMemo(() => {
     if (activeCaptionTranslated && captionDisplayMode !== 'original') {
@@ -1301,43 +1285,21 @@ export default function MiniMediaPlayer({
 
   const activeCaptionText = activeCaptionPrimary
 
-  const handleTranslateAction = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
-    if (translatingCaptions) return
-    if (event.shiftKey && onTranslateCaptions) {
-      void onTranslateCaptions({ force: true })
-      return
-    }
-    if (captionsTranslated) {
-      setCaptionDisplayMode(prev => {
-        const next: CaptionDisplayMode = prev === 'bilingual' ? 'zh' : prev === 'zh' ? 'original' : 'bilingual'
-        writeCaptionDisplayMode(next)
-        announce(next === 'bilingual' ? '字幕：双语' : next === 'zh' ? '字幕：仅中文' : '字幕：原文')
-        return next
-      })
-      return
-    }
-    if (onTranslateCaptions) {
-      void onTranslateCaptions({ force: false })
-    }
-  }, [translatingCaptions, captionsTranslated, onTranslateCaptions, announce])
+  const handleTranslateAction = useCallback(() => {
+    if (!captionsTranslated) return
+    setCaptionDisplayMode(prev => {
+      const next: CaptionDisplayMode = prev === 'bilingual' ? 'zh' : prev === 'zh' ? 'original' : 'bilingual'
+      writeCaptionDisplayMode(next)
+      announce(next === 'bilingual' ? '字幕：双语' : next === 'zh' ? '字幕：仅中文' : '字幕：原文')
+      return next
+    })
+  }, [captionsTranslated, announce])
 
-  const handleTranslateContextMenu = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
-    if (!onTranslateCaptions || translatingCaptions) return
-    event.preventDefault()
-    void onTranslateCaptions({ force: !captionsPartiallyMissing })
-  }, [onTranslateCaptions, translatingCaptions, captionsPartiallyMissing])
-
-  const translateActionTitle = translatingCaptions
-    ? '正在翻译字幕…'
-    : captionsTranslated
-      ? `${
-          captionDisplayMode === 'bilingual'
-            ? '双语字幕（点击切仅中文'
-            : captionDisplayMode === 'zh'
-              ? '中文译文（点击切原文'
-              : '原文字幕（点击切双语'
-        }${onTranslateCaptions ? (captionsPartiallyMissing ? ' · 右键补译缺失）' : ' · 右键重译）') : '）'}`
-      : '翻译外语字幕为中文'
+  const translateActionTitle = captionDisplayMode === 'bilingual'
+    ? '双语字幕（点击切仅中文）'
+    : captionDisplayMode === 'zh'
+      ? '仅中文（点击切原文）'
+      : '原文字幕（点击切双语）'
 
   const embedIframeSrc = useMemo(() => {
     if (!isEmbedMode || !onlineEmbed) return ''
@@ -1581,18 +1543,12 @@ export default function MiniMediaPlayer({
                   {canShowTranslateAction && (
                     <button
                       type="button"
-                      className={`apple-pip-icon ${captionsTranslated && captionDisplayMode !== 'original' ? 'is-active' : ''}`}
+                      className={`apple-pip-icon ${captionDisplayMode !== 'original' ? 'is-active' : ''}`}
                       aria-label={translateActionTitle}
                       title={translateActionTitle}
-                      disabled={translatingCaptions}
                       onClick={handleTranslateAction}
-                      onContextMenu={handleTranslateContextMenu}
                     >
-                      {translatingCaptions ? (
-                        <Loader2 size={11.5} className="animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Languages size={11.5} strokeWidth={1.85} aria-hidden="true" />
-                      )}
+                      <Languages size={11.5} strokeWidth={1.85} aria-hidden="true" />
                     </button>
                   )}
                   {resolvedExternalUrl && (
@@ -1820,18 +1776,12 @@ export default function MiniMediaPlayer({
                   {canShowTranslateAction && (
                     <button
                       type="button"
-                      className={`apple-pip-dock-btn ${captionsTranslated && captionDisplayMode !== 'original' ? 'is-active' : ''}`}
+                      className={`apple-pip-dock-btn ${captionDisplayMode !== 'original' ? 'is-active' : ''}`}
                       aria-label={translateActionTitle}
                       title={translateActionTitle}
-                      disabled={translatingCaptions}
                       onClick={handleTranslateAction}
-                      onContextMenu={handleTranslateContextMenu}
                     >
-                      {translatingCaptions ? (
-                        <Loader2 size={10.5} className="animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Languages size={10.5} strokeWidth={1.65} aria-hidden="true" />
-                      )}
+                      <Languages size={10.5} strokeWidth={1.65} aria-hidden="true" />
                     </button>
                   )}
                   <button
