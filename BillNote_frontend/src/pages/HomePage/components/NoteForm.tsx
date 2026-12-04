@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useForm, useWatch, type FieldErrors } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -39,7 +39,7 @@ import {
 import { uploadFile } from '@/services/upload'
 import { useTaskStore, type Task } from '@/store/taskStore'
 import { useFolderStore } from '@/store/folderStore'
-import CollectionImportPanel from './CollectionImportPanel'
+const CollectionImportPanel = lazy(() => import('./CollectionImportPanel'))
 import { useModelStore } from '@/store/modelStore'
 import { usePurposeModelStore } from '@/store/purposeModelStore'
 import { useCreateNoteDraftStore } from '@/store/createNoteDraftStore'
@@ -574,14 +574,16 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                 )}
 
                 {!isLocal && collectionResolution && (
-                  <CollectionImportPanel
-                    resolution={collectionResolution}
-                    modelLabel={currentModelLabel}
-                    submitting={batchSubmitting}
-                    disabled={locked}
-                    onDismiss={() => setCollectionResolution(null)}
-                    onSubmitBatch={handleBatchSubmit}
-                  />
+                  <Suspense fallback={null}>
+                    <CollectionImportPanel
+                      resolution={collectionResolution}
+                      modelLabel={currentModelLabel}
+                      submitting={batchSubmitting}
+                      disabled={locked}
+                      onDismiss={() => setCollectionResolution(null)}
+                      onSubmitBatch={handleBatchSubmit}
+                    />
+                  </Suspense>
                 )}
 
                 {isLocal && (

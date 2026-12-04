@@ -2,9 +2,8 @@ import { lazy, Suspense, useState, useEffect, useMemo, useCallback, memo, FC } f
 import { useSourceNavigationStore } from '@/store/sourceNavigationStore'
 import { usePlaybackClockStore } from '@/store/playbackClockStore'
 import { resolveQuoteTargets } from '@/utils/quoteSource'
-import { renderedNoteMarkdown, resolveSearchTarget, scrollToSearchMatch } from '@/utils/searchLocation'
-import ReactMarkdown from 'react-markdown'
-import { Play, ExternalLink, Sparkles, Loader2 } from 'lucide-react'
+import { resolveSearchTarget, scrollToSearchMatch } from '@/utils/searchLocation'
+import { Play, Sparkles, Loader2 } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import {
   createUserAnnotation,
@@ -20,18 +19,11 @@ import {
   type UserAnnotationRecord,
 } from '@/services/note'
 import { findSegmentIndexForTime, resolveOnlineVideoEmbed, resolveTimestampAction } from '@/utils/mediaTranscriptSync'
-import MiniMediaPlayer, { type MediaSeekCommand } from './MiniMediaPlayer'
+import type { MediaSeekCommand } from './MiniMediaPlayer'
 import { buildOriginTimeUrl } from '@/types/structuredNote'
 import { usePurposeModelStore } from '@/store/purposeModelStore'
-import CodeBlock from '@/components/CodeBlock'
-import NoteImage from '@/components/NoteImage'
 import { NoteImageChatContext, type NoteImageChatTarget } from '@/components/NoteImageChatContext'
 import ReadingChatLayout from './ReadingChatLayout'
-import gfm from 'remark-gfm'
-import remarkMath from 'remark-math'
-import rehypeKatex from 'rehype-katex'
-import rehypeSlug from 'rehype-slug'
-import 'katex/dist/katex.min.css'
 import 'github-markdown-css/github-markdown-light.css'
 import { useTaskStore } from '@/store/taskStore'
 import { noteStyles } from '@/constant/note.ts'
@@ -41,8 +33,8 @@ import { scrollMotion } from '@/utils/motion'
 import { freezeReaderWidth } from '@/utils/freezeReaderWidth'
 import VideoBanner from '@/pages/HomePage/components/VideoBanner.tsx'
 import ReaderPane from '@/pages/HomePage/components/ReaderPane'
-import { rehypeNoteOutline, resolveChapter, scrollToChapter } from '@/utils/noteOutline'
-import ReadingSelection, { rehypeReadingBlocks, type SelectionAnnotationDraft } from './ReadingSelection'
+import { scrollToChapter } from '@/utils/noteOutline'
+import ReadingSelection, { type SelectionAnnotationDraft } from './ReadingSelection'
 import type { AssistantAnnotationDraft } from './ChatPanel'
 import { useReadingAssistantStore, permanentSessionKey, type ReadingAttachment } from '@/store/readingAssistantStore'
 import { resolveStructuredNote, structuredNoteToMindmapMarkdown } from '@/types/structuredNote'
@@ -60,284 +52,14 @@ const ChatPanel = lazy(() => import('@/pages/HomePage/components/ChatPanel.tsx')
 const TranscriptViewer = lazy(() => import('@/pages/HomePage/components/transcriptViewer.tsx'))
 const SelectionAnnotationDialog = lazy(() => import('./SelectionAnnotationDialog'))
 const RelatedNotesSection = lazy(() => import('./RelatedNotesSection'))
+const LegacyMarkdownBody = lazy(() => import('./LegacyMarkdownBody'))
+const MiniMediaPlayer = lazy(() => import('./MiniMediaPlayer'))
 
 interface MarkdownViewerProps {
   status: 'idle' | 'loading' | 'success' | 'failed'
 }
 
-const remarkPlugins = [gfm, remarkMath]
-const rehypePlugins = [rehypeKatex, rehypeSlug, rehypeNoteOutline, rehypeReadingBlocks]
 const EMPTY_TRANSCRIPT_SEGMENTS: never[] = []
-// Inserted by backend/app/gpt/universal_gpt.py when a long transcript is generated in parts.
-const SEGMENT_NOTICE = '以下保留各来源分段的完整正文，未进行跨段模型合并。'
-const SOURCE_SEGMENT = /^来源分段\s*\d+\s*$/
-const plainText = (node: unknown): string => typeof node === 'string' || typeof node === 'number' ? String(node)
-  : Array.isArray(node) ? node.map(plainText).join('')
-  : node && typeof node === 'object' && 'props' in node ? plainText((node as { props?: { children?: unknown } }).props?.children) : ''
-
-/**
- * 构建 ReactMarkdown components 对象，baseURL 用于修正图片路径。
- * 使用函数 + useMemo 避免每次渲染都创建新的函数实例。
- */
-type MarkdownTagProps = Record<string, unknown> & {
-  children?: React.ReactNode
-  href?: string
-  src?: string
-  inline?: boolean
-  className?: string
-  node?: unknown
-  ordered?: boolean
-  index?: number
-  depth?: number
-  isHeader?: boolean
-}
-
-function createMarkdownComponents(baseURL: string, resourceBase?: string) {
-  return {
-    h1: ({ children, ...props }: MarkdownTagProps) => (
-      <h1
-        className="text-primary my-6 scroll-m-20 text-3xl font-extrabold tracking-tight lg:text-4xl"
-        {...props}
-      >
-        {children}
-      </h1>
-    ),
-    h2: ({ children, ...props }: MarkdownTagProps) => SOURCE_SEGMENT.test(plainText(children)) ? (
-      <h2 className="note-source-segment" {...props}>{children}</h2>
-    ) : (
-      <h2
-        className="text-primary mt-10 mb-4 scroll-m-20 border-b pb-2 text-2xl font-semibold tracking-tight first:mt-0"
-        {...props}
-      >
-        {children}
-      </h2>
-    ),
-    h3: ({ children, ...props }: MarkdownTagProps) => (
-      <h3
-        className="text-primary mt-8 mb-4 scroll-m-20 text-xl font-semibold tracking-tight"
-        {...props}
-      >
-        {children}
-      </h3>
-    ),
-    h4: ({ children, ...props }: MarkdownTagProps) => (
-      <h4
-        className="text-primary mt-6 mb-2 scroll-m-20 text-lg font-semibold tracking-tight"
-        {...props}
-      >
-        {children}
-      </h4>
-    ),
-    p: ({ children, ...props }: MarkdownTagProps) => (
-      <p className="leading-7 [&:not(:first-child)]:mt-6" {...props}>
-        {children}
-      </p>
-    ),
-    a: ({ href, children, ...props }: MarkdownTagProps) => {
-      const firstChild = Array.isArray(children) ? children[0] : children
-      const isOriginLink =
-        typeof firstChild === 'string' &&
-        firstChild.startsWith('原片 @')
-
-      if (isOriginLink) {
-        const timeMatch = (firstChild as string).match(/原片 @ (\d{2}:\d{2})/)
-        const timeText = timeMatch ? timeMatch[1] : '原片'
-
-        return (
-          <span className="origin-link my-2 inline-flex">
-            <a
-              href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-sm font-medium text-blue-700 transition-colors hover:bg-blue-100"
-              {...props}
-            >
-              <Play className="h-3.5 w-3.5" />
-              <span>原片（{timeText}）</span>
-            </a>
-          </span>
-        )
-      }
-
-      // 处理笔记内部锚点链接（如目录跳转）
-      if (href?.startsWith('#')) {
-        const handleAnchorClick = (e: React.MouseEvent) => {
-          e.preventDefault()
-          const link = e.currentTarget as HTMLElement
-          const root = link.closest<HTMLElement>('.markdown-body')
-          const target = root ? resolveChapter(root, href, link.textContent || '') : null
-          if (target) {
-            scrollToChapter(target, scrollMotion())
-          } else {
-            toast.error('未找到对应章节')
-          }
-        }
-
-        return (
-          <a
-            href={href}
-            onClick={handleAnchorClick}
-            className="text-primary hover:text-primary/80 inline-flex items-center gap-0.5 font-medium underline underline-offset-4"
-            {...props}
-          >
-            {children}
-          </a>
-        )
-      }
-
-      return (
-        <a
-          href={href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-primary hover:text-primary/80 inline-flex items-center gap-0.5 font-medium underline underline-offset-4"
-          {...props}
-        >
-          {children}
-          {href?.startsWith('http') && (
-            <ExternalLink className="ml-0.5 inline-block h-3 w-3" />
-          )}
-        </a>
-      )
-    },
-    img: (rawProps: MarkdownTagProps) => {
-      const props = { ...rawProps }
-      delete props.node
-      let src = String(props.src || '')
-      if (resourceBase && !/^(?:[a-z][a-z\d+.-]*:|\/\/|\/)/i.test(src)) {
-        src = new URL(src, new URL(baseURL + resourceBase, window.location.origin)).toString()
-      } else if (src.startsWith('/api/') && baseURL) {
-        src = baseURL + src
-      } else if (src.startsWith('/') && !src.startsWith('/api/')) {
-        src = baseURL + src
-      }
-      props.src = src
-
-      return (
-        <NoteImage {...props} />
-      )
-    },
-    strong: ({ children, ...props }: MarkdownTagProps) => (
-      <strong className="text-primary font-bold" {...props}>
-        {children}
-      </strong>
-    ),
-    li: (rawProps: MarkdownTagProps) => {
-      const { children, ...props } = rawProps
-      delete props.ordered
-      delete props.index
-      delete props.node
-      const rawText = String(children)
-      const isFakeHeading = /^(\*\*.+\*\*)$/.test(rawText.trim())
-
-      if (isFakeHeading) {
-        return (
-          <div className="text-primary my-4 text-lg font-bold">{children}</div>
-        )
-      }
-
-      return (
-        <li className="my-1" {...props}>
-          {children}
-        </li>
-      )
-    },
-    ul: (rawProps: MarkdownTagProps) => {
-      const { children, ...props } = rawProps
-      delete props.ordered
-      delete props.depth
-      delete props.node
-      return (
-        <ul className="my-6 ml-6 list-disc [&>li]:mt-2" {...props}>
-          {children}
-        </ul>
-      )
-    },
-    ol: (rawProps: MarkdownTagProps) => {
-      const { children, ...props } = rawProps
-      delete props.ordered
-      delete props.depth
-      delete props.node
-      return (
-        <ol className="my-6 ml-6 list-decimal [&>li]:mt-2" {...props}>
-          {children}
-        </ol>
-      )
-    },
-    blockquote: ({ children, ...props }: MarkdownTagProps) => (
-      <blockquote
-        className="mt-6 rounded-xl border border-[var(--surface-hairline)] bg-[var(--surface-panel)]/75 px-4 py-3 text-muted-foreground"
-        // Pipeline notice for chunked long videos; kept in the DOM so search offsets stay valid.
-        hidden={plainText(children).trim() === SEGMENT_NOTICE || undefined}
-        {...props}
-      >
-        {children}
-      </blockquote>
-    ),
-    code: ({ inline, className, children, ...props }: MarkdownTagProps) => {
-      const match = /language-(\w+)/.exec(className || '')
-      const codeContent = String(children).replace(/\n$/, '')
-
-      if (!inline && match) {
-        return <CodeBlock language={match[1]} code={codeContent} />
-      }
-
-      return (
-        <code
-          className="bg-muted relative rounded px-[0.3rem] py-[0.2rem] font-mono text-sm"
-          {...props}
-        >
-          {children}
-        </code>
-      )
-    },
-    table: ({ children, ...props }: MarkdownTagProps) => (
-      <div className="note-legacy-table-wrap my-6 w-full overflow-x-auto">
-        <table className="note-legacy-table w-full border-collapse text-sm" {...props}>
-          {children}
-        </table>
-      </div>
-    ),
-    th: (rawProps: MarkdownTagProps) => {
-      const { children, ...props } = rawProps
-      delete props.isHeader
-      delete props.node
-      return (
-        <th
-          className="border-muted-foreground/20 border px-4 py-2 text-left font-medium whitespace-nowrap [&[align=center]]:text-center [&[align=right]]:text-right"
-          {...props}
-        >
-          {children}
-        </th>
-      )
-    },
-    td: (rawProps: MarkdownTagProps) => {
-      const { children, ...props } = rawProps
-      delete props.isHeader
-      delete props.node
-      return (
-        <td
-          className="border-muted-foreground/20 border px-4 py-2 text-left [&[align=center]]:text-center [&[align=right]]:text-right"
-          {...props}
-        >
-          {children}
-        </td>
-      )
-    },
-    hr: ({ ...props }: MarkdownTagProps) => (
-      <hr className="border-muted-foreground/20 my-8" {...props} />
-    ),
-  }
-}
-
-// Toolbar/reading-state changes must not reparse and highlight the entire note.
-const MarkdownContent = memo(function MarkdownContent({ content, components }: {
-  content: string; components: ReturnType<typeof createMarkdownComponents>
-}) {
-  return <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
-    {renderedNoteMarkdown(content)}
-  </ReactMarkdown>
-})
 
 const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const source = useSourceNavigationStore(state => state.source)
@@ -673,9 +395,6 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   }, [rightDockTab])
   const readerIdentity = `${currentTaskId}:${activeVersionId}`
 
-  // 缓存 ReactMarkdown components，仅在 baseURL 变化时重建
-  const markdownComponents = useMemo(() => createMarkdownComponents(baseURL, resourceBase), [baseURL, resourceBase])
-
   useEffect(() => {
     if (source?.note_id === currentTaskId && source.version_id) {
       // Commit a source-selected version before the navigation request clears.
@@ -842,6 +561,10 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     })
   }, [currentTask])
   const playerAvailable = mediaAvailable || Boolean(onlineEmbed)
+  const [miniPlayerMounted, setMiniPlayerMounted] = useState(false)
+  useEffect(() => {
+    if (miniPlayerOpen && playerAvailable) setMiniPlayerMounted(true)
+  }, [miniPlayerOpen, playerAvailable])
   const mediaSrc = currentTaskId && mediaAvailable
     ? (mediaInfo?.synthetic ? 'preview-synthetic-video' : noteMediaStreamUrl(baseURL, currentTaskId))
     : ''
@@ -1056,7 +779,9 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                     />
                   ) : (
                     <>
-                      <MarkdownContent content={selectedContent} components={markdownComponents} />
+                      <Suspense fallback={<div className="py-6 text-xs text-muted-foreground">正在加载正文…</div>}>
+                        <LegacyMarkdownBody content={selectedContent} baseURL={baseURL} resourceBase={resourceBase} />
+                      </Suspense>
                       {userAnnotations.length > 0 && (
                         <section className="related-notes-strip" aria-label="个人批注">
                           <h4 className="related-notes-heading">个人批注 ({userAnnotations.length})</h4>
@@ -1154,23 +879,27 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
             </button>
           )
         })()}
-        <MiniMediaPlayer
-          open={miniPlayerOpen && playerAvailable}
-          src={mediaSrc}
-          mediaType={mediaInfo?.media_type}
-          synthetic={Boolean(mediaInfo?.synthetic)}
-          onlineEmbed={mediaAvailable ? null : onlineEmbed}
-          transcriptSegments={currentTask?.transcript?.segments || EMPTY_TRANSCRIPT_SEGMENTS}
-          spliceSegments={mediaSpliceSegments}
-          durationHint={currentTask?.audioMeta?.duration || 0}
-          seekCommand={mediaSeekCommand}
-          buildExternalUrl={buildPlayerExternalUrl}
-          translatingCaptions={translatingCaptions}
-          onTranslateCaptions={currentTaskId ? handleTranslateCaptions : undefined}
-          onTimeUpdate={handlePlayerTimeUpdate}
-          onUnavailable={handlePlayerUnavailable}
-          onClose={handlePlayerClose}
-        />
+        {(miniPlayerMounted || (miniPlayerOpen && playerAvailable)) && (
+          <Suspense fallback={null}>
+            <MiniMediaPlayer
+              open={miniPlayerOpen && playerAvailable}
+              src={mediaSrc}
+              mediaType={mediaInfo?.media_type}
+              synthetic={Boolean(mediaInfo?.synthetic)}
+              onlineEmbed={mediaAvailable ? null : onlineEmbed}
+              transcriptSegments={currentTask?.transcript?.segments || EMPTY_TRANSCRIPT_SEGMENTS}
+              spliceSegments={mediaSpliceSegments}
+              durationHint={currentTask?.audioMeta?.duration || 0}
+              seekCommand={mediaSeekCommand}
+              buildExternalUrl={buildPlayerExternalUrl}
+              translatingCaptions={translatingCaptions}
+              onTranslateCaptions={currentTaskId ? handleTranslateCaptions : undefined}
+              onTimeUpdate={handlePlayerTimeUpdate}
+              onUnavailable={handlePlayerUnavailable}
+              onClose={handlePlayerClose}
+            />
+          </Suspense>
+        )}
         </div>}
         chat={currentTask && (
           <div className="reading-dock-panes">
