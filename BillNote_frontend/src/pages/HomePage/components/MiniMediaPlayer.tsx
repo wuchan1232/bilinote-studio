@@ -48,7 +48,8 @@ import {
   videoHeightForWidth,
   type ContainerBounds,
   type FloatingVideoState,
-  type ResizeCorner,
+  type HorizontalDock,
+  type ResizeHandle,
 } from '@/utils/floatingVideoLayout'
 import './mini-media-player.css'
 
@@ -172,7 +173,7 @@ type MoveSession = {
 
 type ResizeSession = {
   kind: 'resize'
-  corner: ResizeCorner
+  corner: ResizeHandle
   pointerId: number
   captureEl: HTMLElement
   startClientX: number
@@ -180,6 +181,7 @@ type ResizeSession = {
   startLeft: number
   startTop: number
   startWidth: number
+  startDockX: HorizontalDock
 }
 
 export default function MiniMediaPlayer({
@@ -552,11 +554,15 @@ export default function MiniMediaPlayer({
           prevBounds.height - prevTotalH - prevBounds.bottomClearance,
         )
         const wasDockedBottom = prev.top >= prevMaxTop - 8
+        const prevDisplayW = displayWidthFor(prev.width, exp, null)
+        const prevMaxLeft = Math.max(FLOATING_VIDEO_EDGE_MARGIN, prevBounds.width - prevDisplayW - FLOATING_VIDEO_EDGE_MARGIN)
+        const wasDockedLeft = prev.left <= FLOATING_VIDEO_EDGE_MARGIN + 8
+        const wasDockedRight = prev.left >= prevMaxLeft - 8
         const nextWidth = clampVideoWidth(prev.width, nextBounds)
         const displayW = displayWidthFor(nextWidth, exp, null)
         const minLeft = FLOATING_VIDEO_EDGE_MARGIN
         const maxLeft = Math.max(minLeft, nextBounds.width - displayW - FLOATING_VIDEO_EDGE_MARGIN)
-        const dockedLeft = prev.dockX === 'left' ? minLeft : maxLeft
+        const targetLeft = wasDockedRight ? maxLeft : wasDockedLeft ? minLeft : prev.left
         const nextTotalH = currentTotalHeight(nextWidth, exp, null)
         const nextMaxTop = Math.max(
           FLOATING_VIDEO_EDGE_MARGIN,
@@ -564,8 +570,9 @@ export default function MiniMediaPlayer({
         )
         const targetTop = wasDockedBottom ? nextMaxTop : prev.top
         const extra = extraHeightForClamping(nextWidth, exp, null)
-        const clamped = clampVideoPosition(dockedLeft, targetTop, displayW, nextBounds, extra)
-        return { width: nextWidth, left: clamped.left, top: clamped.top, dockX: prev.dockX }
+        const clamped = clampVideoPosition(targetLeft, targetTop, displayW, nextBounds, extra)
+        const nextDock: HorizontalDock = clamped.left + displayW / 2 <= nextBounds.width / 2 ? 'left' : 'right'
+        return { width: nextWidth, left: clamped.left, top: clamped.top, dockX: nextDock }
       })
     }
 
@@ -795,7 +802,7 @@ export default function MiniMediaPlayer({
     beginMoveSession(event, true)
   }, [beginMoveSession])
 
-  const startResize = useCallback((corner: ResizeCorner, event: ReactPointerEvent<HTMLElement>) => {
+  const startResize = useCallback((corner: ResizeHandle, event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return
     event.stopPropagation()
     const captureEl = event.currentTarget
@@ -810,6 +817,7 @@ export default function MiniMediaPlayer({
       startLeft: cur.left,
       startTop: cur.top,
       startWidth: cur.width,
+      startDockX: cur.dockX,
     }
     setInteractionMode('resizing')
     try {
@@ -1003,6 +1011,7 @@ export default function MiniMediaPlayer({
       deltaY: dy,
       bounds: boundsRef.current,
       extraHeight: extra,
+      dockX: session.startDockX,
     })
     scheduleMoveFrame({ left: resized.left, top: resized.top, width: resized.width, curtain: 'keep' })
   }, [applyPhysicsStyle, canExpandVideo, currentTotalHeight, displayWidthFor, extraHeightForClamping, scheduleMoveFrame])
@@ -1181,19 +1190,20 @@ export default function MiniMediaPlayer({
       return
     }
 
-    // 缩放结束磁吸
+    // 缩放结束原地落位：仅边界夹紧并更新停靠归属，不强制磁吸弹走
     const cur = liveCur
+    const b = boundsRef.current
     const extra = extraHeightForClamping(cur.width, videoExpandedRef.current, null)
-    const snapped = snapVideoPosition(cur.left, cur.top, cur.width, boundsRef.current, extra)
-    if (snapped.dockX === 'right') triggerDockSlide()
+    const clamped = clampVideoPosition(cur.left, cur.top, cur.width, b, extra)
+    const nextDock: HorizontalDock = clamped.left + cur.width / 2 <= b.width / 2 ? 'left' : 'right'
     const next: FloatingVideoState = {
       width: cur.width,
-      left: snapped.left,
-      top: snapped.top,
-      dockX: snapped.dockX,
+      left: clamped.left,
+      top: clamped.top,
+      dockX: nextDock,
     }
     setFloating(next)
-    persistFloatingLayout(next, boundsRef.current, extra)
+    persistFloatingLayout(next, b, extra)
     announce('播放器尺寸已更新')
   }, [announce, canExpandVideo, cancelPendingMoveFrame, computePointerVelocity, currentTotalHeight, displayWidthFor, extraHeightForClamping, isEmbedMode, isLocalVideo, onClose, resetPhysicsStyle, setExpandedAnchored, triggerDockSlide])
 
@@ -1362,7 +1372,11 @@ export default function MiniMediaPlayer({
     ? { height: `${activeStageHeight}px` }
     : undefined
 
-  const resizeCorners: Array<{ corner: ResizeCorner; label: string }> = [
+  const resizeHandles: Array<{ corner: ResizeHandle; label: string }> = [
+    { corner: 'n', label: '拖拽上边缘调整尺寸' },
+    { corner: 's', label: '拖拽下边缘调整尺寸' },
+    { corner: 'e', label: '拖拽右边缘调整尺寸' },
+    { corner: 'w', label: '拖拽左边缘调整尺寸' },
     { corner: 'nw', label: '拖拽左上角调整尺寸' },
     { corner: 'ne', label: '拖拽右上角调整尺寸' },
     { corner: 'sw', label: '拖拽左下角调整尺寸' },
@@ -1862,8 +1876,8 @@ export default function MiniMediaPlayer({
             </div>
           )}
 
-          {/* 展开态四角受限等比缩放热区 */}
-          {isShowingVideo && resizeCorners.map(({ corner, label }) => (
+          {/* 展开态四边与四角受限等比缩放热区 */}
+          {isShowingVideo && resizeHandles.map(({ corner, label }) => (
             <div
               key={corner}
               data-resize-corner={corner}

@@ -1,5 +1,6 @@
 export type HorizontalDock = 'left' | 'right'
-export type ResizeCorner = 'nw' | 'ne' | 'sw' | 'se'
+export type ResizeHandle = 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w'
+export type ResizeCorner = ResizeHandle
 
 export interface ContainerBounds {
   width: number
@@ -20,10 +21,16 @@ export interface FloatingSizeLimits {
 }
 
 export const FLOATING_VIDEO_MIN_WIDTH = 240
-export const FLOATING_VIDEO_MAX_WIDTH = 560
+export const FLOATING_VIDEO_MAX_WIDTH = 960
 export const FLOATING_VIDEO_DEFAULT_WIDTH = 360
 export const FLOATING_VIDEO_EDGE_MARGIN = 14
 export const FLOATING_VIDEO_VERTICAL_SNAP_THRESHOLD = 44
+
+const ASPECT_RATIO_W = 16
+const ASPECT_RATIO_H = 9
+const ASPECT_DIAG = Math.hypot(ASPECT_RATIO_W, ASPECT_RATIO_H)
+const DIAG_UNIT_X = ASPECT_RATIO_W / ASPECT_DIAG
+const DIAG_UNIT_Y = ASPECT_RATIO_H / ASPECT_DIAG
 
 const LAYOUT_STORAGE_KEY = 'bilinote-video-pip-layout-v1'
 
@@ -34,14 +41,14 @@ export function videoHeightForWidth(width: number): number {
 /**
  * 计算当前容器尺寸下允许的视频宽度上下限：
  * - 不小于 240px（除非容器极窄）
- * - 不大于 560px，且不超过容器宽度的 68%、不超过容器可用高度 52% 对应的 16:9 宽度
+ * - 不大于 960px，且不超过容器宽度的 85%、不超过容器可用高度 82% 对应的 16:9 宽度
  */
 export function computeVideoSizeLimits(bounds: ContainerBounds): FloatingSizeLimits {
   const usableW = Math.max(180, bounds.width - FLOATING_VIDEO_EDGE_MARGIN * 2)
   const usableH = Math.max(120, bounds.height - FLOATING_VIDEO_EDGE_MARGIN - bounds.bottomClearance)
   const minW = Math.min(FLOATING_VIDEO_MIN_WIDTH, usableW)
-  const maxByWidth = Math.floor(bounds.width * 0.68)
-  const maxByHeight = Math.floor((usableH * 0.56) * (16 / 9))
+  const maxByWidth = Math.floor(bounds.width * 0.85)
+  const maxByHeight = Math.floor((usableH * 0.82) * (16 / 9))
   const maxW = Math.max(
     minW,
     Math.min(FLOATING_VIDEO_MAX_WIDTH, usableW, maxByWidth, maxByHeight),
@@ -124,10 +131,12 @@ export function snapVideoPosition(
 }
 
 /**
- * 根据拖拽的缩放角（nw/ne/sw/se）计算等比 16:9 缩放后的新宽度与锚点补偿位置（保持对角固定不动）。
+ * 根据拖拽的缩放热区（四角 nw/ne/sw/se 或四边 n/s/e/w）计算等比 16:9 缩放后的新宽度与锚点补偿位置：
+ * - 四边按单轴直接换算 16:9 宽度，锁死对侧边不动；
+ * - 四角沿 16:9 对角单位向量做连续投影，消除跨越 45° 时的阶跃跳变。
  */
 export function computeResizedFloatingRect(options: {
-  corner: ResizeCorner
+  corner: ResizeHandle
   startLeft: number
   startTop: number
   startWidth: number
@@ -135,25 +144,50 @@ export function computeResizedFloatingRect(options: {
   deltaY: number
   bounds: ContainerBounds
   extraHeight?: number
+  dockX?: HorizontalDock
 }): { width: number; left: number; top: number } {
   const extraHeight = options.extraHeight || 0
   const startHeight = videoHeightForWidth(options.startWidth)
-  const horizontalSign = options.corner === 'ne' || options.corner === 'se' ? 1 : -1
-  const verticalSign = options.corner === 'sw' || options.corner === 'se' ? 1 : -1
+  const handle = options.corner
 
-  // 取水平与垂直换算为宽度的主导增量，拖拽更跟手
-  const candidateByX = options.startWidth + options.deltaX * horizontalSign
-  const candidateByY = options.startWidth + (options.deltaY * verticalSign) * (16 / 9)
-  const rawWidth = Math.abs(options.deltaX) >= Math.abs(options.deltaY) ? candidateByX : candidateByY
+  let rawWidth = options.startWidth
+  if (handle === 'e') {
+    rawWidth = options.startWidth + options.deltaX
+  } else if (handle === 'w') {
+    rawWidth = options.startWidth - options.deltaX
+  } else if (handle === 's') {
+    rawWidth = options.startWidth + options.deltaY * (ASPECT_RATIO_W / ASPECT_RATIO_H)
+  } else if (handle === 'n') {
+    rawWidth = options.startWidth - options.deltaY * (ASPECT_RATIO_W / ASPECT_RATIO_H)
+  } else {
+    const signX = handle === 'ne' || handle === 'se' ? 1 : -1
+    const signY = handle === 'sw' || handle === 'se' ? 1 : -1
+    const projected = options.deltaX * signX * DIAG_UNIT_X + options.deltaY * signY * DIAG_UNIT_Y
+    rawWidth = options.startWidth + projected / DIAG_UNIT_X
+  }
+
   const nextWidth = clampVideoWidth(rawWidth, options.bounds)
   const nextHeight = videoHeightForWidth(nextWidth)
 
   let nextLeft = options.startLeft
   let nextTop = options.startTop
-  if (options.corner === 'nw' || options.corner === 'sw') {
+  const maxStartTop = Math.max(
+    FLOATING_VIDEO_EDGE_MARGIN,
+    options.bounds.height - (startHeight + extraHeight) - options.bounds.bottomClearance,
+  )
+  const anchoredBottom = options.startTop >= maxStartTop - 8
+  const inferredDockX: HorizontalDock = options.dockX
+    ?? (options.startLeft + options.startWidth / 2 <= options.bounds.width / 2 ? 'left' : 'right')
+
+  if (handle === 'nw' || handle === 'sw' || handle === 'w') {
+    nextLeft = options.startLeft + (options.startWidth - nextWidth)
+  } else if ((handle === 'n' || handle === 's') && inferredDockX === 'right') {
     nextLeft = options.startLeft + (options.startWidth - nextWidth)
   }
-  if (options.corner === 'nw' || options.corner === 'ne') {
+
+  if (handle === 'nw' || handle === 'ne' || handle === 'n') {
+    nextTop = options.startTop + (startHeight - nextHeight)
+  } else if ((handle === 'e' || handle === 'w') && anchoredBottom) {
     nextTop = options.startTop + (startHeight - nextHeight)
   }
 

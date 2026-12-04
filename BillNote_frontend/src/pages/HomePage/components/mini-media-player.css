@@ -841,18 +841,21 @@
   pointer-events: none;
 }
 
-/* 四角受限等比缩放热区：弧线与 11px 外框圆角零偏移重合生长，13px 尺寸避免与右上角关闭钮重叠 */
+/* 四角与四边受限等比缩放热区：四角弧线与 11px 外框圆角重合，右上角与上/右边避让关闭按钮 */
 .apple-pip-resize {
   position: absolute;
-  width: 13px;
-  height: 13px;
+  width: 15px;
+  height: 15px;
   z-index: 10;
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
 }
 
-.apple-pip-resize::after {
+.apple-pip-resize--nw::after,
+.apple-pip-resize--ne::after,
+.apple-pip-resize--sw::after,
+.apple-pip-resize--se::after {
   content: '';
   position: absolute;
   width: 11px;
@@ -872,10 +875,15 @@
   border-color: color-mix(in srgb, var(--reading-accent, #ffffff) 75%, #ffffff) !important;
 }
 
+.apple-pip-resize--n { top: 0; left: 16px; right: 32px; width: auto; height: 6px; z-index: 9; cursor: ns-resize; }
+.apple-pip-resize--s { bottom: 0; left: 16px; right: 16px; width: auto; height: 5px; z-index: 9; cursor: ns-resize; }
+.apple-pip-resize--w { left: 0; top: 16px; bottom: 16px; width: 6px; height: auto; z-index: 9; cursor: ew-resize; }
+.apple-pip-resize--e { right: 0; top: 30px; bottom: 16px; width: 6px; height: auto; z-index: 9; cursor: ew-resize; }
+
 .apple-pip-resize--nw { top: 0; left: 0; cursor: nwse-resize; }
 .apple-pip-resize--nw::after { top: 0; left: 0; border-top: 1.5px solid rgba(255, 255, 255, 0.85); border-left: 1.5px solid rgba(255, 255, 255, 0.85); border-top-left-radius: 11px; }
 
-.apple-pip-resize--ne { top: 0; right: 0; cursor: nesw-resize; }
+.apple-pip-resize--ne { top: 0; right: 0; width: 13px; height: 13px; cursor: nesw-resize; }
 .apple-pip-resize--ne::after { top: 0; right: 0; border-top: 1.5px solid rgba(255, 255, 255, 0.85); border-right: 1.5px solid rgba(255, 255, 255, 0.85); border-top-right-radius: 11px; }
 
 .apple-pip-resize--sw { bottom: 0; left: 0; cursor: nesw-resize; }
