@@ -126,8 +126,8 @@ export default function OrganizerPage() {
 
   return <main className={`organizer-page ${!state.messages.length ? 'organizer-page--empty' : ''}`}>
     <header className="organizer-topbar">
-      <span className="organizer-title">资料库助手</span>
-      <ChoiceSelect className="organizer-session-select" label="整理会话" value={state.session?.session_id || ''} disabled={busy} onChange={id => { if (id) void state.restore(id) }} options={[{ value: '', label: '选择历史对话' }, ...state.sessions.map(session => ({ value: session.session_id, label: `${session.history.find(item => item.role === 'user')?.content.slice(0, 22) || '新对话'} · ${new Date(session.updated_at * 1000).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}` }))]} />
+      <span className="organizer-title">知识助手</span>
+      <ChoiceSelect className="organizer-session-select" label="历史对话" value={state.session?.session_id || ''} disabled={busy} onChange={id => { if (id) void state.restore(id) }} options={[{ value: '', label: '选择历史对话' }, ...state.sessions.map(session => ({ value: session.session_id, label: `${session.history.find(item => item.role === 'user')?.content.slice(0, 22) || '新对话'} · ${new Date(session.updated_at * 1000).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}` }))]} />
       <button className="organizer-text-button" onClick={() => void state.clear()} disabled={busy || !state.messages.length}><Plus size={14} />新对话</button>
     </header>
     <div className="organizer-canvas">
@@ -135,7 +135,7 @@ export default function OrganizerPage() {
     {state.compactNotice && <div className="organizer-current-target" role="status">{state.compactNotice}</div>}
     {state.session?.status === 'interrupted' && <aside className="organizer-pending-summary" role="status"><span>上次处理已中断，恢复后可继续对话；不会自动执行计划。</span><button disabled={busy} onClick={() => void state.recover()}><RotateCcw size={13} />恢复对话</button></aside>}
     {pendingMessage && <aside className="organizer-pending-summary" aria-label="待确认计划"><div><strong title="核对计划后执行；输入新要求可修改计划">待确认 · {pendingMessage.plan!.operations.length} 项操作</strong></div><div><button onClick={() => document.getElementById(`organizer-plan-${pendingMessage.id}`)?.scrollIntoView({ block: 'start', behavior: scrollMotion() })}>详情</button><button disabled={busy} onClick={() => void state.cancel(pendingMessage.id)}>取消</button><button className="organizer-primary" disabled={busy} onClick={() => void perform(pendingMessage)}><Check size={13} />确认执行</button></div></aside>}
-    <section className="organizer-thread" aria-label="资料库对话" aria-live="polite">
+    <section className="organizer-thread" aria-label="知识助手对话" aria-live="polite">
       <div className="organizer-thread-inner">
         {!state.messages.length && <div className="organizer-welcome">
           <h1>查找、理解与整理资料</h1>

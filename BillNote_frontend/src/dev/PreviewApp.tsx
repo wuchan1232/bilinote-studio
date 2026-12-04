@@ -56,7 +56,8 @@ export default function PreviewApp() {
     {confirmReset && <div className="preview-confirm-backdrop"><section role="dialog" aria-modal="true" aria-label="重置预览" className="preview-confirm"><h2>重新开始试用？</h2><p>重置示例笔记、模型设置和预览对话，仅影响此预览。</p><div><button onClick={() => setConfirmReset(false)}>取消</button><button onClick={() => { setConfirmReset(false); window.dispatchEvent(new Event('bilinote-preview-reset')) }}>确认重置</button></div></section></div>}
     {showBackend && <BackendLogPanel status="running" exitCode={null} health="green" restarting={false} checking={false} checkedAt={Date.now()} detail="界面示例：连接正常。未探测真实后端。" logs={[{level:'info', text:'[示例] 服务已就绪；不连接正式安装。', ts:Date.now()}, {level:'error', text:'[示例] 转写模型尚未下载，请在音频转写设置中配置。', ts:Date.now()}]} onCheck={async()=>{}} onRestart={async()=>{throw new Error('隔离预览不执行重启')}} onCopyLogs={async()=>{try { await navigator.clipboard.writeText('[示例] 未连接正式后端'); return true } catch {return false}}} onClose={()=>setShowBackend(false)} />}
     {startupView ? <BackendInitDialog open failed={startupView === 'failed'} lastError="示例：服务在预计时间内未就绪。此页面未启动或连接真实后端。" onRetry={() => setStartupView('waiting')} /> : <HashRouter><Routes><Route path="/onboarding" element={<Onboarding checkBackend={previewBackendReady} />} /><Route path="/" element={<Index />}><Route index element={null} />
-      <Route path="organizer" element={<StandaloneWorkspace><Organizer /></StandaloneWorkspace>} />
+      <Route path="assistant" element={<StandaloneWorkspace><Organizer /></StandaloneWorkspace>} />
+      <Route path="organizer" element={<Navigate to="/assistant" replace />} />
       <Route path="settings" element={<SettingPage />}>
         <Route index element={<SettingsLanding />} />
         <Route path="general" element={<General />} />

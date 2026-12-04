@@ -8,7 +8,7 @@ const Index = () => {
   const location = useLocation()
   const routeMode: WorkspaceRouteMode = location.pathname === '/'
     ? 'home'
-    : location.pathname.startsWith('/organizer')
+    : (location.pathname.startsWith('/assistant') || location.pathname.startsWith('/organizer'))
       ? 'organizer'
       : 'settings'
 

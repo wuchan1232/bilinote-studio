@@ -64,7 +64,7 @@ export default function AboutPage() {
           {updateInfo.summary && <p className="whitespace-pre-wrap text-muted-foreground">{updateInfo.summary}</p>}
         </div>
       )}
-      <div className="settings-row"><div><h2>BiliNote Studio {editionName}</h2><p>{isQuickEdition ? '笔记生成、阅读、导图与问答，使用在线音频转写。' : hasLocalWhisper ? '包含整理助手与本地、在线音频转写的完整功能。' : '笔记生成、阅读、导图、问答与整理助手，使用在线音频转写。'} AI 生成与问答需配置你自己的模型 API。</p></div></div>
+      <div className="settings-row"><div><h2>BiliNote Studio {editionName}</h2><p>{isQuickEdition ? '笔记生成、阅读、导图与问答，使用在线音频转写。' : hasLocalWhisper ? '包含知识助手与本地、在线音频转写的完整功能。' : '笔记生成、阅读、导图、问答与知识助手，使用在线音频转写。'} AI 生成与问答需配置你自己的模型 API。</p></div></div>
       <div className="settings-row"><div><h2>项目介绍</h2><p>BiliNote Studio 支持从视频、播客、推文、网页与本地文档提取知识，生成高信噪比结构化笔记，并通过批注、自测、复习本与问答辅助深度学习。</p></div></div>
       <div className="settings-row"><div><h2>独立维护说明</h2><p>本项目基于 JefferyHcool / BiliNote 上游 v2.4.5 独立维护，是非官方衍生项目，不代表上游官方版本。</p></div></div>
       <div className="settings-row"><div><h2>许可协议</h2><p>PolyForm Noncommercial 1.0.0（Copyright © 2026 wuchan1232），仅限个人与非商业用途，未经授权禁止商业化；上游原始代码保留 MIT 许可。</p></div></div>

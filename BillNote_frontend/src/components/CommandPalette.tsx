@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useTheme } from 'next-themes'
 import {
   BookMarked,
+  BotMessageSquare,
   FileText,
   HardDrive,
   Hash,
@@ -13,6 +14,7 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react'
+import { isQuickEdition } from '@/utils/edition'
 import { useTaskStore } from '@/store/taskStore'
 import { useCreateNoteDraftStore } from '@/store/createNoteDraftStore'
 import { useSourceNavigationStore } from '@/store/sourceNavigationStore'
@@ -135,6 +137,18 @@ export default function CommandPalette({ open, onOpenChange }: Props) {
         icon: <PlusCircle size={14} strokeWidth={1.7} />,
         run: openCreateWithClipboard,
       },
+      ...(!isQuickEdition ? [{
+        id: 'action:assistant',
+        group: 'actions' as const,
+        label: '打开知识助手',
+        subtitle: '跨笔记检索问答、发现学习视频与整理资料库',
+        keywords: 'assistant organizer chat 知识助手 整理 搜索视频',
+        icon: <BotMessageSquare size={14} strokeWidth={1.7} />,
+        run: () => {
+          close()
+          navigate('/assistant')
+        },
+      }] : []),
       {
         id: 'action:review-bank',
         group: 'actions',

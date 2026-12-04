@@ -96,9 +96,9 @@ export const useOrganizerStore = create<OrganizerStore>()(persist((set, get) => 
     try { localStorage.setItem(storageKey + '-runtime', next) } catch { /* optional */ }
   }
   let pendingCreation: { scope: OrganizerScope; request?: OrganizerPlanRequest; requestId: string } | null = null
-  const forgetMissing = () => { const id = get().session?.session_id || remembered(); try { localStorage.removeItem(storageKey) } catch { /* optional */ }; set(state => ({ session: null, messages: [], sessions: state.sessions.filter(item => item.session_id !== id), error: '当前整理对话已被清理。请选择历史对话，或直接输入需求继续。' })) }
+  const forgetMissing = () => { const id = get().session?.session_id || remembered(); try { localStorage.removeItem(storageKey) } catch { /* optional */ }; set(state => ({ session: null, messages: [], sessions: state.sessions.filter(item => item.session_id !== id), error: '当前知识助手对话已被清理。请选择历史对话，或直接输入需求继续。' })) }
   const handleRetention = (preview: OrganizerRetentionPreview) => {
-    if (preview.blocked) { pendingCreation = null; set({ retentionPreview: null, error: '运行中或已中断的整理会话受到保护，目前无法腾出位置。请先完成或恢复这些会话，再新建对话。' }); return }
+    if (preview.blocked) { pendingCreation = null; set({ retentionPreview: null, error: '运行中或已中断的知识助手会话受到保护，目前无法腾出位置。请先完成或恢复这些会话，再新建对话。' }); return }
     set({ retentionPreview: preview, error: '会话列表可能已变化，请审阅当前清理名单后确认。' })
   }
   const createNew = async (confirmed = false) => {

@@ -19,7 +19,7 @@ import './api-settings.css'
 const purposes: { key: ModelPurpose; name: string; description: string; allowFollowPrimary?: boolean }[] = [
   { key: 'generation', name: '笔记生成', description: '新建笔记或重蒸馏时默认选用' },
   { key: 'reading', name: '阅读问答', description: '阅读助手默认对话模型' },
-  { key: 'organizer', name: '资料库助手', description: '全库检索、对比与整理' },
+  { key: 'organizer', name: '知识助手', description: '跨库检索、视频发现与笔记整理' },
   { key: 'translation', name: '字幕翻译', description: '外语双语字幕翻译；默认跟随主模型，可单独选免费或轻量模型', allowFollowPrimary: true },
 ]
 

@@ -98,7 +98,8 @@ function App() {
             <Route path="/onboarding" element={isQuickEdition ? <Navigate to="/" replace /> : <Onboarding />} />
             <Route path="/" element={<OnboardingGuard><Index /></OnboardingGuard>}>
               <Route index element={null} />
-              <Route path="organizer" element={isQuickEdition ? <StandaloneWorkspace><section className="settings-page"><h1>整理助手在完整版中可用</h1><p className="settings-footnote">快捷版保留笔记生成、阅读、导图与问答。</p><Link className="settings-link" to="/">返回笔记库</Link></section></StandaloneWorkspace> : <StandaloneWorkspace><OrganizerPage /></StandaloneWorkspace>} />
+              <Route path="assistant" element={isQuickEdition ? <StandaloneWorkspace><section className="settings-page"><h1>知识助手在完整版中可用</h1><p className="settings-footnote">快捷版保留笔记生成、阅读、导图与问答。</p><Link className="settings-link" to="/">返回笔记库</Link></section></StandaloneWorkspace> : <StandaloneWorkspace><OrganizerPage /></StandaloneWorkspace>} />
+              <Route path="organizer" element={<Navigate to="/assistant" replace />} />
               <Route path="settings" element={<SettingPage />}>
                 <Route index element={<SettingsLanding />} />
                 <Route path="general" element={<General />} />

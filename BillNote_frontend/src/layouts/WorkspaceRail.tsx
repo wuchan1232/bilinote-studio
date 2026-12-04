@@ -54,7 +54,7 @@ function prefersReducedMotion(): boolean {
 
 function routeMatchesRail(pathname: string, active: WorkspaceRailActive): boolean {
   if (active === 'settings') return pathname.startsWith('/settings')
-  if (active === 'organizer') return pathname.startsWith('/organizer')
+  if (active === 'organizer') return pathname.startsWith('/assistant') || pathname.startsWith('/organizer')
   return pathname === '/'
 }
 
@@ -421,11 +421,11 @@ export default function WorkspaceRail({
 
         {!isQuickEdition && (
           <Link
-            to="/organizer"
+            to="/assistant"
             className={`workspace-icon ${active === 'organizer' ? 'workspace-icon--active' : ''}`}
             aria-current={active === 'organizer' ? 'page' : undefined}
-            title="资料库助手"
-            aria-label="资料库助手"
+            title="知识助手"
+            aria-label="知识助手"
           >
             <BotMessageSquare size={17} strokeWidth={1.6} />
           </Link>

@@ -9,7 +9,7 @@ import WebSearchSettings from '@/components/WebSearchSettings'
 const purposes: { key: ModelPurpose; name: string; description: string }[] = [
   { key: 'generation', name: '笔记生成', description: '' },
   { key: 'reading', name: '阅读问答', description: '' },
-  { key: 'organizer', name: '资料库助手', description: '全库问答与笔记整理' },
+  { key: 'organizer', name: '知识助手', description: '跨库问答、视频发现与笔记整理' },
 ]
 export default function Purposes() {
   const defaults = usePurposeModelStore(state => state.defaults)
