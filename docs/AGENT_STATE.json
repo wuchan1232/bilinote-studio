@@ -6,9 +6,10 @@
   "consolidated_version": "0.6.0",
   "source": {
     "branch": "main",
-    "base_release_commit": "6ff34eb",
+    "base_release_commit": "046272e",
     "desktop_code_level": "0.6.0",
     "backend_code_level": "0.6.0",
+    "local_installed_version": "0.6.0",
     "version_fields_aligned": true,
     "workspaces": [
       "E:/codex/bilinote",

@@ -4,7 +4,7 @@
 
 BiliNote Studio 是基于 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote) v2.4.5 独立维护的非官方二次开发桌面版。在保留视频转写、AI 总结、截图、思维导图与导出链路的基础上，全面聚焦**高信噪比结构化阅读、单实体悬浮音视频回看、后台无感蒸馏队列、主动回忆自测复习、课程级批量生产与计划式资料库整理**。
 
-> **版本状态（最新定版 `v0.6.0` 本地发布准备已完成 / 公开 Release 最新 `v0.5.0`）**：`0.6.0` Windows x64 安装包已完成全链路真实验收与审计（详见 [0.6.0 发布说明](docs/releases/0.6.0.md)、[0.6.0 验收记录](docs/releases/0.6.0-validation.md) 与 [CHANGELOG.md](CHANGELOG.md)，待推送发布至 GitHub Releases）；当前公开下载页见 [GitHub Releases (`v0.5.0`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.5.0)。
+> **版本状态（最新公开 Release `v0.6.0`）**：`0.6.0` Windows x64 安装包已完成全链路真实验收、审计与发布，请前往 [GitHub Releases (`v0.6.0`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.6.0) 下载，详见 [0.6.0 发布说明](docs/releases/0.6.0.md)、[0.6.0 验收记录](docs/releases/0.6.0-validation.md) 与 [CHANGELOG.md](CHANGELOG.md)。
 
 https://github.com/user-attachments/assets/6b312937-4a66-4b2c-b808-c16d896c64bf
 
@@ -94,7 +94,7 @@ https://github.com/user-attachments/assets/6b312937-4a66-4b2c-b808-c16d896c64bf
 
 ### 1. Windows 安装（推荐）
 
-前往 [GitHub Releases](https://github.com/wuchan1232/bilinote-studio/releases) 下载单一 Windows x64 安装包（`0.6.0` 本地构建产物 `BiliNote-Studio-0.6.0-windows-x64-setup.exe`，`79,579,774` 字节，SHA-256 `411e4714055e51d0d86de71d821ece5431fbaeaaf01465fbffeb935c970e14bd`，待推送发布；上一公开版为 `v0.5.0`）及校验文件 `SHA256SUMS.txt`，核对 SHA-256 后运行安装。
+前往 [GitHub Releases (`v0.6.0`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.6.0) 下载单一 Windows x64 安装包（`BiliNote-Studio-0.6.0-windows-x64-setup.exe`，`79,557,306` 字节，SHA-256 `f80191b05158e5aa6f8c4438bcc9895e08b4421705e880cd1e7d38560bc92c5c`）及校验文件 `SHA256SUMS.txt`，核对 SHA-256 后运行安装。
 
 - **独立身份与数据分离**：公开安装版应用标识 `com.bilinote.studio`，后端端口 `38484`，用户数据位于 `%LOCALAPPDATA%\BiliNoteStudio`，不覆盖原版 BiliNote，也不会自动导入旧数据库；Studio `0.2.0 / 0.3.0 / 0.4.x / 0.5.0 / 0.6.0` 覆盖安装自动保留数据。
 - **外部依赖说明**：首次使用视频生成功能需本机已安装 FFmpeg 并配置转写与大模型服务；仅阅读、管理资料或导入 `.srt/.vtt` 字幕及本地文档不需要 FFmpeg。

@@ -4,13 +4,13 @@
 
 ## 当前仓库状态与版本口径
 
-- **主开发工作区与发布准备状态**：`e:\agy work\bilinote studio` 当前已定版 **`0.6.0`**（已完成 6A–6E 全 5 里程碑开发、隔离环境 5 场景端到端真实验收、前后端全量回归、Windows x64 安装包构建与 `38484` 洁净运行时审计，待用户授权后推送 GitHub Release）；本机正式版 `E:\AI-Tools\BiliNote` 当前仍运行含 T1~T6 热更新的 `0.4.2` 桌面端 + `0.4.2` 后端，本轮未改动或重启正式版。
+- **主开发工作区与发布/实装状态**：`e:\agy work\bilinote studio` 已完成 **`0.6.0`** 全 5 里程碑开发、隔离环境 5 场景端到端真实验收、5 批预览期 UI 工艺精修、Windows x64 安装包重构与 `38484` 洁净运行时审计、GitHub `v0.6.0` 公开发布，以及本机正式版 `E:\AI-Tools\BiliNote` 原子实装与主桌面启动全量验真。
 - **`0.6.0` 核心升级**：
   - **知识助手全面重构**（原「资料库助手」）：主路由 `/assistant`（保留 `/organizer` 重定向与 `/api/organizer/*`、`defaults.organizer` 兼容）；后端升级为统一 LangGraph 工具循环与 1A 安全模型（全库只读自主协作 + 写操作强确认/可撤销），新增 `library_search` 分层加权与 `list_library_overview`、`video_search`（含 B 站 `-412` 3A 外部搜索降级）、SSE 流式端点 `/messages/stream`、防注入 `candidate_id` 批量入队 `/enqueue-candidates` 与存为新笔记 `/save-note`；前端移除范围选择器与轮询，接入真实 SSE、懒加载 `AssistantMarkdown`、可点击来源卡、`VideoCandidatesCard`（2A 默认生成模型 + 队列实时进度）与 `PlanActionCard`（笔记直达 + `set_tags` 原/新标签对照）；
-  - **体验打磨与工程底座**：首屏直载 JS 压降至 `887.9 KB / 1350 KB`；修复跨平台 CI `test:release` 与清理 `related_notes.py` 失效向量分支；悬浮播放器收口本地字幕开关、8 向连续等比缩放原地落位；原文参照支持即时过滤与匹配跳转；图片查看器放宽缩小至 `25%`；设置页浅/深色及多字号视觉层次统一重构。
+  - **体验打磨与工程底座**：首屏直载 JS 压降至 `889.4 KB / 1350 KB`；修复跨平台 CI `test:release` 与清理 `related_notes.py` 失效向量分支；悬浮播放器字幕四档合一热切换、关闭钮等距、8 向连续等比缩放原地落位与速开圆钮样式常驻；阅读页顶部续读悬窗定时收起贴顶小半圆、底部文末悬窗定时自动淡出；原文参照支持即时过滤与匹配跳转；图片查看器放宽缩小至 `25%`；设置页浅/深色、存储行、模型预设箭头及输入卡片边框统一精修。
 - **版本字段现状**：`BillNote_frontend/package.json`、`BillNote_frontend/package-lock.json`（根包）、`BillNote_frontend/src-tauri/Cargo.toml`、`BillNote_frontend/src-tauri/Cargo.lock`（`app` 包）、`BillNote_frontend/src-tauri/tauri.conf.json`、`BillNote_frontend/src/pages/SettingPage/about.tsx`、`backend/app/services/system_maintenance.py`、`tools/build_editions.py` 均已统一对齐为 `0.6.0`。
 - **历史版本发布与验收记录**：见 [0.6.0 发布说明](releases/0.6.0.md)、[0.6.0 验收记录](releases/0.6.0-validation.md)、[0.5.0 发布说明](releases/0.5.0.md)、[0.5.0 验收记录](releases/0.5.0-validation.md)、[0.4.2 发布说明](releases/0.4.2.md)、[0.4.1 发布说明](releases/0.4.1.md)、[0.4.0 修复隔离真实验收报告](0.4.0-fix-validation-2026-11-25/VALIDATION_REPORT.md) 及 `0.4.0` 分阶段验收报告（[4A](0.4.0-m4a-validation-2026-11-22/VALIDATION_REPORT.md) / [4B](0.4.0-m4b-validation-2026-11-22/VALIDATION_REPORT.md) / [4C+4D](0.4.0-m4cd-validation-2026-11-22/VALIDATION_REPORT.md)）。
-- **本地回滚备份**：历史实装备份留存于 `.BiliNote-dev\local-release-0.4.2-fe-perf`、`.BiliNote-dev\local-release-0.4.2`、`.BiliNote-dev\local-release-0.4.1` 与 `.BiliNote-dev\local-release-0.4.0`。
+- **本地回滚备份**：最新 `0.4.2 → 0.6.0` 全量实装备份与一键回滚脚本留存于 `.BiliNote-dev\local-release-0.6.0`（历史备份留存于 `.BiliNote-dev\local-release-0.4.2-fe-perf`、`.BiliNote-dev\local-release-0.4.2`、`.BiliNote-dev\local-release-0.4.1` 与 `.BiliNote-dev\local-release-0.4.0`）。
 
 ## 必须先读的文件
 
@@ -22,7 +22,7 @@
 
 ## 正式环境与运行边界
 
-- **受保护正式安装**：`E:\AI-Tools\BiliNote`（当前运行桌面 `0.4.2` + 后端 `0.4.2`，默认 `8483` 端口，含真实数据库 `bili_note.db`、`data`、`note_results`、`uploads`、`WebView2` 等）绝对受保护，后续开发未经另行明确授权不得修改、停止、重启或覆盖。
+- **受保护正式安装**：`E:\AI-Tools\BiliNote`（当前运行桌面 `0.6.0` + 后端 `0.6.0`，默认 `8483` 端口，含真实数据库 `bili_note.db`、`data`、`note_results`、`uploads`、`WebView2` 等）绝对受保护，后续开发未经另行明确授权不得修改、停止、重启或覆盖。
 - **其他外部保护目录**：`E:\AI-Tools\BiliNote-Learning-Preview`、`E:\AI-Tools\_Launchers`、`E:\AI-Tools\BiliNote-build`、`E:\codex\github仓库管理和发布` 与 `E:\codex\bilinote-backup-20261115`。
 - **开发必须完全隔离**：不要直接运行未隔离的 `pnpm dev`、`backend/main.py` 或 Tauri 桌面端（默认指向 `8483` 正式端口）；开发或真实业务验收必须同时隔离前后端端口、`VITE_API_BASE_URL`、应用标识、数据库、笔记/截图/上传目录、缓存目录及浏览器 origin。
 
