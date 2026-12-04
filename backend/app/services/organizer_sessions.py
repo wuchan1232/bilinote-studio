@@ -8,12 +8,14 @@ import copy
 import hashlib
 import hmac
 import json
+import queue
 import re
 import sqlite3
 import threading
 import time
 import uuid
 from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypedDict
 
@@ -1022,3 +1024,293 @@ def action(session_id, kind, data):
         finally:
             LOCK.acquire()
             _finish_active(session_id, token)
+
+
+def stream_message(session_id, data, cancellation=None):
+    """Bridge unified LangGraph message execution to real-time SSE frames."""
+    event_queue = queue.Queue()
+    sentinel = object()
+    done_flag = {'finished': False}
+
+    def on_live_event(raw):
+        etype = raw.get('type')
+        if etype == 'delta':
+            event_queue.put({'type': 'delta', 'text': raw.get('text') or ''})
+        elif etype == 'reset':
+            event_queue.put({'type': 'reset'})
+        elif etype == 'status':
+            event_queue.put({'type': 'work', 'phase': raw.get('phase') or '', 'tool': raw.get('tool')})
+        elif etype == 'work_log':
+            event_queue.put({'type': 'work', 'text': raw.get('text') or ''})
+        elif etype == 'tool_event':
+            event_queue.put({'type': 'tool', 'event': copy.deepcopy(raw.get('event') or {})})
+        elif etype == 'sources':
+            event_queue.put({'type': 'sources', 'sources': copy.deepcopy(raw.get('sources') or [])})
+        elif etype == 'candidates':
+            event_queue.put({
+                'type': 'candidates',
+                'candidates': copy.deepcopy(raw.get('candidates') or []),
+                'platform_status': copy.deepcopy(raw.get('platform_status') or {}),
+                'warnings': list(raw.get('warnings') or []),
+            })
+        elif etype == 'plan':
+            event_queue.put({'type': 'plan', 'plan': copy.deepcopy(raw.get('plan'))})
+
+    def runner():
+        try:
+            result = message(session_id, data, live_sink=on_live_event)
+            event_queue.put({'type': 'done', 'session': result})
+        except SafeAIError as exc:
+            event_queue.put({'type': 'error', 'code': 500, 'msg': str(exc), 'data': {'error_details': exc.details}})
+        except FileNotFoundError as exc:
+            event_queue.put({'type': 'error', 'code': 404, 'msg': str(exc)})
+        except ValueError as exc:
+            event_queue.put({'type': 'error', 'code': 409, 'msg': str(exc), 'data': getattr(exc, 'data', None)})
+        except Exception as exc:
+            detail = str(exc) if isinstance(exc, RuntimeError) else '知识助手流式请求失败，请检查所选模型连接或后端日志'
+            event_queue.put({'type': 'error', 'code': 500, 'msg': detail})
+        finally:
+            done_flag['finished'] = True
+            event_queue.put(sentinel)
+
+    yield {'type': 'meta', 'session_id': session_id, 'expected_revision': data.get('expected_revision')}
+    worker = threading.Thread(target=runner, daemon=True)
+    worker.start()
+    try:
+        while True:
+            if cancellation and cancellation.get('cancelled'):
+                break
+            try:
+                item = event_queue.get(timeout=0.25)
+            except queue.Empty:
+                continue
+            if item is sentinel:
+                break
+            yield item
+    finally:
+        if not done_flag['finished']:
+            with LOCK:
+                for (sid, _rev), st in list(STREAMS.items()):
+                    if sid == session_id:
+                        st['cancelled'] = True
+                        close_stream = st.get('stream_close')
+                        if close_stream:
+                            try:
+                                close_stream()
+                            except Exception:
+                                pass
+
+
+def enqueue_session_candidates(session_id, data):
+    """Anti-injection batch enqueue: resolve server-registered candidate_ids only."""
+    from app.domains.ingestion import collection
+
+    raw_ids = data.get('candidate_ids') or []
+    ordered_ids = list(dict.fromkeys(str(cid).strip() for cid in raw_ids if str(cid).strip()))
+    if not ordered_ids:
+        raise ValueError('请至少勾选 1 个候选视频')
+
+    with LOCK, _db() as db:
+        session = _load(db, session_id)
+        registry = session.get('video_candidates') or {}
+        items = []
+        id_order = []
+        for cid in ordered_ids:
+            record = registry.get(cid)
+            if not isinstance(record, dict) or not record.get('url'):
+                raise ValueError(f'视频候选 {cid} 不存在或不属于当前会话')
+            items.append({
+                'url': record['url'],
+                'platform': record.get('platform') or '',
+                'title': record.get('title') or record['url'],
+            })
+            id_order.append(cid)
+
+    batch_result = collection.enqueue_batch_items(
+        items=items,
+        model_name=data['model_name'],
+        provider_id=data['provider_id'],
+        style=data.get('style') or 'knowledge',
+        formats=data.get('formats') or ['link'],
+        extras=data.get('extras'),
+        screenshot=bool(data.get('screenshot', False)),
+        link=bool(data.get('link', True)),
+        video_understanding=bool(data.get('video_understanding', False)),
+        video_interval=int(data.get('video_interval') or 0),
+        grid_size=list(data.get('grid_size') or []),
+        frame_mode=data.get('frame_mode') or 'dynamic',
+        output_language=data.get('output_language') or 'zh-CN',
+        create_folder=bool(data.get('create_folder', False)),
+        folder_name=data.get('folder_name'),
+        folder_id=data.get('folder_id'),
+    )
+
+    enqueued = batch_result.get('enqueued') or []
+    url_to_cid = {items[idx]['url']: id_order[idx] for idx in range(len(id_order))}
+    cid_status = {}
+    enriched_enqueued = []
+    for entry in enqueued:
+        cid = url_to_cid.get(entry.get('url'))
+        enriched = {**entry, 'candidate_id': cid} if cid else dict(entry)
+        enriched_enqueued.append(enriched)
+        if cid:
+            cid_status[cid] = {
+                'enqueued_task_id': entry.get('task_id'),
+                'enqueued_job_id': entry.get('job_id'),
+                'enqueued_batch_id': batch_result.get('batch_id'),
+            }
+
+    if cid_status:
+        with LOCK, _db() as db:
+            live = _load(db, session_id)
+            reg = live.setdefault('video_candidates', {})
+            for cid, patch_info in cid_status.items():
+                if isinstance(reg.get(cid), dict):
+                    reg[cid].update(patch_info)
+            for msg in live.get('history') or []:
+                for cand in msg.get('video_candidates') or []:
+                    cid = cand.get('candidate_id')
+                    if cid in cid_status:
+                        cand.update(cid_status[cid])
+            _save(db, live)
+
+    return {
+        'batch_id': batch_result.get('batch_id'),
+        'folder': batch_result.get('folder'),
+        'enqueued': enriched_enqueued,
+        'skipped': batch_result.get('skipped') or [],
+    }
+
+
+def _derive_note_title(session, msg_index, msg, explicit_title):
+    if isinstance(explicit_title, str) and explicit_title.strip():
+        return explicit_title.strip()[:120]
+    history = session.get('history') or []
+    for idx in range(msg_index - 1, -1, -1):
+        if history[idx].get('role') == 'user':
+            prompt = str(history[idx].get('content') or '').strip()
+            prompt = re.sub(r'^(?:请帮我|帮我|请问|请)', '', prompt).strip(' ，,。？！?!')
+            if prompt:
+                return prompt[:48]
+    for line in str(msg.get('content') or '').splitlines():
+        cleaned = line.strip().lstrip('#').strip()
+        if cleaned:
+            return cleaned[:48]
+    return '知识助手整理笔记'
+
+
+def _format_sources_appendix(sources):
+    if not sources:
+        return ''
+    lines = ['', '---', '', '## 参考来源', '']
+    seen = set()
+    for src in sources:
+        if not isinstance(src, dict):
+            continue
+        stype = src.get('source_type') or src.get('type') or ''
+        if stype == 'web' and src.get('url'):
+            key = ('web', src['url'])
+            if key in seen:
+                continue
+            seen.add(key)
+            title = str(src.get('title') or src['url']).strip()[:160]
+            lines.append(f'- [{title}]({src["url"]})')
+        elif src.get('note_id') or src.get('title'):
+            title = str(src.get('title') or src.get('note_id') or '库内笔记').strip()[:160]
+            sec = str(src.get('section_title') or '').strip()[:120]
+            key = ('note', src.get('note_id'), sec)
+            if key in seen:
+                continue
+            seen.add(key)
+            suffix = f' · {sec}' if sec and sec not in ('元数据', '笔记信息') else ''
+            lines.append(f'- 库内笔记：{title}{suffix}')
+    return '\n'.join(lines) if len(lines) > 5 else ''
+
+
+def save_message_as_note(session_id, data):
+    """Persist an assistant message and its verified sources as a standard records-v2 note."""
+    message_id = str(data.get('message_id') or '').strip()
+    folder_id = data.get('folder_id')
+    if folder_id is not None:
+        folder_id = str(folder_id).strip() or None
+        if folder_id and folder_id != service.folders.DEFAULT_ID:
+            service.notes.valid_id(folder_id)
+            known = {f['id'] for f in service.folders.list_folders().get('folders') or []}
+            if folder_id not in known:
+                raise FileNotFoundError('目标文件夹不存在')
+
+    with LOCK, _db() as db:
+        session = _load(db, session_id)
+        history = session.get('history') or []
+        found_idx = next(
+            (i for i, item in enumerate(history) if item.get('id') == message_id and item.get('role') == 'assistant'),
+            None,
+        )
+        if found_idx is None:
+            raise FileNotFoundError('未找到对应的助手回答')
+        msg = history[found_idx]
+        content = str(msg.get('content') or '').strip()
+        if not content:
+            raise ValueError('该回答没有可保存的正文内容')
+        existing_id = msg.get('saved_note_id')
+        if existing_id and service.notes.get_task(existing_id) is not None:
+            return {
+                'task_id': existing_id,
+                'title': msg.get('saved_note_title') or _derive_note_title(session, found_idx, msg, data.get('title')),
+                'already_saved': True,
+            }
+        final_title = _derive_note_title(session, found_idx, msg, data.get('title'))
+        sources = copy.deepcopy(msg.get('sources') or [])
+        model_name = session.get('model_name') or ''
+        provider_id = session.get('provider_id') or ''
+
+    appendix = _format_sources_appendix(sources)
+    final_markdown = content + ('\n' + appendix if appendix else '')
+    task_id = f'asst-{uuid.uuid4().hex[:12]}'
+    ver_id = f'v-{uuid.uuid4().hex[:8]}'
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    service.notes.save_task({
+        'id': task_id,
+        'status': 'SUCCESS',
+        'createdAt': now_iso,
+        'audioMeta': {
+            'title': final_title,
+            'platform': 'assistant',
+            'video_id': task_id,
+            'duration': 0,
+        },
+        'formData': {
+            'platform': 'assistant',
+            'model_name': model_name,
+            'provider_id': provider_id,
+            'style': 'assistant',
+            'session_id': session_id,
+            'message_id': message_id,
+        },
+        'markdown': [
+            {
+                'ver_id': ver_id,
+                'content': final_markdown,
+                'style': 'assistant',
+                'model_name': model_name,
+                'created_at': now_iso,
+            }
+        ],
+        'transcript': {'language': 'zh', 'full_text': '', 'segments': []},
+        'sources': sources,
+    })
+
+    if folder_id and folder_id != service.folders.DEFAULT_ID:
+        service.folders.move_notes([task_id], folder_id)
+
+    with LOCK, _db() as db:
+        live = _load(db, session_id)
+        for item in live.get('history') or []:
+            if item.get('id') == message_id:
+                item['saved_note_id'] = task_id
+                item['saved_note_title'] = final_title
+                break
+        _save(db, live)
+
+    return {'task_id': task_id, 'title': final_title, 'already_saved': False}

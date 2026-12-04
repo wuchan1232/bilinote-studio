@@ -1,8 +1,20 @@
+import json
+import anyio
 from fastapi import APIRouter
+from fastapi.responses import JSONResponse, StreamingResponse
 
-from app.models.organizer_requests import (PlanRequest, PlanActionRequest, SessionCreateRequest,
-                                          SessionMessageRequest, SessionActionRequest, SessionCompactRequest,
-                                          RetentionPreviewRequest, RetentionUpdateRequest)
+from app.models.organizer_requests import (
+    PlanRequest,
+    PlanActionRequest,
+    SessionCreateRequest,
+    SessionMessageRequest,
+    SessionActionRequest,
+    SessionCompactRequest,
+    RetentionPreviewRequest,
+    RetentionUpdateRequest,
+    EnqueueCandidatesRequest,
+    SaveAssistantNoteRequest,
+)
 from app.services import organizer
 from app.utils.response import ResponseWrapper as R
 from app.utils.logger import get_logger
@@ -90,6 +102,64 @@ def sessions_get(session_id: str):
 @router.post('/sessions/{session_id}/message')
 def sessions_message(session_id: str, data: SessionMessageRequest):
     return _call(_sessions().message, session_id, data.model_dump())
+
+
+@router.post('/sessions/{session_id}/messages/stream')
+def sessions_message_stream(session_id: str, data: SessionMessageRequest):
+    """Real-time SSE stream for Knowledge Assistant turns."""
+    async def events():
+        cancellation = {}
+        iterator = _sessions().stream_message(session_id, data.model_dump(), cancellation=cancellation)
+        sentinel = object()
+        advancing = False
+
+        def advance():
+            try:
+                return next(iterator, sentinel)
+            finally:
+                if cancellation.get('cancelled'):
+                    iterator.close()
+
+        try:
+            while True:
+                advancing = True
+                event = await anyio.to_thread.run_sync(advance, abandon_on_cancel=True)
+                advancing = False
+                if event is sentinel:
+                    break
+                yield 'data: ' + json.dumps(event, ensure_ascii=False) + '\n\n'
+        except Exception as exc:
+            logger.exception('知识助手流式响应异常')
+            yield 'data: ' + json.dumps({'type': 'error', 'code': 500, 'msg': str(exc) or '知识助手流式连接异常'}, ensure_ascii=False) + '\n\n'
+        finally:
+            cancellation['cancelled'] = True
+            if not advancing:
+                iterator.close()
+
+    return StreamingResponse(
+        events(),
+        media_type='text/event-stream',
+        headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'},
+    )
+
+
+@router.post('/sessions/{session_id}/enqueue-candidates')
+def sessions_enqueue_candidates(session_id: str, data: EnqueueCandidatesRequest):
+    try:
+        result = _sessions().enqueue_session_candidates(session_id, data.model_dump())
+        return R.success(data=result)
+    except FileNotFoundError as exc:
+        return JSONResponse(status_code=404, content={'code': 404, 'msg': str(exc), 'data': None})
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={'code': 400, 'msg': str(exc), 'data': None})
+    except Exception as exc:
+        logger.exception('批量入队候选视频失败')
+        return JSONResponse(status_code=500, content={'code': 500, 'msg': str(exc) or '视频入队失败', 'data': None})
+
+
+@router.post('/sessions/{session_id}/save-note')
+def sessions_save_note(session_id: str, data: SaveAssistantNoteRequest):
+    return _call(_sessions().save_message_as_note, session_id, data.model_dump())
 
 
 @router.post('/sessions/{session_id}/compact')

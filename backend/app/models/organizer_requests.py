@@ -1,6 +1,6 @@
 from typing import Literal, Optional
 
-from pydantic import Field, model_validator
+from pydantic import ConfigDict, Field, model_validator
 from app.models.ai_requests import StrictInput
 
 
@@ -75,3 +75,32 @@ class SessionCompactRequest(StrictInput):
     provider_id: str = Field(min_length=1, max_length=100)
     model_name: str = Field(min_length=1, max_length=200)
     protocol: Literal['openai-chat', 'openai-responses', 'anthropic', 'gemini'] = 'openai-chat'
+
+
+class EnqueueCandidatesRequest(StrictInput):
+    model_config = ConfigDict(extra='forbid')
+
+    candidate_ids: list[str] = Field(min_length=1, max_length=20)
+    provider_id: str = Field(min_length=1, max_length=100)
+    model_name: str = Field(min_length=1, max_length=200)
+    style: str = Field(default='knowledge', min_length=1, max_length=64)
+    output_language: str = Field(default='zh-CN', min_length=1, max_length=32)
+    folder_id: Optional[str] = Field(default=None, max_length=100)
+    create_folder: bool = False
+    folder_name: Optional[str] = Field(default=None, max_length=80)
+    formats: list[str] = Field(default_factory=lambda: ['link'], max_length=10)
+    extras: Optional[str] = Field(default=None, max_length=2000)
+    screenshot: bool = False
+    link: bool = True
+    video_understanding: bool = False
+    video_interval: int = Field(default=0, ge=0, le=600)
+    grid_size: list[int] = Field(default_factory=list, max_length=2)
+    frame_mode: str = Field(default='dynamic', max_length=32)
+
+
+class SaveAssistantNoteRequest(StrictInput):
+    model_config = ConfigDict(extra='forbid')
+
+    message_id: str = Field(min_length=1, max_length=100)
+    title: Optional[str] = Field(default=None, max_length=160)
+    folder_id: Optional[str] = Field(default=None, max_length=100)
