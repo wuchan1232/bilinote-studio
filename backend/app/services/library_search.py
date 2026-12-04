@@ -28,9 +28,30 @@ DIRECT_CACHE_MAX_BYTES = 256 * 1024 * 1024
 DIRECT_CACHE_MAX_NOTES = 4096
 EXCERPT_SIZE = 360
 
+WEIGHT_TITLE = 3.0
+WEIGHT_TAG = 2.4
+WEIGHT_HEADING_TAKEAWAY = 1.8
+WEIGHT_BODY = 1.0
+_CJK_WORD_RE = re.compile(r'^[\u3400-\u9fff]+$')
+
 
 def _normalize(value):
     return unicodedata.normalize('NFKC', value).casefold()
+
+
+def _cjk_bigrams(term):
+    if len(term) < 3 or not _CJK_WORD_RE.fullmatch(term):
+        return []
+    return list(dict.fromkeys(term[i:i + 2] for i in range(len(term) - 1)))
+
+
+def _tf(count):
+    return 0.0 if count <= 0 else 1.0 + math.log1p(count - 1)
+
+
+def _semantic_rerank_scores(query, candidates):
+    """Optional semantic weighting hook; no-op in 0.6.0 (zero cost, zero weights)."""
+    return {}
 
 
 def _query_terms(query):
@@ -94,6 +115,8 @@ def _structured_sections(doc):
             if isinstance(r, dict)
         ]
         parts = [f'## {title}']
+        takeaways_parts = []
+        body_parts = []
         categories = set()
 
         for tk in sec.get('core_takeaways') or []:
@@ -101,6 +124,7 @@ def _structured_sections(doc):
             if txt:
                 categories.add('core_takeaways')
                 parts.append(txt)
+                takeaways_parts.append(txt)
 
         for blk in sec.get('blocks') or []:
             if not isinstance(blk, dict):
@@ -111,18 +135,23 @@ def _structured_sections(doc):
                 if txt:
                     categories.add('body')
                     parts.append(txt)
+                    body_parts.append(txt)
             elif btype == 'flow_chain':
                 steps = [_spans_text(step) for step in blk.get('steps') or []]
                 steps = [s for s in steps if s]
                 if steps:
                     categories.add('body')
-                    parts.append(' → '.join(steps))
+                    joined = ' → '.join(steps)
+                    parts.append(joined)
+                    body_parts.append(joined)
             elif btype == 'list':
                 lines = [_spans_text(item) for item in blk.get('items') or []]
                 lines = [s for s in lines if s]
                 if lines:
                     categories.add('body')
-                    parts.append('\n'.join(lines))
+                    joined = '\n'.join(lines)
+                    parts.append(joined)
+                    body_parts.append(joined)
             elif btype == 'checklist':
                 items = [_spans_text(item.get('spans') if isinstance(item, dict) else None) for item in blk.get('items') or []]
                 items = [s for s in items if s]
@@ -131,7 +160,10 @@ def _structured_sections(doc):
                     prefix = str(blk.get('title') or '').strip()
                     if prefix:
                         parts.append(prefix)
-                    parts.append('\n'.join(items))
+                        body_parts.append(prefix)
+                    joined = '\n'.join(items)
+                    parts.append(joined)
+                    body_parts.append(joined)
             elif btype == 'table':
                 cols = [str(c) for c in (blk.get('columns') or [])]
                 row_lines = []
@@ -141,11 +173,16 @@ def _structured_sections(doc):
                 if cols or row_lines:
                     categories.add('table')
                     if cols:
-                        parts.append(' | '.join(cols))
+                        col_line = ' | '.join(cols)
+                        parts.append(col_line)
+                        body_parts.append(col_line)
                     parts.extend(row_lines)
+                    body_parts.extend(row_lines)
             elif btype == 'code_block' and blk.get('code'):
                 categories.add('code')
-                parts.append(str(blk.get('code')))
+                code_str = str(blk.get('code'))
+                parts.append(code_str)
+                body_parts.append(code_str)
 
         for anno in sec.get('annotations') or []:
             if not isinstance(anno, dict):
@@ -155,7 +192,9 @@ def _structured_sections(doc):
             if detail:
                 categories.add(f'annotation:{kind}')
                 hint = str(anno.get('short_hint') or '').strip()
-                parts.append(f'[{kind}] {hint} {detail}'.strip())
+                anno_line = f'[{kind}] {hint} {detail}'.strip()
+                parts.append(anno_line)
+                body_parts.append(anno_line)
 
         quiz = sec.get('quiz')
         if isinstance(quiz, dict) and quiz.get('full_question'):
@@ -166,9 +205,13 @@ def _structured_sections(doc):
                     q_lines.append(f"{opt.get('key', '')}. {opt.get('text')}")
             if quiz.get('explanation'):
                 q_lines.append(str(quiz['explanation']))
-            parts.append('\n'.join(q_lines))
+            quiz_text = '\n'.join(q_lines)
+            parts.append(quiz_text)
+            body_parts.append(quiz_text)
 
         body = '\n\n'.join(p for p in parts if p)
+        takeaways_text = '\n'.join(takeaways_parts)
+        pure_body_text = '\n\n'.join(body_parts)
         cat_list = sorted(categories)
         if len(body) <= CHUNK_SIZE:
             output.append({
@@ -178,6 +221,8 @@ def _structured_sections(doc):
                 'time_ranges': ranges,
                 'content_categories': cat_list,
                 'structured': True,
+                '_takeaways_text': takeaways_text,
+                '_body_text': pure_body_text,
             })
         else:
             for c_idx, offset in enumerate(range(0, len(body), CHUNK_SIZE), 1):
@@ -189,6 +234,8 @@ def _structured_sections(doc):
                     'time_ranges': ranges,
                     'content_categories': cat_list,
                     'structured': True,
+                    '_takeaways_text': takeaways_text if c_idx == 1 else '',
+                    '_body_text': body[offset:offset + CHUNK_SIZE],
                 })
     return output or None
 
@@ -322,10 +369,11 @@ def _paging(offset, limit, maximum):
 
 def _source(note, version_id, section):
     sid = section['section_id']
+    public_section = {k: v for k, v in section.items() if not k.startswith('_')}
     return {'type': 'note', 'id': f'note:{note["id"]}:{version_id}:{sid}',
             'source_id': f'note:{note["id"]}:{version_id}:{sid}',
             'note_id': note['id'], 'version_id': version_id,
-            'title': note['title'], 'archived': note['archived'], 'folder_id': note['folder_id'], **section}
+            'title': note['title'], 'archived': note['archived'], 'folder_id': note['folder_id'], **public_section}
 
 
 def _page(results, offset, limit, warnings):
@@ -374,23 +422,148 @@ def search_library(query, filters=None, limit=8, offset=0):
     terms = _query_terms(query)
     if not terms:
         return _page([], offset, limit, warnings)
+
+    def _field_score(token, title_norm, tag_norms, heading_norm, takeaways_norm, body_norm):
+        score = 0.0
+        title_hits = title_norm.count(token)
+        if title_hits:
+            score += WEIGHT_TITLE * _tf(title_hits)
+        tag_hits = sum(t.count(token) for t in tag_norms)
+        if tag_hits:
+            score += WEIGHT_TAG * _tf(tag_hits)
+            if any(t == token for t in tag_norms):
+                score += 0.4
+        ht_hits = heading_norm.count(token) + takeaways_norm.count(token)
+        if ht_hits:
+            score += WEIGHT_HEADING_TAKEAWAY * _tf(ht_hits)
+        body_hits = body_norm.count(token)
+        if body_hits:
+            score += WEIGHT_BODY * _tf(body_hits)
+        return score
+
     results = []
     for note in notes:
         if ids is not None and note['id'] not in ids or folder_id is not None and note['folder_id'] != folder_id:
             continue
         if 'archived' in filters and note['archived'] != filters['archived']:
             continue
-        metadata = _normalize(note['title'] + ' ' + ' '.join(note['tags']))
+        title_norm = _normalize(note['title'])
+        tag_norms = [_normalize(t) for t in (note['tags'] or []) if isinstance(t, str) and t.strip()]
         # Current version only for search; older versions remain explicitly readable.
         version_id = next(iter(note['versions']), 'legacy')
         chunks = note['versions'].get(version_id, []) or [{'section_id': 's0-c1', 'section_title': '元数据', 'text': ''}]
         for section in chunks:
-            body = _normalize(section['text'])
-            if all(term in metadata or term in body for term in terms):
-                score = sum(3 * metadata.count(term) + body.count(term) for term in terms)
-                results.append((score, _source(note, version_id, section)))
+            heading_norm = _normalize(section.get('section_title') or '')
+            takeaways_norm = _normalize(section.get('_takeaways_text') or '')
+            raw_body = section.get('_body_text') if '_body_text' in section else (section.get('text') or '')
+            body_norm = _normalize(raw_body)
+            total_score = 0.0
+            exact_hits = 0
+            matched_all = True
+            for term in terms:
+                term_score = _field_score(term, title_norm, tag_norms, heading_norm, takeaways_norm, body_norm)
+                if term_score > 0.0:
+                    exact_hits += 1
+                    total_score += term_score
+                    # 长中文词额外叠加轻量二元组细粒度分，强化多字段共现
+                    if len(term) >= 3 and _CJK_WORD_RE.fullmatch(term):
+                        bigrams = _cjk_bigrams(term)
+                        bg_score = sum(
+                            _field_score(bg, title_norm, tag_norms, heading_norm, takeaways_norm, body_norm)
+                            for bg in bigrams
+                        )
+                        if bigrams:
+                            total_score += 0.15 * (bg_score / len(bigrams))
+                    continue
+                # 仅对长度 >= 4 的纯中文短语启用二元组模糊召回，避免 2~3 字词误召回
+                if len(term) >= 4 and _CJK_WORD_RE.fullmatch(term):
+                    bigrams = _cjk_bigrams(term)
+                    covered = set()
+                    bg_matched = 0
+                    bg_total = 0.0
+                    for bg in bigrams:
+                        s = _field_score(bg, title_norm, tag_norms, heading_norm, takeaways_norm, body_norm)
+                        if s > 0.0:
+                            bg_matched += 1
+                            bg_total += s
+                            pos = term.find(bg)
+                            while pos != -1:
+                                covered.add(pos)
+                                covered.add(pos + 1)
+                                pos = term.find(bg, pos + 1)
+                    coverage = len(covered) / len(term)
+                    if bg_matched >= 2 and coverage >= 0.55:
+                        total_score += 0.55 * coverage * (bg_total / bg_matched)
+                        continue
+                matched_all = False
+                break
+            if not matched_all:
+                continue
+            if exact_hits == len(terms):
+                total_score += 1.0
+            results.append((total_score, _source(note, version_id, section)))
+    if results:
+        semantic_boosts = _semantic_rerank_scores(query, [r for _, r in results]) or {}
+        if semantic_boosts:
+            results = [
+                (score + float(semantic_boosts.get(item['source_id'], 0.0)), item)
+                for score, item in results
+            ]
     results.sort(key=lambda item: (-item[0], item[1]['source_id']))
     return _page([r for _, r in results], offset, limit, warnings)
+
+
+def list_library_overview(folder_id=None, limit=80):
+    """Read-only bounded library summary (folders, top tags, note metadata without body)."""
+    if folder_id is not None:
+        note_storage.valid_id(folder_id)
+    if type(limit) is not int or not 1 <= limit <= 200:
+        raise ValueError('limit须为1至200的整数')
+    notes, folders, warnings = _catalog(metadata_only=True)
+    folder_list = folders.get('folders') or []
+    folder_names = {f['id']: f['name'] for f in folder_list}
+    if folder_id is not None and folder_id not in folder_names:
+        raise FileNotFoundError('文件夹不存在')
+    folder_counts = {f['id']: 0 for f in folder_list}
+    for n in notes:
+        fid = n.get('folder_id')
+        if fid in folder_counts:
+            folder_counts[fid] += 1
+    filtered = [n for n in notes if folder_id is None or n.get('folder_id') == folder_id]
+    tag_counts = {}
+    for n in filtered:
+        for tag in n.get('tags') or []:
+            if isinstance(tag, str) and tag.strip():
+                tag_counts[tag] = tag_counts.get(tag, 0) + 1
+    top_tags = [
+        {'tag': tag, 'count': count}
+        for tag, count in sorted(tag_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:40]
+    ]
+    summary_notes = [
+        {
+            'note_id': n['id'],
+            'title': n['title'],
+            'folder_id': n['folder_id'],
+            'folder_name': folder_names.get(n['folder_id'], '默认文件夹'),
+            'tags': list(n.get('tags') or []),
+            'archived': bool(n.get('archived')),
+            'version_id': n.get('version_id', 'legacy'),
+        }
+        for n in filtered[:limit]
+    ]
+    return {
+        'folders': [
+            {'id': f['id'], 'name': f['name'], 'note_count': folder_counts.get(f['id'], 0)}
+            for f in folder_list
+        ],
+        'total_notes': len(filtered),
+        'returned_notes': len(summary_notes),
+        'has_more': len(filtered) > limit,
+        'top_tags': top_tags,
+        'notes': summary_notes,
+        'warnings': warnings[:50],
+        'warning_count': len(warnings),
+    }
 
 
 def _direct_stat(path):
