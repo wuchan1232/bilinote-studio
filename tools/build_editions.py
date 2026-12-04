@@ -16,7 +16,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND = ROOT / "BillNote_frontend"
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 PORTS = {"quick": 38483, "full": 38484}
 
 
@@ -81,6 +81,7 @@ def backend(args, work):
         "app.services.related_notes",
         "app.services.system_maintenance",
         "app.services.transcript_translator",
+        "app.services.video_search",
         "app.utils.secret_store",
     ]
     import importlib.util

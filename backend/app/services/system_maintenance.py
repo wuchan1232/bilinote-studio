@@ -19,7 +19,7 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-APP_VERSION = os.getenv("APP_VERSION", "0.5.0")
+APP_VERSION = os.getenv("APP_VERSION", "0.6.0")
 GITHUB_RELEASES_API = "https://api.github.com/repos/wuchan1232/bilinote-studio/releases/latest"
 POLICY_LOCK = threading.RLock()
 

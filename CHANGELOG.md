@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.6.0] — 2026-12-04
+
+围绕**知识助手全面重构（SSE 真实流式、统一 LangGraph 工具循环、1A 新安全模型、B 站/YouTube 跨平台视频发现与一键批量蒸馏、可点击来源卡、标签对照计划卡与存为新笔记）、播放器/原文参照/图片查看器/设置页深度体验打磨、以及首屏轻量化与工程底座加固**完成的综合功能与体验升级版，详见 [0.6.0 发布说明](docs/releases/0.6.0.md) 与 [0.6.0 验收记录](docs/releases/0.6.0-validation.md)。
+
+### Added
+
+- **知识助手流式与行动闭环**：全仓由「资料库助手」更名为「知识助手」（主路由 `/assistant`，保留 `/organizer` 自动重定向与 `/api/organizer/*` 兼容）；新增 `POST /api/organizer/sessions/{id}/messages/stream` 真实 SSE 流式端点、`POST /api/organizer/sessions/{id}/enqueue-candidates` 服务端 `candidate_id` 防注入批量入队端点及 `POST /api/organizer/sessions/{id}/save-note` 一键存为标准 `records-v2` 新笔记端点。
+- **跨平台视频发现与候选蒸馏卡**：新增 `backend/app/services/video_search.py` 支持 B 站/YouTube 检索、已入库去重与 B 站 `-412` 风控 3A 外部搜索降级引导；新增 `VideoCandidatesCard` 严格以 `defaults.generation` 为默认生成模型（2A）、展示费用提示并联动 `distillQueueStore` 实时进度条与一键打开成稿。
+- **结构化检索加权与可视化计划对照**：`library_search.py` 引入分层字段加权（标题 > 标签 > 章节/核心结论 > 正文）、中文短语二元组召回与 `list_library_overview` 总览；新增 `PlanActionCard`（笔记标题可点击直达 + `set_tags` 逐篇原/新标签增删对照）与库内来源卡直达原笔记章节。
+- **原文参照即时搜索与图片查看器 25% 缩小**：原文参照面板新增关键词即时过滤、`<mark>` 高亮与上/下一处匹配跳转；图片灯箱查看器最小缩放下限放宽至 `25%`。
+
+### Changed
+
+- **统一工具循环与前端流式重构**：后端以单一 LangGraph `_agent_node` 替代旧版正则双轨分流并移除前端静态范围选择器与 `1200ms` 轮询；新增独立懒加载 `AssistantMarkdown` 渲染器；前端按需拆包 `LegacyMarkdownBody`、`MiniMediaPlayer` 与合集面板，首屏直载 JS 从 `1349.9 KB` 压降至 `887.9 KB / 1350 KB`。
+- **悬浮播放器与设置页精修**：播放器收口本地字幕开关、优化贴底透明字幕并升级 8 向连续等比缩放与原地落位；重构设置页浅/深色卡片层次、对比度与多字号布局适配。
+
+### Fixed
+
+- **跨平台 CI 与向量残骸清理**：修复 `pnpm test:release` 在 Linux CI 与 Node 22+ 下的浏览器探测与 TS 加载问题；清理 `related_notes.py` 失效的可选向量分支，消除无用 `vector_db/` 残留。
+
 ## [0.5.0] — 2026-12-02
 
 围绕**前端阅读渲染性能、三栏开关零漂移流畅度、毛玻璃合成层瘦身、悬浮播放器贴底锚定与微交互/无障碍减动效打磨**完成的性能与体验升级版，详见 [0.5.0 发布说明](docs/releases/0.5.0.md) 与 [0.5.0 验收记录](docs/releases/0.5.0-validation.md)。
