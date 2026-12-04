@@ -10,8 +10,8 @@ import {
   hasUntranslatedCaptions,
   isForeignTranscript,
 } from '@/utils/mediaTranscriptSync'
-import { useEffect, useMemo, useState, useRef } from 'react'
-import { Languages, Loader2, Play, RefreshCw, ScrollText, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState, useRef, type ReactNode } from 'react'
+import { ChevronDown, ChevronUp, Languages, Loader2, Play, RefreshCw, ScrollText, Search, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 interface Segment {
@@ -20,6 +20,35 @@ interface Segment {
   text: string
   translated_text?: string
   speaker?: string
+}
+
+function renderHighlightedText(text: string, normalizedQuery: string): ReactNode {
+  if (!normalizedQuery || !text) return text
+  const lower = text.toLowerCase()
+  const qLen = normalizedQuery.length
+  const parts: ReactNode[] = []
+  let cursor = 0
+  let hit = lower.indexOf(normalizedQuery, cursor)
+  if (hit < 0) return text
+  while (hit >= 0) {
+    if (hit > cursor) {
+      parts.push(text.slice(cursor, hit))
+    }
+    parts.push(
+      <mark
+        key={hit}
+        className="rounded-[3px] bg-[color-mix(in_oklab,var(--reading-accent,var(--primary))_24%,transparent)] px-[2px] text-inherit"
+      >
+        {text.slice(hit, hit + qLen)}
+      </mark>,
+    )
+    cursor = hit + qLen
+    hit = lower.indexOf(normalizedQuery, cursor)
+  }
+  if (cursor < text.length) {
+    parts.push(text.slice(cursor))
+  }
+  return parts
 }
 
 const TranscriptViewer = ({
@@ -50,11 +79,16 @@ const TranscriptViewer = ({
   const playbackTime = usePlaybackClockStore(state => state.seconds)
   const [activeSegment, setActiveSegment] = useState<number | null>(null)
   const [showTranslation, setShowTranslation] = useState(true)
+  const [query, setQuery] = useState('')
+  const [matchCursor, setMatchCursor] = useState(0)
   const segmentRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
   const lastScrolledIdxRef = useRef<number | null>(null)
 
   useEffect(() => {
     setActiveSegment(null)
+    setQuery('')
+    setMatchCursor(0)
     lastScrolledIdxRef.current = null
   }, [resolvedTaskId])
 
@@ -62,6 +96,44 @@ const TranscriptViewer = ({
   const hasTranslation = useMemo(() => hasTranslatedCaptions(segments), [segments])
   const hasUntranslated = useMemo(() => hasUntranslatedCaptions(segments), [segments])
   const needsTranslation = useMemo(() => !hasTranslation && isForeignTranscript(segments), [hasTranslation, segments])
+
+  const normalizedQuery = query.trim().toLowerCase()
+  const matchedIndices = useMemo(() => {
+    if (!normalizedQuery) return []
+    const hits: number[] = []
+    for (let i = 0; i < segments.length; i += 1) {
+      const seg = segments[i]
+      if (
+        (seg.text && seg.text.toLowerCase().includes(normalizedQuery))
+        || (seg.translated_text && seg.translated_text.toLowerCase().includes(normalizedQuery))
+        || (seg.speaker && seg.speaker.toLowerCase().includes(normalizedQuery))
+      ) {
+        hits.push(i)
+      }
+    }
+    return hits
+  }, [segments, normalizedQuery])
+
+  useEffect(() => {
+    setMatchCursor(0)
+  }, [normalizedQuery])
+
+  const visibleIndices = useMemo(
+    () => (normalizedQuery ? matchedIndices : segments.map((_, idx) => idx)),
+    [normalizedQuery, matchedIndices, segments],
+  )
+
+  const focusMatchAt = useCallback((nextCursor: number) => {
+    if (!matchedIndices.length) return
+    const wrapped = ((nextCursor % matchedIndices.length) + matchedIndices.length) % matchedIndices.length
+    setMatchCursor(wrapped)
+    const segIdx = matchedIndices[wrapped]
+    setActiveSegment(segIdx)
+    lastScrolledIdxRef.current = segIdx
+    requestAnimationFrame(() => {
+      segmentRefs.current[segIdx]?.scrollIntoView({ behavior: scrollMotion(), block: 'nearest' })
+    })
+  }, [matchedIndices])
 
   // 响应外部显式跳转时间点（点击笔记时间戳或引用跳转）
   useEffect(() => {
@@ -74,16 +146,18 @@ const TranscriptViewer = ({
     }
   }, [highlightTime, segments])
 
-  // 响应底部原声回看条实时播放进度，平滑跟随高亮对应转写段
+  // 响应底部原声回看条实时播放进度，平滑跟随高亮对应转写段（搜索过滤态不抢占滚动）
   useEffect(() => {
     if (playbackTime == null) return
     const matchedIndex = findSegmentIndexForTime(segments, playbackTime)
     if (matchedIndex >= 0 && matchedIndex !== lastScrolledIdxRef.current) {
       setActiveSegment(matchedIndex)
       lastScrolledIdxRef.current = matchedIndex
-      segmentRefs.current[matchedIndex]?.scrollIntoView({ behavior: scrollMotion(), block: 'nearest' })
+      if (!normalizedQuery) {
+        segmentRefs.current[matchedIndex]?.scrollIntoView({ behavior: scrollMotion(), block: 'nearest' })
+      }
     }
-  }, [playbackTime, segments])
+  }, [playbackTime, segments, normalizedQuery])
 
   const handleSegmentClick = (index: number, start: number) => {
     setActiveSegment(index)
@@ -189,53 +263,127 @@ const TranscriptViewer = ({
       {!segments.length ? (
         <div className="flex flex-1 items-center justify-center p-4 text-xs text-muted-foreground">暂无转写内容</div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2">
-          <div className="space-y-1">
-            {segments.map((segment, index) => {
-              const isActive = activeSegment === index
-              return (
+        <>
+          <div className="flex items-center gap-1.5 border-b border-[var(--surface-hairline)] px-2.5 py-2">
+            <div className="relative flex min-w-0 flex-1 items-center">
+              <Search size={13} strokeWidth={1.7} className="pointer-events-none absolute left-2.5 text-muted-foreground" aria-hidden="true" />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={query}
+                onChange={event => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape' && query) {
+                    event.preventDefault()
+                    setQuery('')
+                    return
+                  }
+                  if (event.key === 'Enter' && matchedIndices.length > 0) {
+                    event.preventDefault()
+                    focusMatchAt(event.shiftKey ? matchCursor - 1 : matchCursor + 1)
+                  }
+                }}
+                aria-label="搜索原文或译文"
+                placeholder="搜索原文或译文…"
+                className="h-7 w-full rounded-md border border-[var(--surface-border)] bg-[var(--surface-raised)] pl-7 pr-7 text-[12px] text-foreground placeholder:text-muted-foreground/80 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-[var(--primary)]"
+              />
+              {query && (
                 <button
-                  key={index}
                   type="button"
-                  data-transcript-start={segment.start}
-                  data-transcript-end={segment.end}
-                  data-transcript-active={isActive ? 'true' : undefined}
-                  ref={el => { segmentRefs.current[index] = el }}
-                  aria-pressed={isActive}
-                  className={cn(
-                    'group flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--primary)]',
-                    isActive && 'bg-[color-mix(in_srgb,var(--reading-accent,var(--primary))_11%,transparent)] ring-1 ring-[color-mix(in_srgb,var(--reading-accent,var(--primary))_24%,transparent)]',
-                  )}
-                  onClick={() => handleSegmentClick(index, segment.start)}
+                  aria-label="清空搜索"
+                  title="清空"
+                  onClick={() => {
+                    setQuery('')
+                    searchInputRef.current?.focus()
+                  }}
+                  className="absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-[var(--surface-hover)] hover:text-foreground"
                 >
-                  <span className={cn(
-                    'mt-0.5 w-11 shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground',
-                    isActive && 'font-semibold text-[var(--reading-accent,var(--primary))]',
-                  )}>
-                    {formatMediaTime(segment.start)}
-                  </span>
-                  <span className="min-w-0 flex-1 text-[13px] leading-relaxed text-foreground">
-                    {segment.speaker && (
-                      <span className="mr-1.5 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">
-                        {segment.speaker}
-                      </span>
-                    )}
-                    {showTranslation && segment.translated_text ? (
-                      <>
-                        <span className="block">{segment.translated_text}</span>
-                        <span className="mt-0.5 block text-[11.5px] leading-snug text-muted-foreground">
-                          {segment.text}
-                        </span>
-                      </>
-                    ) : (
-                      segment.text
-                    )}
-                  </span>
+                  <X size={12} strokeWidth={1.7} aria-hidden="true" />
                 </button>
-              )
-            })}
+              )}
+            </div>
+            {normalizedQuery && (
+              <div className="flex shrink-0 items-center gap-0.5">
+                <span className="px-1 text-[11px] tabular-nums text-muted-foreground" aria-live="polite">
+                  {matchedIndices.length > 0 ? `${Math.min(matchCursor + 1, matchedIndices.length)} / ${matchedIndices.length}` : '0 / 0'}
+                </span>
+                <button
+                  type="button"
+                  disabled={matchedIndices.length === 0}
+                  aria-label="上一条匹配"
+                  title="上一条（Shift+Enter）"
+                  onClick={() => focusMatchAt(matchCursor - 1)}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-[var(--surface-hover)] hover:text-foreground disabled:opacity-35"
+                >
+                  <ChevronUp size={13} strokeWidth={1.7} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  disabled={matchedIndices.length === 0}
+                  aria-label="下一条匹配"
+                  title="下一条（Enter）"
+                  onClick={() => focusMatchAt(matchCursor + 1)}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-[var(--surface-hover)] hover:text-foreground disabled:opacity-35"
+                >
+                  <ChevronDown size={13} strokeWidth={1.7} aria-hidden="true" />
+                </button>
+              </div>
+            )}
           </div>
-        </div>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2">
+            {normalizedQuery && visibleIndices.length === 0 ? (
+              <div className="flex h-32 items-center justify-center text-xs text-muted-foreground">未找到匹配语句</div>
+            ) : (
+              <div className="space-y-1">
+                {visibleIndices.map((index) => {
+                  const segment = segments[index]
+                  const isActive = activeSegment === index
+                  const isFocusedMatch = normalizedQuery !== '' && matchedIndices[matchCursor] === index
+                  return (
+                    <button
+                      key={index}
+                      type="button"
+                      data-transcript-start={segment.start}
+                      data-transcript-end={segment.end}
+                      data-transcript-active={isActive ? 'true' : undefined}
+                      ref={el => { segmentRefs.current[index] = el }}
+                      aria-pressed={isActive}
+                      className={cn(
+                        'group flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--primary)]',
+                        (isActive || isFocusedMatch) && 'bg-[color-mix(in_oklab,var(--reading-accent,var(--primary))_11%,transparent)] ring-1 ring-[color-mix(in_oklab,var(--reading-accent,var(--primary))_24%,transparent)]',
+                      )}
+                      onClick={() => handleSegmentClick(index, segment.start)}
+                    >
+                      <span className={cn(
+                        'mt-0.5 w-11 shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground',
+                        (isActive || isFocusedMatch) && 'font-semibold text-[var(--reading-accent,var(--primary))]',
+                      )}>
+                        {formatMediaTime(segment.start)}
+                      </span>
+                      <span className="min-w-0 flex-1 text-[13px] leading-relaxed text-foreground">
+                        {segment.speaker && (
+                          <span className="mr-1.5 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+                            {renderHighlightedText(segment.speaker, normalizedQuery)}
+                          </span>
+                        )}
+                        {showTranslation && segment.translated_text ? (
+                          <>
+                            <span className="block">{renderHighlightedText(segment.translated_text, normalizedQuery)}</span>
+                            <span className="mt-0.5 block text-[11.5px] leading-snug text-muted-foreground">
+                              {renderHighlightedText(segment.text, normalizedQuery)}
+                            </span>
+                          </>
+                        ) : (
+                          renderHighlightedText(segment.text, normalizedQuery)
+                        )}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </>
       )}
     </aside>
   )

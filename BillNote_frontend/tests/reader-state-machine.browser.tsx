@@ -260,7 +260,10 @@ async function runSuite() {
 
   // Resume same submission -> 1 request with exact same request_id -> PENDING -> SUCCESS
   nextGenerateBehavior = 'ok'
-  await waitFor(() => Boolean(findButton('继续提交本次请求')), 'SUBMISSION_UNKNOWN 显示继续提交本次请求')
+  await waitFor(() => {
+    const btn = findButton('继续提交本次请求')
+    return Boolean(btn && !btn.disabled)
+  }, 'SUBMISSION_UNKNOWN 显示继续提交本次请求')
   findButton('继续提交本次请求')!.click()
   await waitFor(() => useTaskStore.getState().tasks[0].status === 'PENDING', '续交成功后转为 PENDING')
   const afterResumeCalls = requests.filter(r => r.url === '/generate_note')
@@ -345,7 +348,11 @@ async function runSuite() {
   )
   const diagUnknownId = useTaskStore.getState().tasks[0].formData.request_id
   nextGenerateBehavior = 'ok'
-  await waitFor(() => Boolean(findButton('继续本次提交', document.querySelector('[role="dialog"]')!)), '诊断弹窗在 SUBMISSION_UNKNOWN 下提供继续本次提交')
+  await waitFor(() => {
+    const dialog = document.querySelector('[role="dialog"]')
+    const btn = dialog ? findButton('继续本次提交', dialog) : null
+    return Boolean(btn && !btn.disabled)
+  }, '诊断弹窗在 SUBMISSION_UNKNOWN 下提供继续本次提交')
   findButton('继续本次提交', document.querySelector('[role="dialog"]')!)!.click()
   await waitFor(() => requests.filter(r => r.url === '/generate_note').length === 2, '诊断弹窗续交发起 1 次同 ID 请求')
   assert(requests.filter(r => r.url === '/generate_note')[1].data?.request_id === diagUnknownId, '诊断弹窗续交复用同一 request_id')
