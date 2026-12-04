@@ -1,24 +1,16 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawn } from 'node:child_process'
+import { buildHeadlessBrowserArgs, resolveBrowserExecutable } from './browser-helper.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const srcDir = path.join(root, 'src')
 
-const browserCandidates = [
-  process.env.EDGE_PATH,
-  process.env.CHROME_PATH,
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
-].filter(Boolean)
-
-const browserPath = browserCandidates.find(candidate => existsSync(candidate))
+const browserPath = resolveBrowserExecutable()
 if (!browserPath) {
-  throw new Error('未找到可用的本地 Edge/Chrome 浏览器，无法运行顶栏几何布局检查')
+  throw new Error('未找到可用的本地 Chrome/Chromium/Edge 浏览器，无法运行顶栏几何布局检查')
 }
 
 const css = [
@@ -157,17 +149,10 @@ try {
 
   const proc = spawn(
     browserPath,
-    [
-      '--headless',
-      '--disable-gpu',
-      '--disable-background-networking',
-      '--disable-extensions',
-      '--no-first-run',
-      '--no-default-browser-check',
-      `--user-data-dir=${path.join(dir, 'profile')}`,
-      '--dump-dom',
-      pathToFileURL(htmlPath).href,
-    ],
+    buildHeadlessBrowserArgs({
+      profileDir: path.join(dir, 'profile'),
+      url: pathToFileURL(htmlPath).href,
+    }),
     { windowsHide: true },
   )
 

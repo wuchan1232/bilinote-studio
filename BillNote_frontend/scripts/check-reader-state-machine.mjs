@@ -1,22 +1,18 @@
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
+import { buildHeadlessBrowserArgs, resolveBrowserExecutable } from './browser-helper.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
 const { build } = createRequire(require.resolve('vite/package.json'))('esbuild')
 
-const edgeCandidates = [
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-]
-const browserPath = edgeCandidates.find(candidate => existsSync(candidate))
+const browserPath = resolveBrowserExecutable()
 if (!browserPath) {
-  throw new Error('未找到可用的本地 Edge/Chrome 浏览器，无法运行真实 React DOM 状态机测试')
+  throw new Error('未找到可用的本地 Chrome/Chromium/Edge 浏览器，无法运行真实 React DOM 状态机测试')
 }
 
 const dir = mkdtempSync(path.join(tmpdir(), 'bilinote-reader-sm-'))
@@ -49,18 +45,11 @@ try {
 
   const proc = spawn(
     browserPath,
-    [
-      '--headless',
-      '--disable-gpu',
-      '--disable-background-networking',
-      '--disable-extensions',
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--virtual-time-budget=12000',
-      `--user-data-dir=${path.join(dir, 'profile')}`,
-      '--dump-dom',
-      pathToFileURL(htmlPath).href,
-    ],
+    buildHeadlessBrowserArgs({
+      profileDir: path.join(dir, 'profile'),
+      url: pathToFileURL(htmlPath).href,
+      extraArgs: ['--virtual-time-budget=12000'],
+    }),
     { windowsHide: true },
   )
 

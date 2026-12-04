@@ -1,12 +1,26 @@
 import assert from 'node:assert/strict'
-import {
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+
+const require = createRequire(import.meta.url)
+const { build } = createRequire(require.resolve('vite/package.json'))('esbuild')
+
+const bundled = await build({
+  entryPoints: [fileURLToPath(new URL('../src/utils/sourceUrl.ts', import.meta.url))],
+  bundle: true,
+  write: false,
+  platform: 'node',
+  format: 'esm',
+  logLevel: 'warning',
+})
+const {
   cleanExtractedUrl,
   extractShareInput,
   inferPlatform,
   isDocumentSourceName,
   LINK_PLATFORMS,
   looksLikeCollectionUrl,
-} from '../src/utils/sourceUrl.ts'
+} = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`)
 
 // 1. X / Twitter / 镜像 / 短链识别与规范化
 assert.equal(inferPlatform('https://x.com/karpathy/status/1894099637218545984?s=20&t=abc'), 'x')

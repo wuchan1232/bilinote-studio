@@ -10,7 +10,7 @@ const MAX_INITIAL_JS_BYTES = 1350 * 1024
 const FORBIDDEN_INITIAL_PATTERNS = [/markmap/i, /syntax[-_]?highlighter/i, /prism/i]
 
 if (!fs.existsSync(indexPath)) {
-  console.error(`[bundle-budget] 找不到 ${indexPath}，请先执行 pnpm.cmd build`)
+  console.error(`[bundle-budget] 找不到 ${indexPath}，请先执行 pnpm build`)
   process.exit(1)
 }
 
