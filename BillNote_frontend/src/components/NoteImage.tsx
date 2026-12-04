@@ -5,6 +5,9 @@ import './note-image.css'
 import { holdImageViewerWindowControls } from '@/store/imageViewerStore'
 import { NoteImageChatContext } from './NoteImageChatContext'
 import { readNoteImage } from '@/utils/noteImageAttachment'
+import { clampImageZoom, computeImageZoomBounds, MIN_IMAGE_ZOOM, nextDoubleClickZoom } from '@/utils/imageZoom'
+
+export { clampImageZoom, computeImageZoomBounds, MIN_IMAGE_ZOOM, nextDoubleClickZoom }
 
 type Picture = { src: string; alt: string; blockId?: string }
 type Props = ImgHTMLAttributes<HTMLImageElement>
@@ -27,8 +30,8 @@ function ImageCanvas({ picture, onClose, action }: { picture: Picture; onClose: 
   const limitY = Math.max(0, (height - bounds.height) / 2)
   const x = clamp(offset.x, limitX)
   const y = clamp(offset.y, limitY)
-  const maxZoom = Math.max(4, 1 / fit)
-  const changeZoom = (factor: number) => setZoom(value => Math.max(1, Math.min(maxZoom, value * factor)))
+  const { minZoom, maxZoom } = computeImageZoomBounds(fit)
+  const changeZoom = (factor: number) => setZoom(value => clampImageZoom(value * factor, minZoom, maxZoom))
   const reset = () => { setZoom(1); setOffset({ x: 0, y: 0 }) }
   useEffect(() => {
     const node = stage.current
@@ -43,11 +46,13 @@ function ImageCanvas({ picture, onClose, action }: { picture: Picture; onClose: 
     if (!node) return
     const wheel = (event: WheelEvent) => {
       event.preventDefault()
-      if (natural.width && !failed && event.deltaY) setZoom(value => Math.max(1, Math.min(maxZoom, value * (event.deltaY < 0 ? 1.15 : 1 / 1.15))))
+      if (natural.width && !failed && event.deltaY) {
+        setZoom(value => clampImageZoom(value * (event.deltaY < 0 ? 1.15 : 1 / 1.15), minZoom, maxZoom))
+      }
     }
     node.addEventListener('wheel', wheel, { passive: false })
     return () => node.removeEventListener('wheel', wheel)
-  }, [maxZoom, natural.width, failed])
+  }, [minZoom, maxZoom, natural.width, failed])
   const ready = natural.width > 0 && !failed
   useEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
@@ -55,16 +60,21 @@ function ImageCanvas({ picture, onClose, action }: { picture: Picture; onClose: 
       if (['+', '=', '-', '0'].includes(event.key)) {
         event.preventDefault()
         if (event.key === '0') { setZoom(1); setOffset({ x: 0, y: 0 }) }
-        else setZoom(value => Math.max(1, Math.min(maxZoom, value * (event.key === '-' ? 1 / 1.25 : 1.25))))
+        else setZoom(value => clampImageZoom(value * (event.key === '-' ? 1 / 1.25 : 1.25), minZoom, maxZoom))
       }
     }
     window.addEventListener('keydown', keyboard)
     return () => window.removeEventListener('keydown', keyboard)
-  }, [ready, maxZoom])
+  }, [ready, minZoom, maxZoom])
   return <div className="note-image-view">
     <div className="note-image-stage" ref={stage} data-pannable={ready && (limitX > 0 || limitY > 0)}
-      onClick={event => { if (event.target === event.currentTarget && zoom === 1) onClose() }}
-      onDoubleClick={() => { if (ready) { if (zoom > 1) reset(); else setZoom(Math.min(maxZoom, Math.max(2, 1 / fit))) } }}
+      onClick={event => { if (event.target === event.currentTarget && zoom <= 1) onClose() }}
+      onDoubleClick={() => {
+        if (!ready) return
+        const target = nextDoubleClickZoom(zoom, fit, maxZoom)
+        if (target === 1) reset()
+        else setZoom(target)
+      }}
       onPointerDown={event => {
         if (!ready || event.button !== 0 || !(limitX || limitY)) return
         event.preventDefault()
@@ -84,7 +94,7 @@ function ImageCanvas({ picture, onClose, action }: { picture: Picture; onClose: 
     </div>
     <div className="note-image-controls" role="toolbar" aria-label="图片缩放">
       <div className="note-image-zoom-group">
-      <button type="button" aria-label="缩小图片" title="缩小（−）" disabled={!ready || zoom <= 1} onClick={() => changeZoom(1 / 1.25)}><ZoomOut /></button>
+      <button type="button" aria-label="缩小图片" title="缩小（−）" disabled={!ready || zoom <= minZoom} onClick={() => changeZoom(1 / 1.25)}><ZoomOut /></button>
       <span aria-live="polite">{ready ? `${Math.round(scale * 100)}%` : '—'}</span>
       <button type="button" aria-label="放大图片" title="放大（+）" disabled={!ready || zoom >= maxZoom} onClick={() => changeZoom(1.25)}><ZoomIn /></button>
       </div>
