@@ -198,3 +198,76 @@ body:has(.backend-status-trigger) .organizer-compose-area { padding-bottom:58px;
 html[data-reduced-motion="true"] .organizer-spin,
 html[data-reduced-motion="true"] .organizer-message:last-of-type { animation: none; }
 html[data-reduced-motion="true"] .organizer-composer textarea { transition: none; }
+
+/* Message footer actions (Save as note) */
+.organizer-message-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.organizer-save-note-btn { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--surface-border); background: var(--surface-panel); color: var(--surface-description); font-size: 11.5px; transition: background-color 140ms var(--ease-apple), color 140ms var(--ease-apple), border-color 140ms var(--ease-apple); }
+.organizer-save-note-btn:hover:not(:disabled) { color: var(--surface-text); border-color: var(--surface-border-strong, var(--surface-border)); }
+.organizer-save-note-btn.is-saved { color: var(--reading-accent, var(--primary)); border-color: color-mix(in oklab, var(--reading-accent, var(--primary)) 35%, var(--surface-border)); background: color-mix(in oklab, var(--reading-accent, var(--primary)) 8%, var(--surface-panel)); }
+
+/* PlanActionCard clickable note links & set_tags diffs */
+.organizer-plan .plan-note-link { display: inline; border: 0; background: transparent; padding: 0; color: var(--surface-text); font-size: 12px; font-weight: 500; text-align: left; text-decoration: underline; text-decoration-color: color-mix(in oklab, var(--foreground) 25%, transparent); text-underline-offset: 3px; }
+.organizer-plan .plan-note-link:hover { color: var(--reading-accent, var(--primary)); text-decoration-color: currentColor; background: transparent; }
+.plan-tag-diffs { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 0 26px; }
+.plan-tag-diff-row { display: flex; flex-direction: column; gap: 5px; padding: 8px 10px; border-radius: 9px; background: var(--surface-panel); border: 1px solid var(--surface-hairline); }
+.plan-tag-diff-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 11px; }
+.plan-tag-group { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.plan-tag-arrow { color: var(--surface-description); font-size: 11px; }
+.plan-tag-empty { color: var(--surface-description); font-size: 11px; font-style: italic; }
+.plan-tag-chip { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 6px; border: 1px solid var(--surface-border); background: var(--surface-raised); color: var(--surface-text); font-size: 11px; }
+.plan-tag-chip.is-removed { text-decoration: line-through; opacity: 0.72; color: var(--destructive, #b45353); border-color: color-mix(in oklab, var(--destructive, #b45353) 34%, transparent); background: color-mix(in oklab, var(--destructive, #b45353) 9%, transparent); }
+.plan-tag-chip.is-added { color: var(--reading-accent, var(--primary)); border-color: color-mix(in oklab, var(--reading-accent, var(--primary)) 40%, transparent); background: color-mix(in oklab, var(--reading-accent, var(--primary)) 13%, transparent); font-weight: 500; }
+
+/* VideoCandidatesCard (container-adaptive choice cards + 2A controls) */
+.video-candidates-panel { margin-top: 14px; border: 1px solid var(--surface-border); border-radius: 14px; background: var(--surface-raised); overflow: hidden; box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03); }
+.video-candidates-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 14px; border-bottom: 1px solid var(--surface-hairline); font-size: 12px; font-weight: 550; }
+.video-candidates-title { display: inline-flex; align-items: center; gap: 6px; }
+.video-candidates-select-all { border: 1px solid var(--surface-border); background: var(--surface-panel); color: var(--surface-text); border-radius: 8px; padding: 4px 10px; font-size: 11.5px; }
+.video-candidates-warning { display: flex; align-items: flex-start; gap: 8px; padding: 10px 14px; background: color-mix(in oklab, var(--reading-accent, var(--primary)) 8%, var(--surface-panel)); border-bottom: 1px solid var(--surface-hairline); font-size: 12px; color: var(--surface-text); }
+.video-candidates-warning svg { flex-shrink: 0; margin-top: 2px; color: var(--reading-accent, var(--primary)); }
+.video-candidates-warning-text p { margin: 0; line-height: 1.5; }
+.video-candidates-config-link { display: inline-block; margin-top: 4px; font-size: 11.5px; font-weight: 500; color: var(--reading-accent, var(--primary)); text-decoration: underline; text-underline-offset: 3px; }
+.video-candidates-list { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
+.video-cand-card { container-type: inline-size; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 11px; border: 1px solid var(--surface-border); border-radius: 11px; background: var(--surface-panel); transition: border-color 140ms var(--ease-apple), background-color 140ms var(--ease-apple); }
+.video-cand-card:has(> .video-cand-thumb) { grid-template-columns: auto 116px minmax(0, 1fr); }
+.video-cand-card:has(.video-cand-checkbox:checked),
+.video-cand-card.is-checked { border-color: color-mix(in oklab, var(--reading-accent, var(--primary)) 58%, var(--surface-border)); background: color-mix(in oklab, var(--reading-accent, var(--primary)) 6%, var(--surface-panel)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--reading-accent, var(--primary)) 22%, transparent); }
+.video-cand-check { display: flex; align-items: center; justify-content: center; padding-top: 1px; }
+.video-cand-checkbox-label { display: inline-flex; align-items: center; justify-content: center; min-inline-size: 28px; min-block-size: 28px; cursor: pointer; border-radius: 6px; }
+.video-cand-checkbox { accent-color: var(--reading-accent, var(--primary)); inline-size: 1.2em; aspect-ratio: 1; margin: 0; cursor: pointer; }
+.video-cand-check-placeholder { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; color: var(--surface-description); }
+.video-cand-thumb { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 7px; border: 1px solid var(--surface-hairline); background: var(--surface-raised); }
+.video-cand-body { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.video-cand-title-row { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.video-cand-platform { flex-shrink: 0; padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 600; background: var(--surface-raised); border: 1px solid var(--surface-border); color: var(--surface-description); }
+.video-cand-title { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 550; color: var(--surface-text); text-decoration: none; overflow-wrap: anywhere; }
+.video-cand-title:hover { text-decoration: underline; color: var(--reading-accent, var(--primary)); }
+.video-cand-title svg { flex-shrink: 0; opacity: 0.65; }
+.video-cand-meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 11px; color: var(--surface-description); }
+.video-cand-summary { margin: 2px 0 0; font-size: 11.5px; line-height: 1.5; color: var(--surface-description); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.video-cand-status-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 3px; }
+.video-cand-job-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; width: 100%; }
+.video-cand-badge { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 500; background: var(--surface-raised); border: 1px solid var(--surface-border); color: var(--surface-description); }
+.video-cand-badge.is-imported,
+.video-cand-badge.is-job-SUCCESS { color: var(--ui-ok, #1a7f46); border-color: color-mix(in oklab, var(--ui-ok, #1a7f46) 35%, transparent); background: color-mix(in oklab, var(--ui-ok, #1a7f46) 10%, transparent); }
+.video-cand-badge.is-job-FAILED { color: var(--destructive, #b45353); border-color: color-mix(in oklab, var(--destructive, #b45353) 35%, transparent); }
+.video-cand-progress { width: 110px; height: 6px; accent-color: var(--reading-accent, var(--primary)); }
+.video-cand-inline-btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 7px; border: 1px solid var(--surface-border); background: var(--surface-raised); font-size: 11px; color: var(--surface-text); }
+.video-cand-inline-btn.is-accent { color: var(--reading-accent, var(--primary)); border-color: color-mix(in oklab, var(--reading-accent, var(--primary)) 40%, var(--surface-border)); }
+.video-candidates-footer { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-top: 1px solid var(--surface-border); background: var(--surface-panel); }
+.video-candidates-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.video-candidates-submit-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.video-candidates-cost-hint { margin: 0; font-size: 11.5px; color: var(--surface-description); line-height: 1.5; }
+.video-candidates-cost-hint.is-missing { color: var(--destructive, #b45353); }
+.video-candidates-cost-hint a { color: var(--reading-accent, var(--primary)); text-decoration: underline; margin-left: 2px; }
+.video-candidates-submit { display: inline-flex; align-items: center; gap: 5px; padding: 7px 14px; border-radius: 9px; border: 1px solid transparent; background: var(--action-primary-bg); color: var(--action-primary-fg); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.video-candidates-submit:hover:not(:disabled) { opacity: 0.88; }
+.video-candidates-error { margin: 0; font-size: 11.5px; color: var(--destructive, #b45353); }
+@container (max-width: 420px) {
+  .video-cand-card:has(> .video-cand-thumb) { grid-template-columns: auto minmax(0, 1fr); }
+  .video-cand-thumb { grid-column: 2; max-width: 180px; }
+  .video-cand-body { grid-column: 2; }
+}
+@media (forced-colors: active) {
+  .video-cand-card.is-checked { outline: 2px solid Highlight; }
+}

@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, type ComponentPropsWithoutRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import CodeBlock from '@/components/CodeBlock'
@@ -28,37 +28,38 @@ const AssistantMarkdown = memo(function AssistantMarkdown({ content, streaming =
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          a({ href, children }) {
-            const safe = safeHref(href)
-            if (!safe) return <span>{children}</span>
+          a(props: ComponentPropsWithoutRef<'a'>) {
+            const safe = safeHref(props.href)
+            if (!safe) return <span>{props.children}</span>
             return (
               <a href={safe} target="_blank" rel="noopener noreferrer">
-                {children}
+                {props.children}
               </a>
             )
           },
-          table({ children }) {
+          table(props: ComponentPropsWithoutRef<'table'>) {
             return (
               <div className="assistant-table-wrap">
-                <table>{children}</table>
+                <table>{props.children}</table>
               </div>
             )
           },
-          th({ children }) {
-            return <th scope="col">{children}</th>
+          th(props: ComponentPropsWithoutRef<'th'>) {
+            return <th scope="col">{props.children}</th>
           },
-          pre({ children }) {
-            return <>{children}</>
+          pre(props: ComponentPropsWithoutRef<'pre'>) {
+            return <>{props.children}</>
           },
-          code({ className, children, ...props }) {
+          code(props: ComponentPropsWithoutRef<'code'> & { inline?: boolean }) {
+            const { className, children, inline, ...rest } = props
             const match = /language-([\w-]+)/.exec(className || '')
             const raw = String(children).replace(/\n$/, '')
-            const isBlock = Boolean(match) || raw.includes('\n')
+            const isBlock = !inline && (Boolean(match) || raw.includes('\n'))
             if (isBlock) {
               return <CodeBlock language={match?.[1] || 'text'} code={raw} />
             }
             return (
-              <code className="assistant-inline-code" {...props}>
+              <code className="assistant-inline-code" {...rest}>
                 {children}
               </code>
             )
