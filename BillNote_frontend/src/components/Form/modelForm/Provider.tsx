@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, Plus } from 'lucide-react'
+import { Check, ChevronRight, Plus } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import ProviderCard from '@/components/Form/modelForm/components/providerCard.tsx'
 import PurposeModelPicker from '@/components/PurposeModelPicker'
@@ -124,7 +124,10 @@ const Provider = () => {
       {list(group.items)}
     </section>)}
     {idleOfficial.length > 0 && <details className="api-provider-idle" open={!enabledOfficial.length && providers.every(provider => kind(provider) === 'official')}>
-      <summary className="api-provider-group-title">未启用的官方预设<span>{idleOfficial.length}</span></summary>
+      <summary className="api-provider-group-title">
+        <ChevronRight size={14} strokeWidth={1.85} className="api-provider-idle-chevron" aria-hidden="true" />
+        未启用的官方预设<span>{idleOfficial.length}</span>
+      </summary>
       {list(idleOfficial)}
     </details>}
     {!providers.length && <p className="api-empty">尚未添加模型服务商。</p>}

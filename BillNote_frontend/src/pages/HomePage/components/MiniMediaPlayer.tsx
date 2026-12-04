@@ -10,11 +10,9 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import {
-  Captions,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
-  Languages,
   Pause,
   PictureInPicture2,
   Play,
@@ -55,12 +53,14 @@ import './mini-media-player.css'
 
 const CAPTIONS_STORAGE_KEY = 'bilinote-media-captions-v1'
 const CAPTION_LANG_MODE_KEY = 'bilinote-caption-lang-mode-v1'
-type CaptionDisplayMode = 'bilingual' | 'zh' | 'original'
+type CaptionDisplayMode = 'bilingual' | 'zh' | 'original' | 'off'
 
 function readCaptionDisplayMode(): CaptionDisplayMode {
   try {
     const raw = localStorage.getItem(CAPTION_LANG_MODE_KEY)
-    if (raw === 'bilingual' || raw === 'zh' || raw === 'original') return raw
+    if (raw === 'bilingual' || raw === 'zh' || raw === 'original' || raw === 'off') return raw
+    const legacyEnabled = localStorage.getItem(CAPTIONS_STORAGE_KEY)
+    if (legacyEnabled === '0' || legacyEnabled === 'false') return 'off'
   } catch {
     // 忽略受限存储
   }
@@ -70,6 +70,7 @@ function readCaptionDisplayMode(): CaptionDisplayMode {
 function writeCaptionDisplayMode(mode: CaptionDisplayMode): void {
   try {
     localStorage.setItem(CAPTION_LANG_MODE_KEY, mode)
+    localStorage.setItem(CAPTIONS_STORAGE_KEY, mode === 'off' ? '0' : '1')
   } catch {
     // 忽略受限存储
   }
@@ -96,25 +97,6 @@ function rubberBandOffset(excess: number, maxOffset: number): number {
   const abs = Math.abs(excess)
   const damped = (abs * maxOffset * 0.24) / (maxOffset + abs * 0.24)
   return Number((sign * Math.min(maxOffset, damped)).toFixed(2))
-}
-
-function readCaptionsPreference(): boolean {
-  try {
-    const raw = localStorage.getItem(CAPTIONS_STORAGE_KEY)
-    if (raw === '0' || raw === 'false') return false
-    if (raw === '1' || raw === 'true') return true
-  } catch {
-    // 存储不可用时默认开启字幕
-  }
-  return true
-}
-
-function writeCaptionsPreference(enabled: boolean): void {
-  try {
-    localStorage.setItem(CAPTIONS_STORAGE_KEY, enabled ? '1' : '0')
-  } catch {
-    // 忽略受限存储
-  }
 }
 
 export interface MediaSeekCommand {
@@ -231,8 +213,8 @@ export default function MiniMediaPlayer({
   const [layoutReady, setLayoutReady] = useState<boolean>(false)
   const [curtainHeight, setCurtainHeight] = useState<number | null>(null)
   const [embedBarOpen, setEmbedBarOpen] = useState(false)
-  const [captionsEnabled, setCaptionsEnabled] = useState<boolean>(() => readCaptionsPreference())
   const [captionDisplayMode, setCaptionDisplayMode] = useState<CaptionDisplayMode>(() => readCaptionDisplayMode())
+  const captionsEnabled = captionDisplayMode !== 'off'
   const [embedStartTime, setEmbedStartTime] = useState(0)
   const [embedAutoPlay, setEmbedAutoPlay] = useState(true)
   const [embedNonce, setEmbedNonce] = useState(0)
@@ -391,14 +373,6 @@ export default function MiniMediaPlayer({
     && 'pictureInPictureEnabled' in document
     && Boolean((document as Document & { pictureInPictureEnabled?: boolean }).pictureInPictureEnabled)
 
-  const toggleCaptions = useCallback(() => {
-    setCaptionsEnabled(prev => {
-      const next = !prev
-      writeCaptionsPreference(next)
-      return next
-    })
-  }, [])
-
   // 停靠角锚定切换展开/收起状态（底边与停靠侧边同时 0px 锚定，宽度与高度同步丝滑舒展/收拢）
   const setExpandedAnchored = useCallback((nextExpanded: boolean) => {
     if (!isLocalVideo) return
@@ -504,7 +478,19 @@ export default function MiniMediaPlayer({
     scheduleControlsHide()
   }, [open, scheduleControlsHide])
 
+  const layoutHelpersRef = useRef({
+    currentTotalHeight,
+    displayWidthFor,
+    extraHeightForClamping,
+  })
+  layoutHelpersRef.current = {
+    currentTotalHeight,
+    displayWidthFor,
+    extraHeightForClamping,
+  }
+
   // 打开或切换媒体形态时，在首帧绘制前同步测量容器尺寸并落位，杜绝打开时的长距离飞移与先大后小抖动
+  // 注意：通过 layoutHelpersRef 读取尺寸辅助函数，避免热切换字幕状态时重跑本 effect 导致窗口闪烁复位
   useLayoutEffect(() => {
     if (!open) {
       setLayoutReady(false)
@@ -521,6 +507,11 @@ export default function MiniMediaPlayer({
     }
 
     const syncBounds = (isInitial: boolean) => {
+      const {
+        currentTotalHeight: calcTotalHeight,
+        displayWidthFor: calcDisplayWidth,
+        extraHeightForClamping: calcExtraHeight,
+      } = layoutHelpersRef.current
       const rect = host.getBoundingClientRect()
       if (rect.width < 120 || rect.height < 120) return
       const prevBounds = boundsRef.current
@@ -535,8 +526,8 @@ export default function MiniMediaPlayer({
         const exp = isInitial ? defaultExpanded : videoExpandedRef.current
         if (isInitial) {
           const restored = restoreFloatingState(nextBounds, 0)
-          const displayW = displayWidthFor(restored.width, exp, null)
-          const totalH = currentTotalHeight(restored.width, exp, null)
+          const displayW = calcDisplayWidth(restored.width, exp, null)
+          const totalH = calcTotalHeight(restored.width, exp, null)
           const minLeft = FLOATING_VIDEO_EDGE_MARGIN
           const maxLeft = Math.max(minLeft, nextBounds.width - displayW - FLOATING_VIDEO_EDGE_MARGIN)
           const dockedLeft = restored.dockX === 'left' ? minLeft : maxLeft
@@ -548,28 +539,28 @@ export default function MiniMediaPlayer({
             top: maxTop,
           }
         }
-        const prevTotalH = currentTotalHeight(prev.width, exp, null)
+        const prevTotalH = calcTotalHeight(prev.width, exp, null)
         const prevMaxTop = Math.max(
           FLOATING_VIDEO_EDGE_MARGIN,
           prevBounds.height - prevTotalH - prevBounds.bottomClearance,
         )
         const wasDockedBottom = prev.top >= prevMaxTop - 8
-        const prevDisplayW = displayWidthFor(prev.width, exp, null)
+        const prevDisplayW = calcDisplayWidth(prev.width, exp, null)
         const prevMaxLeft = Math.max(FLOATING_VIDEO_EDGE_MARGIN, prevBounds.width - prevDisplayW - FLOATING_VIDEO_EDGE_MARGIN)
         const wasDockedLeft = prev.left <= FLOATING_VIDEO_EDGE_MARGIN + 8
         const wasDockedRight = prev.left >= prevMaxLeft - 8
         const nextWidth = clampVideoWidth(prev.width, nextBounds)
-        const displayW = displayWidthFor(nextWidth, exp, null)
+        const displayW = calcDisplayWidth(nextWidth, exp, null)
         const minLeft = FLOATING_VIDEO_EDGE_MARGIN
         const maxLeft = Math.max(minLeft, nextBounds.width - displayW - FLOATING_VIDEO_EDGE_MARGIN)
         const targetLeft = wasDockedRight ? maxLeft : wasDockedLeft ? minLeft : prev.left
-        const nextTotalH = currentTotalHeight(nextWidth, exp, null)
+        const nextTotalH = calcTotalHeight(nextWidth, exp, null)
         const nextMaxTop = Math.max(
           FLOATING_VIDEO_EDGE_MARGIN,
           nextBounds.height - nextTotalH - nextBounds.bottomClearance,
         )
         const targetTop = wasDockedBottom ? nextMaxTop : prev.top
-        const extra = extraHeightForClamping(nextWidth, exp, null)
+        const extra = calcExtraHeight(nextWidth, exp, null)
         const clamped = clampVideoPosition(targetLeft, targetTop, displayW, nextBounds, extra)
         const nextDock: HorizontalDock = clamped.left + displayW / 2 <= nextBounds.width / 2 ? 'left' : 'right'
         return { width: nextWidth, left: clamped.left, top: clamped.top, dockX: nextDock }
@@ -584,7 +575,7 @@ export default function MiniMediaPlayer({
       window.cancelAnimationFrame(rafId)
       observer.disconnect()
     }
-  }, [open, defaultExpanded, currentTotalHeight, displayWidthFor, extraHeightForClamping])
+  }, [open, defaultExpanded, isEmbedMode, isLocalVideo])
 
   useEffect(() => {
     if (durationHint > 0 && duration <= 0) {
@@ -1255,7 +1246,6 @@ export default function MiniMediaPlayer({
   }, [announce, currentTotalHeight, displayWidthFor, extraHeightForClamping, triggerDockSlide])
 
   const hasTranscriptCaptions = transcriptSegments.length > 0
-  const canToggleCaptions = hasTranscriptCaptions || onlineEmbed?.provider === 'youtube'
 
   const baseSegmentIndex = useMemo(
     () => findSegmentIndexForTime(transcriptSegments, currentTime),
@@ -1272,18 +1262,19 @@ export default function MiniMediaPlayer({
   const activeCaptionOriginal = (activeCaptionSegment?.text || '').trim()
   const activeCaptionTranslated = (activeCaptionSegment?.translated_text || '').trim()
   const captionsTranslated = useMemo(() => hasTranslatedCaptions(transcriptSegments), [transcriptSegments])
-  const canShowTranslateAction = hasTranscriptCaptions && captionsTranslated
 
   const activeCaptionPrimary = useMemo(() => {
+    if (!captionsEnabled) return ''
     if (activeCaptionTranslated && captionDisplayMode !== 'original') {
       return activeCaptionTranslated
     }
     return activeCaptionOriginal
-  }, [activeCaptionOriginal, activeCaptionTranslated, captionDisplayMode])
+  }, [captionsEnabled, activeCaptionOriginal, activeCaptionTranslated, captionDisplayMode])
 
   const activeCaptionSecondary = useMemo(() => {
     if (
-      captionDisplayMode === 'bilingual'
+      captionsEnabled
+      && captionDisplayMode === 'bilingual'
       && activeCaptionTranslated
       && activeCaptionOriginal
       && activeCaptionTranslated !== activeCaptionOriginal
@@ -1291,34 +1282,60 @@ export default function MiniMediaPlayer({
       return activeCaptionOriginal
     }
     return ''
-  }, [activeCaptionOriginal, activeCaptionTranslated, captionDisplayMode])
+  }, [captionsEnabled, activeCaptionOriginal, activeCaptionTranslated, captionDisplayMode])
 
   const activeCaptionText = activeCaptionPrimary
 
-  const handleTranslateAction = useCallback(() => {
-    if (!captionsTranslated) return
+  const cycleCaptionDisplayMode = useCallback(() => {
+    if (!hasTranscriptCaptions) return
     setCaptionDisplayMode(prev => {
-      const next: CaptionDisplayMode = prev === 'bilingual' ? 'zh' : prev === 'zh' ? 'original' : 'bilingual'
+      const next: CaptionDisplayMode = captionsTranslated
+        ? (prev === 'bilingual' ? 'zh' : prev === 'zh' ? 'original' : prev === 'original' ? 'off' : 'bilingual')
+        : (prev === 'off' ? 'bilingual' : 'off')
       writeCaptionDisplayMode(next)
-      announce(next === 'bilingual' ? '字幕：双语' : next === 'zh' ? '字幕：仅中文' : '字幕：原文')
+      const label = next === 'off'
+        ? '字幕：已关闭'
+        : !captionsTranslated
+          ? '字幕：开启'
+          : next === 'bilingual'
+            ? '字幕：双语'
+            : next === 'zh'
+              ? '字幕：仅中文'
+              : '字幕：仅原文'
+      announce(label)
       return next
     })
-  }, [captionsTranslated, announce])
+  }, [hasTranscriptCaptions, captionsTranslated, announce])
 
-  const translateActionTitle = captionDisplayMode === 'bilingual'
-    ? '双语字幕（点击切仅中文）'
-    : captionDisplayMode === 'zh'
-      ? '仅中文（点击切原文）'
-      : '原文字幕（点击切双语）'
+  const captionButtonText = !captionsEnabled
+    ? '关'
+    : !captionsTranslated
+      ? '字幕'
+      : captionDisplayMode === 'bilingual'
+        ? '双语'
+        : captionDisplayMode === 'zh'
+          ? '中文'
+          : '原文'
 
+  const captionActionTitle = !captionsTranslated
+    ? (captionsEnabled ? '原文字幕（点击关闭字幕）' : '字幕已关闭（点击开启字幕）')
+    : captionDisplayMode === 'bilingual'
+      ? '双语字幕（点击切仅中文）'
+      : captionDisplayMode === 'zh'
+        ? '仅中文（点击切原文）'
+        : captionDisplayMode === 'original'
+          ? '原文字幕（点击关闭字幕）'
+          : '字幕已关闭（点击切双语）'
+
+  // 字幕切换仅控制本地同步字幕层显隐，绝不变动 iframe src/key 导致视频刷新重播
   const embedIframeSrc = useMemo(() => {
     if (!isEmbedMode || !onlineEmbed) return ''
     return onlineEmbed.buildEmbedUrl({
       startSeconds: embedStartTime,
       autoPlay: embedAutoPlay,
-      captions: captionsEnabled,
+      captions: false,
     })
-  }, [isEmbedMode, onlineEmbed, embedStartTime, embedAutoPlay, captionsEnabled])
+  }, [isEmbedMode, onlineEmbed, embedStartTime, embedAutoPlay])
 
   const sizeLimits = useMemo(() => computeVideoSizeLimits(bounds), [bounds])
   const currentHeight = videoHeightForWidth(floating.width)
@@ -1542,27 +1559,16 @@ export default function MiniMediaPlayer({
                   <span className="apple-pip-mono">{formatMediaTime(embedStartTime)}</span>
                 </button>
                 <div className="apple-pip-island-group">
-                  {canToggleCaptions && (
+                  {hasTranscriptCaptions && (
                     <button
                       type="button"
-                      className={`apple-pip-icon ${captionsEnabled ? 'is-active' : ''}`}
-                      aria-label={captionsEnabled ? '关闭字幕' : '开启字幕'}
+                      className={`apple-pip-caption-btn apple-pip-caption-btn--embed ${captionsEnabled ? 'is-active' : ''}`}
+                      aria-label={captionActionTitle}
                       aria-pressed={captionsEnabled}
-                      title={captionsEnabled ? '关闭字幕' : '开启字幕'}
-                      onClick={toggleCaptions}
+                      title={captionActionTitle}
+                      onClick={cycleCaptionDisplayMode}
                     >
-                      <Captions size={12} strokeWidth={1.85} aria-hidden="true" />
-                    </button>
-                  )}
-                  {canShowTranslateAction && (
-                    <button
-                      type="button"
-                      className={`apple-pip-icon ${captionDisplayMode !== 'original' ? 'is-active' : ''}`}
-                      aria-label={translateActionTitle}
-                      title={translateActionTitle}
-                      onClick={handleTranslateAction}
-                    >
-                      <Languages size={11.5} strokeWidth={1.85} aria-hidden="true" />
+                      {captionButtonText}
                     </button>
                   )}
                   {resolvedExternalUrl && (
@@ -1597,7 +1603,7 @@ export default function MiniMediaPlayer({
               <>
                 {isEmbedMode && onlineEmbed ? (
                   <iframe
-                    key={`${onlineEmbed.provider}:${onlineEmbed.videoId}:${embedNonce}:${onlineEmbed.provider === 'youtube' ? Number(captionsEnabled) : 0}`}
+                    key={`${onlineEmbed.provider}:${onlineEmbed.videoId}:${embedNonce}`}
                     src={embedIframeSrc}
                     title={`${onlineEmbed.label}视频播放`}
                     className="apple-pip-media"
@@ -1775,27 +1781,16 @@ export default function MiniMediaPlayer({
                 </div>
 
                 <div className="apple-pip-dock-right">
-                  {canToggleCaptions && (
+                  {hasTranscriptCaptions && (
                     <button
                       type="button"
-                      className={`apple-pip-dock-btn ${captionsEnabled ? 'is-active' : ''}`}
-                      aria-label={captionsEnabled ? '关闭字幕' : '开启字幕'}
+                      className={`apple-pip-caption-btn ${captionsEnabled ? 'is-active' : ''}`}
+                      aria-label={captionActionTitle}
                       aria-pressed={captionsEnabled}
-                      title={captionsEnabled ? '关闭字幕' : '开启字幕'}
-                      onClick={toggleCaptions}
+                      title={captionActionTitle}
+                      onClick={cycleCaptionDisplayMode}
                     >
-                      <Captions size={11} strokeWidth={1.65} aria-hidden="true" />
-                    </button>
-                  )}
-                  {canShowTranslateAction && (
-                    <button
-                      type="button"
-                      className={`apple-pip-dock-btn ${captionDisplayMode !== 'original' ? 'is-active' : ''}`}
-                      aria-label={translateActionTitle}
-                      title={translateActionTitle}
-                      onClick={handleTranslateAction}
-                    >
-                      <Languages size={10.5} strokeWidth={1.65} aria-hidden="true" />
+                      {captionButtonText}
                     </button>
                   )}
                   <button

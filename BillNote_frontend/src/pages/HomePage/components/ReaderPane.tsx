@@ -1,6 +1,6 @@
 import { ReactNode, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUp, ListTree, LoaderCircle, Minimize, RotateCcw, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, ListTree, LoaderCircle, Minimize, RotateCcw, X } from 'lucide-react'
 import ChoiceSelect from '@/components/ChoiceSelect'
 import { useInterfaceStore } from '@/store/interfaceStore'
 import { useLibraryStore } from '@/store/libraryStore'
@@ -30,6 +30,9 @@ interface Props {
 }
 
 const SETTINGS_KEY = 'bilinote-reader-settings-v1'
+const RESUME_AUTO_DOCK_MS = 4500
+const END_AUTO_DISMISS_MS = 4500
+const END_LEAVE_ANIMATION_MS = 220
 function readJSON(key: string) {
   try { return JSON.parse(localStorage.getItem(key) || 'null') } catch { return null }
 }
@@ -66,6 +69,8 @@ export default function ReaderPane({ taskId, versionId, content, title, children
   const [statusError, setStatusError] = useState(false)
   const [reachedEnd, setReachedEnd] = useState(false)
   const [endDismissed, setEndDismissed] = useState(false)
+  const [endLeaving, setEndLeaving] = useState(false)
+  const [endPaused, setEndPaused] = useState(false)
   const [showBackToTop, setShowBackToTop] = useState(false)
   const statusDisabled = !libraryReady || libraryMutating || statusBusy
   const changeReadingStatus = async (status: LearningStatus) => {
@@ -75,7 +80,10 @@ export default function ReaderPane({ taskId, versionId, content, title, children
     setStatusError(false)
     try {
       await updateEntries([taskId], { learning_status: status })
-      if (status === 'unread') setEndDismissed(true)
+      if (status === 'unread') {
+        setEndLeaving(false)
+        setEndDismissed(true)
+      }
     } catch { setStatusError(true) } finally { setStatusBusy(false) }
   }
 
@@ -95,6 +103,8 @@ export default function ReaderPane({ taskId, versionId, content, title, children
   const [focus, setFocus] = useState(false)
   const [progress, setProgress] = useState(0)
   const [savedProgress, setSavedProgress] = useState(0)
+  const [resumeDocked, setResumeDocked] = useState(false)
+  const [resumePaused, setResumePaused] = useState(false)
   const savedPosition = useRef<ReadingPosition | null>(null)
   const positionTracker = useRef<ReturnType<typeof trackReadingPosition> | null>(null)
   const [storageError, setStorageError] = useState(false)
@@ -182,6 +192,8 @@ export default function ReaderPane({ taskId, versionId, content, title, children
     const autoRestore = useInterfaceStore.getState().restoreReadingPosition
     savedPosition.current = saved
     setSavedProgress(autoRestore ? 0 : saved?.progress || 0)
+    setResumeDocked(false)
+    setResumePaused(false)
     const tracker = trackReadingPosition(element, body, {
       saved, autoRestore,
       onProgress: next => {
@@ -315,6 +327,8 @@ export default function ReaderPane({ taskId, versionId, content, title, children
     userInteractedRef.current = false
     setReachedEnd(false)
     setEndDismissed(false)
+    setEndLeaving(false)
+    setEndPaused(false)
     setStatusError(false)
     setShowBackToTop(false)
     const markGesture = () => { userInteractedRef.current = true }
@@ -414,6 +428,54 @@ export default function ReaderPane({ taskId, versionId, content, title, children
     return () => window.removeEventListener('keydown', escape)
   }, [focus])
 
+  const showResumePill = savedProgress > 0.02
+  const showEndPill = reachedEnd && !endDismissed && readingStatus !== 'done'
+  const resumePercent = Math.round(savedProgress * 100)
+
+  const dismissResumePill = useCallback(() => {
+    setSavedProgress(0)
+    setResumeDocked(false)
+    setResumePaused(false)
+  }, [])
+
+  const expandResumePill = useCallback(() => {
+    setResumeDocked(false)
+    setResumePaused(false)
+  }, [])
+
+  const dismissEndPill = useCallback(() => {
+    setEndLeaving(false)
+    setEndPaused(false)
+    setEndDismissed(true)
+  }, [])
+
+  useEffect(() => {
+    if (!showResumePill || resumeDocked || resumePaused) return
+    const timer = window.setTimeout(() => setResumeDocked(true), RESUME_AUTO_DOCK_MS)
+    return () => window.clearTimeout(timer)
+  }, [showResumePill, resumeDocked, resumePaused])
+
+  useEffect(() => {
+    if (!showEndPill || endPaused || endLeaving) return
+    const timer = window.setTimeout(() => {
+      if (reducedMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        setEndDismissed(true)
+      } else {
+        setEndLeaving(true)
+      }
+    }, END_AUTO_DISMISS_MS)
+    return () => window.clearTimeout(timer)
+  }, [showEndPill, endPaused, endLeaving, reducedMotion])
+
+  useEffect(() => {
+    if (!endLeaving) return
+    const timer = window.setTimeout(() => {
+      setEndLeaving(false)
+      setEndDismissed(true)
+    }, END_LEAVE_ANIMATION_MS)
+    return () => window.clearTimeout(timer)
+  }, [endLeaving])
+
   const statusChoice = (
     <ChoiceSelect
       label="阅读状态"
@@ -504,42 +566,83 @@ export default function ReaderPane({ taskId, versionId, content, title, children
         <div ref={viewport} data-testid="reader-viewport" tabIndex={0} aria-label="笔记正文" onScroll={handleViewportScroll} onPointerDown={() => { if (outlineOpen && outlineOverlay) toggleOutline(false) }} className="reader-viewport min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain">
           <div ref={article} className={`reader-body mx-auto w-full px-4 pt-3 pb-16 ${wide ? '' : 'max-w-[860px]'}`} style={{ fontSize }}>{children}</div>
         </div>
-        {savedProgress > 0.02 && (
-          <div className="reader-float-pill reader-float-pill--top" role="status">
-            <span className="reader-float-pill-text">上次读到 {Math.round(savedProgress * 100)}%</span>
+        {showResumePill && (
+          <div className={`reader-resume-dock ${resumeDocked ? 'is-docked' : 'is-expanded'}`}>
             <button
               type="button"
-              className="reader-float-pill-action"
-              onClick={() => {
-                if (savedPosition.current) positionTracker.current?.resume(savedPosition.current)
-                setSavedProgress(0)
+              className="reader-resume-tab"
+              aria-label={`展开上次阅读进度（上次读到 ${resumePercent}%）`}
+              aria-expanded={!resumeDocked}
+              title={`上次读到 ${resumePercent}% · 点击展开`}
+              aria-hidden={!resumeDocked}
+              inert={!resumeDocked}
+              onClick={expandResumePill}
+            >
+              <ChevronDown className="reader-resume-tab-icon" aria-hidden="true" />
+            </button>
+            <div
+              className="reader-float-pill reader-float-pill--top reader-float-pill--resume"
+              role="status"
+              aria-hidden={resumeDocked}
+              inert={resumeDocked}
+              onPointerEnter={() => setResumePaused(true)}
+              onPointerLeave={() => setResumePaused(false)}
+              onFocus={() => setResumePaused(true)}
+              onBlur={event => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setResumePaused(false)
               }}
             >
-              继续阅读
-            </button>
-            <button
-              type="button"
-              className="reader-float-pill-icon"
-              aria-label="清除阅读位置"
-              title="清除阅读位置"
-              onClick={() => {
-                try { localStorage.removeItem(readingKey); savedPosition.current = null; setSavedProgress(0); positionTracker.current?.reset() } catch { setStorageError(true) }
-              }}
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-            <button type="button" className="reader-float-pill-icon" aria-label="关闭提示" title="关闭" onClick={() => setSavedProgress(0)}>
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
+              <span className="reader-float-pill-text">上次读到 {resumePercent}%</span>
+              <button
+                type="button"
+                className="reader-float-pill-action"
+                onClick={() => {
+                  if (savedPosition.current) positionTracker.current?.resume(savedPosition.current)
+                  dismissResumePill()
+                }}
+              >
+                继续阅读
+              </button>
+              <button
+                type="button"
+                className="reader-float-pill-icon"
+                aria-label="清除阅读位置"
+                title="清除阅读位置"
+                onClick={() => {
+                  try {
+                    localStorage.removeItem(readingKey)
+                    savedPosition.current = null
+                    dismissResumePill()
+                    positionTracker.current?.reset()
+                  } catch {
+                    setStorageError(true)
+                  }
+                }}
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              <button type="button" className="reader-float-pill-icon" aria-label="关闭提示" title="关闭" onClick={dismissResumePill}>
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         )}
-        {reachedEnd && !endDismissed && readingStatus !== 'done' && (
-          <div className="reader-float-pill reader-float-pill--bottom" role="status">
+        {showEndPill && (
+          <div
+            className={`reader-float-pill reader-float-pill--bottom ${endLeaving ? 'is-leaving' : ''}`}
+            role="status"
+            onPointerEnter={() => { setEndPaused(true); setEndLeaving(false) }}
+            onPointerLeave={() => setEndPaused(false)}
+            onFocus={() => { setEndPaused(true); setEndLeaving(false) }}
+            onBlur={event => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setEndPaused(false)
+            }}
+          >
             <span className="reader-float-pill-text">已到文末</span>
             <button type="button" className="reader-float-pill-action" disabled={statusDisabled} onClick={() => void changeReadingStatus('done')}>
               确认读完
             </button>
-            <button type="button" className="reader-float-pill-icon" aria-label="暂不标记" title="暂不" onClick={() => setEndDismissed(true)}>
+            <button type="button" className="reader-float-pill-icon" aria-label="暂不标记" title="暂不" onClick={dismissEndPill}>
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>

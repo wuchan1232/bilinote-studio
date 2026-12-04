@@ -215,8 +215,7 @@ export default function StoragePage() {
               return (
                 <div
                   key={cat.id}
-                  className="settings-row -mx-[18px] px-[18px] transition-colors"
-                  style={active ? { backgroundColor: 'var(--surface-hover)' } : undefined}
+                  className={`settings-row settings-storage-row${active ? ' is-active' : ''}`}
                   onMouseEnter={() => setHoveredCatId(cat.id)}
                   onMouseLeave={() => setHoveredCatId(null)}
                 >

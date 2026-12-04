@@ -160,7 +160,7 @@ html.dark[data-accent] {
   --storage-cat-db: #2dd4bf;
 }
 html[data-accent] :is(.workspace,.workspace-rail,.settings-shell,.settings-rail) { background:var(--surface-shell); }
-html[data-accent] :is(.workspace-composer,.settings-card) { background:var(--surface-panel); }
+html[data-accent] .settings-card { background:var(--surface-panel); }
 html[data-accent] :is(.settings-provider-item.is-active,.settings-rail-icon.is-active) {
   background:var(--surface-selected); color:var(--text-emphasis); box-shadow:none;
 }

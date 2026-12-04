@@ -324,11 +324,11 @@
   opacity: 0;
 }
 
-/* 展开态右上极轻小关闭钮（内收至 right: 16px，与 13px 右上缩放角零重叠防误触） */
+/* 展开态右上极轻小关闭钮（保持上、右等距 9px，处于 z-index: 11 避让极角缩放热区） */
 .apple-pip-stage-top {
   position: absolute;
-  top: 8px;
-  right: 16px;
+  top: 9px;
+  right: 9px;
   z-index: 11;
   opacity: 0;
   pointer-events: none;
@@ -537,6 +537,47 @@
 .apple-pip-rate-btn:hover {
   background: rgba(255, 255, 255, 0.14);
   color: #ffffff;
+}
+
+.apple-pip-caption-btn {
+  height: 17px;
+  min-width: 24px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.56);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+
+.apple-pip-caption-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.apple-pip-caption-btn:active {
+  transform: scale(0.92);
+}
+
+.apple-pip-caption-btn.is-active {
+  color: color-mix(in srgb, var(--reading-accent, #0a84ff) 84%, #ffffff);
+  background: color-mix(in srgb, var(--reading-accent, #0a84ff) 20%, transparent);
+}
+
+.apple-pip-caption-btn--embed {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 10px;
 }
 
 /* ==========================================================================
@@ -883,7 +924,7 @@
 .apple-pip-resize--nw { top: 0; left: 0; cursor: nwse-resize; }
 .apple-pip-resize--nw::after { top: 0; left: 0; border-top: 1.5px solid rgba(255, 255, 255, 0.85); border-left: 1.5px solid rgba(255, 255, 255, 0.85); border-top-left-radius: 11px; }
 
-.apple-pip-resize--ne { top: 0; right: 0; width: 13px; height: 13px; cursor: nesw-resize; }
+.apple-pip-resize--ne { top: 0; right: 0; width: 10px; height: 10px; cursor: nesw-resize; }
 .apple-pip-resize--ne::after { top: 0; right: 0; border-top: 1.5px solid rgba(255, 255, 255, 0.85); border-right: 1.5px solid rgba(255, 255, 255, 0.85); border-top-right-radius: 11px; }
 
 .apple-pip-resize--sw { bottom: 0; left: 0; cursor: nesw-resize; }
@@ -892,60 +933,7 @@
 .apple-pip-resize--se { bottom: 0; right: 0; cursor: nwse-resize; }
 .apple-pip-resize--se::after { bottom: 0; right: 0; border-bottom: 1.5px solid rgba(255, 255, 255, 0.85); border-right: 1.5px solid rgba(255, 255, 255, 0.85); border-bottom-right-radius: 11px; }
 
-/* 关闭播放器后左下角高透毛玻璃圆形快速打开按钮 */
-.apple-pip-reopen-fab {
-  position: absolute;
-  left: 16px;
-  bottom: 16px;
-  z-index: 26;
-  width: 38px;
-  height: 38px;
-  border-radius: 999px;
-  border: 1px solid var(--glass-border);
-  background: var(--glass-bg-strong);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-highlight), var(--glass-shadow);
-  color: var(--foreground);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  animation: apple-pip-fab-in 200ms var(--ease-spring) both;
-  transition:
-    transform 180ms var(--ease-spring),
-    border-color 160ms var(--ease-apple),
-    color 160ms var(--ease-apple),
-    box-shadow 180ms var(--ease-apple);
-}
-
-.apple-pip-reopen-fab:hover {
-  transform: scale(1.06);
-  color: var(--reading-accent, var(--primary));
-  border-color: color-mix(in srgb, var(--reading-accent, var(--primary)) 46%, var(--glass-border));
-}
-
-.apple-pip-reopen-fab:active {
-  transform: scale(0.94);
-}
-
-.apple-pip-reopen-fab:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--reading-accent, var(--primary)));
-  outline-offset: 2px;
-}
-
-@keyframes apple-pip-fab-in {
-  from {
-    opacity: 0;
-    transform: scale(0.86);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-html[data-reduced-motion="true"] :is(.apple-pip-window, .apple-pip-stage, .apple-pip-dock-base, .apple-pip-caption, .apple-pip-top-caption, .apple-pip-media, .apple-pip-cinema-canvas, .apple-pip-reopen-fab) {
+html[data-reduced-motion="true"] :is(.apple-pip-window, .apple-pip-stage, .apple-pip-dock-base, .apple-pip-caption, .apple-pip-top-caption, .apple-pip-media, .apple-pip-cinema-canvas, .apple-pip-caption-btn) {
   animation: none !important;
   transition: none !important;
 }
@@ -962,7 +950,7 @@ html[data-reduced-motion="true"] .apple-pip-window {
   .apple-pip-top-caption,
   .apple-pip-media,
   .apple-pip-cinema-canvas,
-  .apple-pip-reopen-fab {
+  .apple-pip-caption-btn {
     animation: none !important;
     transition: none !important;
   }

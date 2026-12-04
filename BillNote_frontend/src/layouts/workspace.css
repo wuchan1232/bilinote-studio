@@ -407,7 +407,7 @@ body:has(.workspace) .global-theme-toggle { display: none; }
 .workspace .markdown-body { background: transparent; }
 .workspace-note-header { flex-shrink: 0; }
 .note-generation-window[data-slot=dialog-content] { width:680px; max-width:calc(100vw - 32px); max-height:82dvh; display:flex; flex-direction:column; gap:14px; padding:20px; }
-.note-generation-window-body { overflow:auto; min-height:0; scrollbar-gutter:stable; }
+.note-generation-window-body { overflow:auto; min-height:0; scrollbar-gutter:stable; margin:-4px; padding:4px; }
 .note-generation-window .generation-form { display:flex !important; flex-direction:column; gap:16px !important; }
 .legacy-upgrade-bar {
   display: flex;
