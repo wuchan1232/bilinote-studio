@@ -13,8 +13,8 @@ services:
     env_file:
       - .env
     environment:
-      - BACKEND_PORT=${BACKEND_PORT}
-      - BACKEND_HOST=${BACKEND_HOST}
+      - BACKEND_PORT=${BACKEND_PORT:-8483}
+      - BACKEND_HOST=${DOCKER_BACKEND_HOST:-0.0.0.0}
     volumes:
       # 同 docker-compose.yml：./backend 绑到 /app，DB / 转写器配置 / 截图 / 上传都持久化
       - ./backend:/app

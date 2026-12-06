@@ -1,4 +1,5 @@
 import { MAX_IMAGE_BYTES, readAttachment } from '@/utils/readingAttachments'
+import { getStudioAuthHeaders } from '@/utils/studioAuth'
 import type { ReadingAttachment } from '@/store/readingAssistantStore'
 
 export interface NoteImageInput { src: string; alt: string; taskId: string; versionId: string; title: string; blockId?: string }
@@ -21,7 +22,8 @@ export async function readNoteImage(input: NoteImageInput, signal: AbortSignal):
   let response: Response
   // A thumbnail may have cached an opaque cross-origin response. Read a fresh
   // CORS response when turning the explicitly selected image into an attachment.
-  try { response = await fetch(url.href, { signal, credentials: 'omit', cache: 'no-store' }) }
+  const authHeaders = await getStudioAuthHeaders()
+  try { response = await fetch(url.href, { signal, credentials: 'omit', cache: 'no-store', headers: authHeaders }) }
   catch (error) {
     if (signal.aborted) throw error
     throw new Error('图片读取失败，请检查连接后重试')

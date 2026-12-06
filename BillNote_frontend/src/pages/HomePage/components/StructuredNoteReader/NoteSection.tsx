@@ -13,6 +13,7 @@ import {
   type StructuredSection,
 } from '@/types/structuredNote'
 import { AnnotationGlyph, UserNoteGlyph } from './AnnotationIcons'
+import { appendStudioToken } from '@/utils/studioAuth'
 import { KIND_LABELS } from './AnnotationPopover'
 import MorphingQuizCapsule, { type QuizAnswerPayload, type QuizAskPayload } from './MorphingQuizCapsule'
 
@@ -20,15 +21,17 @@ const EMPTY_USER_ANNOS: readonly UserAnnotationRecord[] = []
 
 function resolveImageSrc(src: string, baseURL: string, resourceBase?: string): string {
   if (!src) return ''
+  let resolved = src
   if (resourceBase && !/^(?:[a-z][a-z\d+.-]*:|\/\/|\/)/i.test(src)) {
     try {
-      return new URL(src, new URL(baseURL + resourceBase, window.location.origin)).toString()
+      resolved = new URL(src, new URL(baseURL + resourceBase, window.location.origin)).toString()
     } catch {
-      return src
+      resolved = src
     }
+  } else if (src.startsWith('/')) {
+    resolved = baseURL + src
   }
-  if (src.startsWith('/')) return baseURL + src
-  return src
+  return appendStudioToken(resolved)
 }
 
 function renderUnitAwareText(text: string, allowUnitNoWrap: boolean) {

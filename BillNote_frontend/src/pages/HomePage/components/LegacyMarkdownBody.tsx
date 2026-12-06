@@ -12,6 +12,7 @@ import NoteImage from '@/components/NoteImage'
 import { renderedNoteMarkdown } from '@/utils/searchLocation'
 import { scrollMotion } from '@/utils/motion'
 import { rehypeNoteOutline, resolveChapter, scrollToChapter } from '@/utils/noteOutline'
+import { appendStudioToken } from '@/utils/studioAuth'
 import { rehypeReadingBlocks } from './ReadingSelection'
 
 const remarkPlugins = [gfm, remarkMath]
@@ -156,7 +157,7 @@ function createMarkdownComponents(baseURL: string, resourceBase?: string) {
       } else if (src.startsWith('/') && !src.startsWith('/api/')) {
         src = baseURL + src
       }
-      props.src = src
+      props.src = appendStudioToken(src)
 
       return (
         <NoteImage {...props} />

@@ -2,7 +2,9 @@ import { create } from 'zustand'
 import type { ChatSource } from '@/services/chat'
 import type { QuotePart } from '@/utils/quoteSource'
 
-export type NavigationSource = ChatSource & {
+export type NavigationSource = Omit<ChatSource, 'text' | 'source_type'> & {
+  text?: string
+  source_type?: ChatSource['source_type']
   quote_parts?: QuotePart[]
   search_match?: { start: number; end: number; text: string }
   metadata_only?: boolean

@@ -1,4 +1,5 @@
 import request from '@/utils/request'
+import { appendStudioToken, getCachedStudioToken, getStudioToken, isTauriRuntime } from '@/utils/studioAuth'
 import type { DistillJobRecord, DistillJobSnapshot } from '@/utils/distillNotifications'
 
 export type JobSseEvent =
@@ -91,12 +92,10 @@ export function subscribeJobEvents(
     }
   }
 
-  const connectOnce = () => {
+  const openEventSource = (token: string) => {
     if (disposed) return
-    cleanupSource()
-    onStateChange?.(backoffMs > 1500 ? 'reconnecting' : 'connecting')
-
-    const es = new EventSource(resolveJobsEventsUrl())
+    const baseUrl = resolveJobsEventsUrl()
+    const es = new EventSource(appendStudioToken(baseUrl, token))
     source = es
 
     es.onopen = () => {
@@ -135,6 +134,21 @@ export function subscribeJobEvents(
         connectOnce()
       }, delay)
     }
+  }
+
+  const connectOnce = () => {
+    if (disposed) return
+    cleanupSource()
+    onStateChange?.(backoffMs > 1500 ? 'reconnecting' : 'connecting')
+
+    const cached = getCachedStudioToken()
+    if (cached || !isTauriRuntime()) {
+      openEventSource(cached)
+      return
+    }
+    void getStudioToken().then(token => {
+      openEventSource(token)
+    })
   }
 
   connectOnce()

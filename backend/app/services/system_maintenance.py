@@ -19,7 +19,7 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-APP_VERSION = os.getenv("APP_VERSION", "0.6.0")
+APP_VERSION = os.getenv("APP_VERSION", "0.6.1")
 GITHUB_RELEASES_API = "https://api.github.com/repos/wuchan1232/bilinote-studio/releases/latest"
 POLICY_LOCK = threading.RLock()
 
@@ -284,9 +284,9 @@ def clear_temp_media_cache() -> dict[str, Any]:
 
 
 def _snapshot_sqlite(src_db: Path, dst_db: Path, *, strip_secrets: bool) -> None:
-    src_conn = sqlite3.connect(str(src_db))
+    src_conn = sqlite3.connect(str(src_db), timeout=10.0)
     try:
-        dst_conn = sqlite3.connect(str(dst_db))
+        dst_conn = sqlite3.connect(str(dst_db), timeout=10.0)
         try:
             src_conn.backup(dst_conn)
             if strip_secrets:
@@ -301,6 +301,27 @@ def _snapshot_sqlite(src_db: Path, dst_db: Path, *, strip_secrets: bool) -> None
             dst_conn.close()
     finally:
         src_conn.close()
+
+
+def _ensure_no_active_jobs_for_restore() -> None:
+    """恢复整库前拒绝存在运行中/排队中的后台任务，避免并发写入覆盖。"""
+    try:
+        from app.jobs import manager as jobs_manager
+    except Exception:
+        return
+    instance = getattr(jobs_manager, "_manager_instance", None)
+    if instance is not None and instance.list_jobs().active_count > 0:
+        raise ValueError("当前有正在进行的后台任务，请等待完成或取消后再恢复备份")
+
+
+def _dispose_db_engine_safely() -> None:
+    """覆盖目标 SQLite 文件前释放当前连接池句柄，避免 Windows 锁冲突与旧池状态残留。"""
+    try:
+        from app.db.engine import get_engine
+
+        get_engine().dispose()
+    except Exception:
+        pass
 
 
 def _is_secret_config(rel_name: str) -> bool:
@@ -414,6 +435,8 @@ def restore_library_backup_zip(zip_bytes: bytes) -> dict[str, Any]:
         if not has_payload:
             raise ValueError("备份包中没有可恢复的数据内容")
 
+        _ensure_no_active_jobs_for_restore()
+
         # 恢复前强制自动预备份当前库
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
         pre_backup = _backups_dir() / f"pre-restore-{stamp}.zip"
@@ -482,10 +505,11 @@ def restore_library_backup_zip(zip_bytes: bytes) -> dict[str, Any]:
                         preserved_keys = {}
 
                 target_db.parent.mkdir(parents=True, exist_ok=True)
+                _dispose_db_engine_safely()
                 _snapshot_sqlite(src_db, target_db, strip_secrets=False)
                 if preserved_keys:
                     try:
-                        conn = sqlite3.connect(str(target_db))
+                        conn = sqlite3.connect(str(target_db), timeout=10.0)
                         try:
                             for pid, key_val in preserved_keys.items():
                                 conn.execute(
@@ -538,7 +562,7 @@ def check_latest_release(*, current_version: str | None = None, timeout: float =
     import httpx
     from app.services.proxy_config_manager import ProxyConfigManager
 
-    curr = (current_version or APP_VERSION).strip() or "0.5.0"
+    curr = (current_version or APP_VERSION).strip() or "0.6.1"
     proxy = ProxyConfigManager().get_proxy_url()
     client_kwargs: dict[str, Any] = {
         "timeout": timeout,

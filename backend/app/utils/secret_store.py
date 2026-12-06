@@ -89,3 +89,22 @@ def decrypt_secret(stored: str | None) -> str:
         return ""
     payload = base64.b64decode(text[len(DPAPI_PREFIX):].encode("ascii"))
     return _dpapi_unprotect(payload).decode("utf-8")
+
+
+def try_decrypt_secret(stored: str | None) -> tuple[str, bool]:
+    """Attempt to decrypt a stored secret without raising on cross-machine/corrupted DPAPI payloads.
+
+    Returns ``(plaintext, decryption_failed)``.
+    """
+    if not stored:
+        return "", False
+    text = str(stored)
+    if not is_encrypted_secret(text):
+        return text, False
+    if sys.platform != "win32":
+        return "", True
+    try:
+        payload = base64.b64decode(text[len(DPAPI_PREFIX):].encode("ascii"), validate=True)
+        return _dpapi_unprotect(payload).decode("utf-8"), False
+    except (OSError, ValueError, UnicodeDecodeError):
+        return "", True

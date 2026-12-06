@@ -35,6 +35,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - run: python tools/sync_version.py --check
       - run: python -m pip install python-dotenv==1.1.0
-      - run: python -m unittest tests.test_installed_runtime tests.test_portable_editions
+      - run: python -m unittest tests.test_installed_runtime tests.test_portable_editions tests.test_sync_version
         working-directory: backend
+  rust-tauri:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare minimal frontend dist placeholder for tauri-build
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path BillNote_frontend/dist | Out-Null
+      - name: Check and test Tauri Rust library
+        working-directory: BillNote_frontend/src-tauri
+        env:
+          TAURI_CONFIG: '{"bundle":{"externalBin":[],"resources":[]}}'
+        run: |
+          cargo check --locked
+          cargo test --lib --locked

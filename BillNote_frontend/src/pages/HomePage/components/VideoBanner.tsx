@@ -1,5 +1,6 @@
 import { ExternalLink } from 'lucide-react'
 import type { AudioMeta } from '@/store/taskStore'
+import { appendStudioToken } from '@/utils/studioAuth'
 import { formatNoteTime } from '@/utils/versionLabel'
 
 interface VideoBannerProps {
@@ -28,20 +29,21 @@ export default function VideoBanner({ audioMeta, videoUrl, modelName, styleLabel
   // 通过后端代理加载外链封面；已本地化的 /static 或 /uploads 路径直接访问
   const apiBase = String(import.meta.env.VITE_API_BASE_URL || 'api').replace(/\/$/, '')
   const apiOrigin = apiBase.replace(/\/api$/i, '')
-  const coverUrl = rawCover
+  const rawCoverUrl = rawCover
     ? (audioMeta?.platform === 'local'
       ? rawCover
       : rawCover.startsWith('/')
         ? `${apiOrigin}${rawCover}`
         : `${apiBase}/image_proxy?url=${encodeURIComponent(rawCover)}`)
     : ''
+  const coverUrl = rawCoverUrl ? appendStudioToken(rawCoverUrl, undefined, apiBase) : ''
   const title = audioMeta?.title
-  const uploader = audioMeta?.raw_info?.uploader || ''
+  const uploader = typeof audioMeta?.raw_info?.uploader === 'string' ? audioMeta.raw_info.uploader : ''
   const isDocument = Boolean(audioMeta?.raw_info?.is_document)
   const platform = audioMeta
     ? (audioMeta.platform === 'local' && isDocument ? '本地文档' : (platformLabel[audioMeta.platform] || audioMeta.platform || ''))
     : ''
-  const originalUrl = videoUrl || audioMeta?.raw_info?.webpage_url || ''
+  const originalUrl = videoUrl || (typeof audioMeta?.raw_info?.webpage_url === 'string' ? audioMeta.raw_info.webpage_url : '')
   const hasExternalLink = /^https?:\/\//i.test(originalUrl)
   const isTextPost = audioMeta?.raw_info?.media_kind === 'text_post'
   const isAudioOnly = audioMeta?.raw_info?.media_kind === 'audio'

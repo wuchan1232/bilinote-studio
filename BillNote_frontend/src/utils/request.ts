@@ -1,5 +1,6 @@
-import axios, { AxiosInstance, AxiosResponse } from 'axios';
+import axios, { AxiosHeaders, AxiosInstance, AxiosResponse } from 'axios';
 import toast from 'react-hot-toast'
+import { getStudioToken, STUDIO_TOKEN_HEADER } from './studioAuth'
 
 // 统一响应类型
 export interface IResponse<T = any> {
@@ -26,6 +27,17 @@ const baseURL = import.meta.env.VITE_API_BASE_URL;
   baseURL: baseURL || '/api',
   timeout: 10000,
 });
+
+// 桌面受控模式下自动附加会话令牌
+request.interceptors.request.use(async config => {
+  const token = await getStudioToken()
+  if (token) {
+    const headers = AxiosHeaders.from(config.headers)
+    headers.set(STUDIO_TOKEN_HEADER, token)
+    config.headers = headers
+  }
+  return config
+})
 
 // 响应拦截器
 request.interceptors.response.use(

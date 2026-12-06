@@ -1,4 +1,5 @@
 import request from '@/utils/request'
+import { appendStudioToken } from '@/utils/studioAuth'
 import toast from 'react-hot-toast'
 import type { Task } from '@/store/taskStore'
 import type { AxiosRequestConfig } from 'axios'
@@ -539,10 +540,10 @@ export const translateNoteCaptions = async (
 export const noteMediaStreamUrl = (baseURL: string, taskId: string) => {
   const apiBase = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
   if (/^https?:\/\//i.test(apiBase)) {
-    return `${apiBase}/media/${encodeURIComponent(taskId)}`
+    return appendStudioToken(`${apiBase}/media/${encodeURIComponent(taskId)}`, undefined, apiBase)
   }
   const origin = (baseURL || '').replace(/\/$/, '')
-  return `${origin}${apiBase}/media/${encodeURIComponent(taskId)}`
+  return appendStudioToken(`${origin}${apiBase}/media/${encodeURIComponent(taskId)}`, undefined, `${origin}${apiBase}`)
 }
 
 export interface CollectionItem {

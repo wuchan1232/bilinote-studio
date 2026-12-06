@@ -3,7 +3,7 @@ import { ArchiveRestore, Download, Loader2, RefreshCw, ShieldAlert, Trash2 } fro
 import { toast } from 'react-hot-toast'
 import {
   clearTempMediaCache,
-  getBackupDownloadUrl,
+  downloadLibraryBackup,
   getSystemStorage,
   restoreLibraryBackup,
   type StorageSummary,
@@ -46,6 +46,7 @@ export default function StoragePage() {
   const [clearing, setClearing] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
   const [includeSecrets, setIncludeSecrets] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [restoring, setRestoring] = useState(false)
   const [pendingRestoreFile, setPendingRestoreFile] = useState<File | null>(null)
   const [lastPreBackup, setLastPreBackup] = useState('')
@@ -83,6 +84,27 @@ export default function StoragePage() {
       toast.error('清理临时缓存失败，请重试')
     } finally {
       setClearing(false)
+    }
+  }
+
+  const handleExportBackup = async () => {
+    if (exporting) return
+    setExporting(true)
+    try {
+      const { blob, filename } = await downloadLibraryBackup(includeSecrets)
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = filename
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (err) {
+      const msg = (err as { msg?: string; message?: string })?.msg || (err as Error)?.message || '导出备份失败，请重试'
+      toast.error(msg)
+    } finally {
+      setExporting(false)
     }
   }
 
@@ -293,14 +315,15 @@ export default function StoragePage() {
               <span>包含 API 密钥与 Cookie 凭据（仅用于本人私密迁移）</span>
             </label>
           </div>
-          <a
-            href={getBackupDownloadUrl(includeSecrets)}
-            download
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--reading-accent,var(--primary))] px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90"
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={() => void handleExportBackup()}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--reading-accent,var(--primary))] px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-55"
           >
-            <Download size={13} />
-            <span>导出备份</span>
-          </a>
+            {exporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+            <span>{exporting ? '正在导出…' : '导出备份'}</span>
+          </button>
         </div>
 
         <div className="settings-row">

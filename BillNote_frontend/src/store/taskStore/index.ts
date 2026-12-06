@@ -1,7 +1,7 @@
 import type { StructuredNoteDocument } from '@/types/structuredNote'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { archiveNote, deleteNote, generateNote, getNote, importNotes, listNotes, restoreNote } from '@/services/note.ts'
+import { archiveNote, deleteNote, generateNote, getNote, importNotes, listNotes, restoreNote, type GenerateNotePayload } from '@/services/note.ts'
 import { useChatStore } from '@/store/chatStore'
 import { useReadingAssistantStore, permanentSessionKey, temporarySessionKey } from '@/store/readingAssistantStore'
 import { v4 as uuidv4 } from 'uuid'
@@ -81,7 +81,10 @@ export interface Task {
   }
 }
 
-type TaskSubmissionPayload = Partial<Task['formData']> & Record<string, unknown>
+type TaskSubmissionPayload = Partial<Task['formData'] & GenerateNotePayload> & {
+  title?: string
+  resume_submission?: boolean
+}
 
 interface TaskStore {
   tasks: Task[]

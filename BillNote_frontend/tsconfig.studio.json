@@ -1,0 +1,35 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.studio.tsbuildinfo",
+    "lib": ["ES2021", "DOM", "DOM.Iterable"],
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    "src/vite-env.d.ts",
+    "src/types/**/*.ts",
+    "src/types/**/*.tsx",
+    "src/utils/**/*.ts",
+    "src/utils/**/*.tsx",
+    "src/services/**/*.ts",
+    "src/services/**/*.tsx",
+    "src/store/**/*.ts",
+    "src/store/**/*.tsx",
+    "src/hooks/**/*.ts",
+    "src/hooks/**/*.tsx",
+    "src/components/DistillQueue/**/*.ts",
+    "src/components/DistillQueue/**/*.tsx",
+    "src/components/DesktopChrome.tsx",
+    "src/components/BackendInitDialog.tsx",
+    "src/components/CommandPalette.tsx",
+    "src/components/ReviewBankDialog.tsx",
+    "src/components/TopicQuizDialog.tsx",
+    "src/pages/HomePage/components/StructuredNoteReader/**/*.ts",
+    "src/pages/HomePage/components/StructuredNoteReader/**/*.tsx",
+    "src/pages/HomePage/components/MiniMediaPlayer.tsx",
+    "src/pages/HomePage/components/VideoBanner.tsx",
+    "src/pages/SettingPage/Storage.tsx",
+    "src/pages/SettingPage/about.tsx"
+  ]
+}

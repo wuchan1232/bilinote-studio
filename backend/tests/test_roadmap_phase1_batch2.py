@@ -237,6 +237,29 @@ class Phase1Batch2Tests(unittest.TestCase):
         reloaded = purpose_preferences.get_purpose_preferences()
         self.assertEqual(reloaded, saved)
 
+    def test_dpapi_decryption_failure_degrades_gracefully(self):
+        init_db_mod.init_db()
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO providers (id, name, logo, type, api_key, base_url, protocol, enabled) "
+                "VALUES ('cross-machine', 'CrossMachine', 'custom', 'custom', 'dpapi:v1:bm90LWEtdmFsaWQtY2lwaGVy', 'https://api.example.invalid/v1', 'openai-chat', 1)"
+            ))
+
+        with patch.object(secret_store, '_dpapi_unprotect', side_effect=OSError('DPAPI CryptUnprotectData failed: 13')):
+            plain, failed = secret_store.try_decrypt_secret('dpapi:v1:bm90LWEtdmFsaWQtY2lwaGVy')
+            self.assertEqual(plain, '')
+            self.assertTrue(failed)
+
+            safe_list = ProviderService.get_all_providers_safe()
+            target = next(item for item in safe_list if item['id'] == 'cross-machine')
+            self.assertEqual(target['api_key'], '')
+            self.assertFalse(target['api_key_configured'])
+            self.assertTrue(target['api_key_decryption_failed'])
+
+            internal = ProviderService.get_provider_by_id('cross-machine')
+            self.assertEqual(internal['api_key'], '')
+            self.assertTrue(internal['api_key_decryption_failed'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -12,7 +12,10 @@ from app.db.provider_dao import (
     delete_provider, get_enabled_providers,
 )
 from app.models.model_config import ModelConfig
-from app.utils.secret_store import decrypt_secret, encrypt_secret
+from app.utils.logger import get_logger
+from app.utils.secret_store import encrypt_secret, try_decrypt_secret
+
+logger = get_logger(__name__)
 
 VALID_PROTOCOLS = ("openai-chat", "openai-responses", "anthropic", "gemini")
 
@@ -44,6 +47,7 @@ class ProviderService:
             "base_url": row.get("base_url"),
             "protocol": row.get("protocol"),
             "api_key": row.get("api_key"),
+            "api_key_decryption_failed": bool(row.get("api_key_decryption_failed")),
             "created_at": jsonable_encoder(row.get("created_at")),
         }
 
@@ -63,6 +67,7 @@ class ProviderService:
             "protocol": row.get("protocol"),
             "api_key": ProviderService.mask_key(plain_key),
             "api_key_configured": bool(plain_key),
+            "api_key_decryption_failed": bool(row.get("api_key_decryption_failed")),
             "created_at": jsonable_encoder(row.get("created_at")),
         }
 
@@ -103,13 +108,17 @@ class ProviderService:
 
     @staticmethod
     def provider_to_dict(p: Provider):
-        plain_key = decrypt_secret(p.api_key)
+        plain_key, decryption_failed = try_decrypt_secret(p.api_key)
+        if decryption_failed:
+            # 跨机或重装系统后 DPAPI 密文无法解开，降级为空并标记需在设置页重新填写，避免接口 500
+            logger.warning("供应商 %s (%s) 的本地加密 API Key 解密失败，已降级为未配置状态", p.name, p.id)
         return {
             "id": p.id,
             "name": p.name,
             "logo": p.logo,
             "type": p.type,
             "api_key": plain_key,
+            "api_key_decryption_failed": decryption_failed,
             "base_url": p.base_url,
             "protocol": infer_provider_protocol(p.base_url, getattr(p, "protocol", None)),
             "enabled": p.enabled,

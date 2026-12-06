@@ -19,9 +19,14 @@ mod startup_gate;
 // 实测 macOS / Windows 慢盘大概 5-20s，设 45s 留余量但不至于让用户绝望。
 const BACKEND_STARTUP_TIMEOUT_SECS: u64 = 45;
 const BACKEND_DEFAULT_PORT: u16 = 8483;
+const STUDIO_IPC_TOKEN_ENV: &str = "STUDIO_IPC_TOKEN";
+const STUDIO_CORS_MODE_ENV: &str = "BILINOTE_CORS_MODE";
 
 // Sidecar 子进程句柄，用 Mutex 包裹方便 restart 时杀旧进程
 struct SidecarHandle(Mutex<Option<CommandChild>>);
+
+// 桌面会话级后端鉴权令牌：仅存于内存并定向注入 Sidecar，不写入父进程环境变量
+struct BackendAuthToken(String);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -77,6 +82,7 @@ pub fn run() {
             // Storage rollback must run without application writers or a backend.
             if storage_maintenance {
                 app.manage(SidecarHandle(Mutex::new(None)));
+                app.manage(BackendAuthToken(String::new()));
                 return Ok(());
             }
             if app.config().identifier == "com.bilinote.studio" && env::args().any(|arg| arg == "--quit") {
@@ -118,6 +124,13 @@ pub fn run() {
                 check_ffmpeg_availability();
             });
 
+            // 为当前桌面会话生成密码学随机令牌，仅通过定向环境变量传入 Sidecar
+            let auth_token = generate_session_token().map_err(|e| {
+                eprintln!("生成后端会话令牌失败: {}", e);
+                e
+            })?;
+            app.manage(BackendAuthToken(auth_token));
+
             // 启动 Sidecar 并把 child handle 存到 state，方便后续 restart_backend_sidecar 使用
             let child = spawn_backend_sidecar(app.handle()).map_err(|e| {
                 eprintln!("Sidecar 启动失败: {}", e);
@@ -133,6 +146,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_system_env_vars,
+            get_backend_token,
             find_executable_path,
             run_command_with_env,
             test_ffmpeg_access,
@@ -277,10 +291,63 @@ fn check_ffmpeg_availability() {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn fill_os_random(buf: &mut [u8]) -> Result<(), String> {
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+    #[link(name = "bcrypt")]
+    extern "system" {
+        fn BCryptGenRandom(
+            h_algorithm: *mut std::ffi::c_void,
+            pb_buffer: *mut u8,
+            cb_buffer: u32,
+            dw_flags: u32,
+        ) -> i32;
+    }
+    let status = unsafe {
+        BCryptGenRandom(
+            std::ptr::null_mut(),
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
+    };
+    if status != 0 {
+        return Err(format!("BCryptGenRandom 失败，状态码: 0x{:08x}", status as u32));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn fill_os_random(buf: &mut [u8]) -> Result<(), String> {
+    let mut file = std::fs::File::open("/dev/urandom")
+        .map_err(|e| format!("无法打开 /dev/urandom: {}", e))?;
+    file.read_exact(buf)
+        .map_err(|e| format!("读取 /dev/urandom 失败: {}", e))
+}
+
+fn generate_session_token() -> Result<String, String> {
+    use std::fmt::Write as _;
+    let mut bytes = [0u8; 32];
+    fill_os_random(&mut bytes)?;
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(&mut hex, "{:02x}", b);
+    }
+    Ok(hex)
+}
+
+// Tauri 命令：返回当前桌面会话的后端鉴权令牌
+#[tauri::command]
+fn get_backend_token(state: State<'_, BackendAuthToken>) -> String {
+    state.0.clone()
+}
+
 // Tauri 命令：获取系统环境变量
 #[tauri::command]
 fn get_system_env_vars() -> HashMap<String, String> {
-    env::vars().collect()
+    env::vars()
+        .filter(|(k, _)| k != STUDIO_IPC_TOKEN_ENV)
+        .collect()
 }
 
 // Tauri 命令：查找可执行文件路径
@@ -386,6 +453,16 @@ fn spawn_backend_sidecar(app_handle: &tauri::AppHandle) -> Result<CommandChild, 
     }
     let enhanced_path = enhance_path_variable(&current_path, &additional_paths);
     all_env_vars.insert("PATH".to_string(), enhanced_path);
+    if let Some(token_state) = app_handle.try_state::<BackendAuthToken>() {
+        if !token_state.0.is_empty() {
+            all_env_vars.insert(STUDIO_IPC_TOKEN_ENV.to_string(), token_state.0.clone());
+        }
+    }
+    if cfg!(debug_assertions) {
+        all_env_vars
+            .entry(STUDIO_CORS_MODE_ENV.to_string())
+            .or_insert_with(|| "desktop-debug".to_string());
+    }
 
     // New Studio packages use the Studio name. Existing local installations
     // retain their backend/launcher names until an explicitly authorized migration.
@@ -625,4 +702,19 @@ async fn update_sidecar_environment(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::generate_session_token;
+
+    #[test]
+    fn generates_distinct_64_char_hex_tokens() {
+        let first = generate_session_token().expect("token 1");
+        let second = generate_session_token().expect("token 2");
+        assert_eq!(first.len(), 64);
+        assert_eq!(second.len(), 64);
+        assert!(first.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        assert_ne!(first, second);
+    }
 }

@@ -16,6 +16,7 @@ from app.exceptions.exception_handlers import register_exception_handlers
 from app.utils.logger import get_logger
 from app import create_app
 from app.core.runtime import get_runtime
+from app.core.studio_auth import StudioAuthMiddleware, resolve_cors_origin_regex
 from app.services.transcriber_config_manager import TranscriberConfigManager
 from events import register_handler
 
@@ -71,22 +72,12 @@ async def lifespan(app: FastAPI):
 
 app = create_app(lifespan=lifespan)
 
-# 允许的源：本地 web 端 + Tauri 桌面端 + 浏览器扩展（chrome/edge/firefox）
-# 用 regex 是因为 chrome-extension://<id> 的 id 在每次开发版加载时不固定
-# Tauri 2 不同平台 webview origin 不一样，必须全列：
-#   - macOS:   tauri://localhost  （自定义协议）
-#   - Windows: https://tauri.localhost  （Edge WebView2）
-#   - Linux:   http://tauri.localhost   （WebKitGTK）
-# 漏掉哪个都会导致桌面端 fetch 返回 200 但 browser 因为 CORS 拒绝读响应，
-# 表现为前端「连不上后端」但后端日志一片 200 OK。
-CORS_ORIGIN_REGEX = (
-    r"^chrome-extension://[a-z]+$"
-    r"|^moz-extension://.+$"
-    r"|^http://(localhost|127\.0\.0\.1)(:\d+)?$"
-    r"|^tauri://localhost$"
-    r"|^https?://tauri\.localhost$"
-)
+# 桌面安装/受控模式仅放行 Tauri WebView 源，开发/容器模式保留本地端口与扩展兼容。
+# Starlette 后注册中间件在外层，因此 CORSMiddleware 放最外层，保证预检与 403 响应均正确携带 CORS 头。
+CORS_ORIGIN_REGEX = resolve_cors_origin_regex()
 
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+app.add_middleware(StudioAuthMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=CORS_ORIGIN_REGEX,
@@ -94,7 +85,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.add_middleware(GZipMiddleware, minimum_size=1000)
 register_exception_handlers(app)
 app.mount(
     runtime.static_url_path,

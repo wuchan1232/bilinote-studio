@@ -248,7 +248,6 @@ function MorphingQuizCapsule({
             {quiz.options.map(opt => {
               const isAnswer = opt.key === quiz.correct_key
               const isPickedWrong = answered && !isAnswer && opt.key === pickedKey
-              const isCrossedOut = answered && !isAnswer && opt.key !== pickedKey
               const stateClass = answered
                 ? isAnswer
                   ? 'is-locked is-answer-right show-mark'

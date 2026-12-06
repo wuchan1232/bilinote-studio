@@ -79,7 +79,7 @@ export const useModelStore = create<ModelStore>()(
     loadModels: async (providerId: string) => {
       try {
         set({ loading: true })
-        const res = await fetchModels(providerId)
+        const res = (await fetchModels(providerId)) as unknown as { models?: IModel[] | { data?: IModel[] } }
 
         let models: IModel[] = []
 
@@ -114,10 +114,10 @@ export const useModelStore = create<ModelStore>()(
     //  新增模型逻辑
     addNewModel: async (providerId: string, modelId: string, displayName?: string) => {
       try {
-        const res = await addModel({ provider_id: providerId, model_name: modelId, display_name: displayName?.trim() || null })
+        const res = (await addModel({ provider_id: providerId, model_name: modelId, display_name: displayName?.trim() || null })) as unknown as { code?: number; msg?: string } | null | undefined
         enabledLoadedAt = 0
 
-        if (res.code === 0) {
+        if (res?.code === 0) {
           console.log('新增模型成功:', modelId)
           set((state) => ({
             models: [
@@ -133,7 +133,7 @@ export const useModelStore = create<ModelStore>()(
             ],
           }))
         } else {
-          console.error('新增模型失败', res.msg)
+          console.error('新增模型失败', res?.msg)
         }
       } catch (error) {
         console.error('添加模型出错', error)

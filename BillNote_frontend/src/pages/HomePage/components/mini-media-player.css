@@ -58,6 +58,12 @@
   transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* 拖拽或缩放期间屏蔽跨域 iframe 吸收指针事件，避免快速拖过画面区产生粘连 */
+.apple-pip-window.is-dragging iframe.apple-pip-media,
+.apple-pip-window.is-interacting iframe.apple-pip-media {
+  pointer-events: none;
+}
+
 /* 收起态（纯音频进度条）开启字幕时，依停靠侧向内舒展并自然折行（支持双语主副行），贴顶自动翻转至下方防裁切 */
 .apple-pip-top-caption {
   position: absolute;

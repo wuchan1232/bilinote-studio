@@ -16,7 +16,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND = ROOT / "BillNote_frontend"
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 PORTS = {"quick": 38483, "full": 38484}
 
 
@@ -56,6 +56,7 @@ def backend(args, work):
         "PIL.ImageDraw",
         "PIL.ImageFilter",
         "PIL.ImageFont",
+        "app.core.studio_auth",
         "app.utils.dynamic_frames",
         "app.utils.video_reader",
         "app.domains.ingestion.collection",

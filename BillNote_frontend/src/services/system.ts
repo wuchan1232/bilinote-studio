@@ -1,3 +1,4 @@
+import type { AxiosResponse } from 'axios'
 import request from '@/utils/request'
 
 export interface SysHealth {
@@ -97,6 +98,22 @@ export const updatePlaybackCachePolicy = async (
 export const getBackupDownloadUrl = (includeSecrets = false): string => {
   const apiBase = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
   return `${apiBase}/system/backup?include_secrets=${includeSecrets ? 'true' : 'false'}`
+}
+
+export const downloadLibraryBackup = async (
+  includeSecrets = false,
+): Promise<{ blob: Blob; filename: string }> => {
+  const response = (await request.get('/system/backup', {
+    params: { include_secrets: includeSecrets },
+    responseType: 'blob',
+    timeout: 180000,
+    suppressToast: true,
+  })) as unknown as AxiosResponse<Blob>
+  const disposition = String(response.headers?.['content-disposition'] || '')
+  const matched = disposition.match(/filename\*?=(?:UTF-8''|"?)([^";]+)/i)
+  const fallback = `bilinote-studio-backup-${new Date().toISOString().slice(0, 10)}.zip`
+  const filename = matched?.[1] ? decodeURIComponent(matched[1].replace(/"/g, '').trim()) : fallback
+  return { blob: response.data, filename }
 }
 
 export interface RestoreBackupResult {

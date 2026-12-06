@@ -184,6 +184,45 @@ class Milestone4DMaintenanceTests(unittest.TestCase):
         self.assertTrue(res["has_update"])
         self.assertEqual(res["latest_version"], "0.5.0")
 
+    def test_sqlite_engine_enables_wal_and_busy_timeout(self):
+        from sqlalchemy import create_engine, text
+        from app.db.engine import SQLITE_BUSY_TIMEOUT_MS, configure_sqlite_engine
+
+        wal_db = Path(self.tmp.name) / "wal_check.db"
+        test_engine = create_engine(f"sqlite:///{wal_db.as_posix()}", connect_args={"check_same_thread": False})
+        configure_sqlite_engine(test_engine)
+        try:
+            with test_engine.connect() as conn:
+                journal_mode = str(conn.execute(text("PRAGMA journal_mode;")).scalar() or "").lower()
+                busy_timeout = int(conn.execute(text("PRAGMA busy_timeout;")).scalar() or 0)
+            self.assertEqual(journal_mode, "wal")
+            self.assertGreaterEqual(busy_timeout, SQLITE_BUSY_TIMEOUT_MS)
+        finally:
+            test_engine.dispose()
+
+    def test_restore_rejects_active_jobs_and_disposes_engine_pool(self):
+        zip_bytes = self.client.get("/api/system/backup?include_secrets=false").content
+
+        fake_manager = MagicMock()
+        fake_manager.list_jobs.return_value = MagicMock(active_count=1)
+        with patch("app.jobs.manager._manager_instance", fake_manager):
+            blocked = self.client.post(
+                "/api/system/restore",
+                files={"file": ("backup.zip", zip_bytes, "application/zip")},
+            )
+        self.assertEqual(blocked.json()["code"], 400)
+        self.assertIn("后台任务", blocked.json()["msg"])
+
+        fake_engine = MagicMock()
+        with patch("app.jobs.manager._manager_instance", None), patch("app.db.engine.get_engine", return_value=fake_engine):
+            ok = self.client.post(
+                "/api/system/restore",
+                files={"file": ("backup.zip", zip_bytes, "application/zip")},
+            )
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(ok.json()["code"], 0)
+        fake_engine.dispose.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.6.1] — 2026-12-06
+
+围绕**桌面端本机通信鉴权与 CORS 收紧、SQLite 并发写锁与整库恢复安全、Windows DPAPI 跨机恢复降级、前端核心 TypeScript 静态类型门禁与全仓版本号自动化校验**完成的安全与工程底座加固修订版，详见 [0.6.1 发布说明](docs/releases/0.6.1.md) 与 [0.6.1 验收记录](docs/releases/0.6.1-validation.md)。
+
+### Security
+
+- **桌面受控模式会话令牌鉴权（`X-Studio-Token`）与桌面 CORS 收紧**：Tauri 启动 Sidecar 时由 OS 原生 CSPRNG（Windows `BCryptGenRandom` / Unix `/dev/urandom`）生成 32 字节随机十六进制会话令牌，仅定向注入后端子进程 `STUDIO_IPC_TOKEN`（不写入父进程环境）；后端新增纯 ASGI 中间件 `StudioAuthMiddleware`（常量时间校验，仅对浏览器原生只读标签/SSE 开放同源 `?studio_token=` 兜底，写操作与整库备份严格要求请求头），桌面受控模式收紧 CORS 为 `tauri://localhost` 与 `https?://tauri.localhost`，开发/Docker 模式保持向后兼容；前端全链路（Axios、`chatStream`、`organizer`、`jobs` SSE、媒体流、封面/图片代理与整库备份 Blob 下载）完成无感适配。
+- **`.env.example` 默认改为回环绑定**：将 `BACKEND_HOST` 默认值从 `0.0.0.0` 收紧为 `127.0.0.1`（容器编排文件独立显式覆盖），并更新 Windows DPAPI 与 Studio 端口说明。
+
+### Fixed
+
+- **SQLite 并发锁与整库恢复安全加固**：为 SQLAlchemy SQLite 连接统一启用 `PRAGMA journal_mode=WAL`、`synchronous=NORMAL`、`busy_timeout=10000`；整库 `.zip` 恢复前拦截运行中/排队中的后台任务，覆写 `bili_note.db` 前先 `engine.dispose()` 释放旧连接句柄。
+- **Windows DPAPI 跨机/重装解密失败优雅降级**：新增 `try_decrypt_secret()`，恢复含密文备份并在其他设备读取供应商列表时不再抛出 HTTP 500，降级为空密钥并输出 `api_key_decryption_failed: true` 引导重填。
+- **Docker 镜像源错配与环境变量透传修正**：`Dockerfile.complete` 改为读取 `/etc/os-release` 动态适配 `$VERSION_CODENAME`，移除手工环境变量截断列表，并标注容器部署为社区/实验性维护。
+- **悬浮播放器拖拽态 `iframe` 指针穿透兜底与版本号兜底漂移修复**：为 `MiniMediaPlayer` 交互态 `iframe` 补充 `pointer-events: none`；修正 `system_maintenance.py` 检查更新兜底版本残留 `"0.5.0"` 的漂移问题。
+
+### Changed
+
+- **前端核心目录 TypeScript 静态类型门禁与三路 CI 闭环**：新增 `BillNote_frontend/tsconfig.studio.json`（覆盖 143 个核心源文件，清理 8 个文件存量类型错误），新增 `pnpm run typecheck:studio` 与 `scripts/check-studio-types.mjs` 自动接入 `pnpm test:release`；新增零依赖版本号校验同步脚本 `tools/sync_version.py`（覆盖 10 处应用版本位点）并接入 `.github/workflows/checks.yml`；CI 新增 `rust-tauri` 门禁执行 `cargo check --locked` 与 `cargo test --lib --locked`。
+
 ## [0.6.0] — 2026-12-04
 
 围绕**知识助手全面重构（SSE 真实流式、统一 LangGraph 工具循环、1A 新安全模型、B 站/YouTube 跨平台视频发现与一键批量蒸馏、可点击来源卡、标签对照计划卡与存为新笔记）、播放器/原文参照/图片查看器/设置页深度体验打磨、以及首屏轻量化与工程底座加固**完成的综合功能与体验升级版，详见 [0.6.0 发布说明](docs/releases/0.6.0.md) 与 [0.6.0 验收记录](docs/releases/0.6.0-validation.md)。

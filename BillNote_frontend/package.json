@@ -2,7 +2,7 @@
   "name": "bilinote-studio",
   "private": true,
   "license": "SEE LICENSE IN ../LICENSE",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,6 +10,7 @@
     "dev:warm": "vite --config vite.warm-preview.config.ts",
     "dev:compact": "vite --config vite.compact-preview.config.ts",
     "build": "vite build",
+    "typecheck:studio": "tsc -p tsconfig.studio.json --noEmit",
     "lint": "eslint .",
     "test:reading": "node scripts/check-reading-status.mjs",
     "test:stream": "node scripts/check-chat-stream.mjs",

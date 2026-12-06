@@ -1,4 +1,5 @@
 import request from '@/utils/request'
+import { getStudioAuthHeaders } from '@/utils/studioAuth'
 import { withProviderProtocol } from './providerProtocol'
 import { readJsonEventStream } from '@/utils/eventStream'
 import type { ChatErrorDetails, ChatSource, ToolEvent } from '@/services/chat'
@@ -310,11 +311,12 @@ export async function streamOrganizerSessionMessage(
   const payload = await withProviderProtocol(body)
   try {
     const base = String(request.defaults.baseURL || '/api').replace(/\/$/, '')
+    const authHeaders = organizerStreamTransport ? {} : await getStudioAuthHeaders()
     const response = await (organizerStreamTransport
       ? organizerStreamTransport(id, payload, abort.signal)
       : fetch(`${base}/organizer/sessions/${encodeURIComponent(id)}/messages/stream`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+          headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...authHeaders },
           body: JSON.stringify(payload),
           signal: abort.signal,
         }))

@@ -28,9 +28,15 @@ export function AnnotationGlyph({ kind }: { kind: AnnotationKind }) {
   )
 }
 
-export function HairlineCloseIcon() {
+export function HairlineCloseIcon({ size }: { size?: number } = {}) {
   return (
-    <svg viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <svg
+      viewBox="0 0 20 20"
+      width={size}
+      height={size}
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
       <circle cx="10" cy="10" r="8.25" fill="none" stroke="currentColor" strokeWidth="0.75" strokeOpacity="0.68" />
       <line x1="7.6" y1="7.6" x2="12.4" y2="12.4" fill="none" stroke="currentColor" strokeWidth="1.18" strokeLinecap="round" />
       <line x1="12.4" y1="7.6" x2="7.6" y2="12.4" fill="none" stroke="currentColor" strokeWidth="1.18" strokeLinecap="round" />
