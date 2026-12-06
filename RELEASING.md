@@ -1,6 +1,12 @@
 # Studio 源码同步与发行流程
 
-2026-11-27：[`v0.4.2` 已作为正式版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.4.2)（含本机正式版无损实装、公开 Windows x64 安装包构建与匿名下载核验），详见 [0.4.2 发布说明](docs/releases/0.4.2.md) 与 [0.4.2 验收记录](docs/releases/0.4.2-validation.md)。
+2026-12-06：[`v0.6.1` 已作为正式版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.6.1)（桌面受控模式 `X-Studio-Token` 会话鉴权与 CORS 收紧、SQLite `WAL`/整库恢复安全、Windows DPAPI 跨机降级、前端核心类型门禁与全仓版本校验脚本、公开 Windows x64 安装包与本机正式版无损实装），详见 [0.6.1 发布说明](docs/releases/0.6.1.md) 与 [0.6.1 验收记录](docs/releases/0.6.1-validation.md)。
+
+历史记录（2026-12-04）：[`v0.6.0` 已作为正式版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.6.0)（含知识助手全面重构、体验打磨、公开 Windows x64 安装包构建与本机正式版无损实装），详见 [0.6.0 发布说明](docs/releases/0.6.0.md) 与 [0.6.0 验收记录](docs/releases/0.6.0-validation.md)。
+
+历史记录（2026-12-01）：[`v0.5.0` 已作为正式版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.5.0)，详见 [0.5.0 发布说明](docs/releases/0.5.0.md) 与 [0.5.0 验收记录](docs/releases/0.5.0-validation.md)。
+
+历史记录（2026-11-27）：[`v0.4.2` 已作为正式版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.4.2)（含本机正式版无损实装、公开 Windows x64 安装包构建与匿名下载核验），详见 [0.4.2 发布说明](docs/releases/0.4.2.md) 与 [0.4.2 验收记录](docs/releases/0.4.2-validation.md)。
 
 历史记录（2026-11-25）：`v0.4.1` 已完成源码定版、本机正式版无损实装与公开 Windows x64 安装包构建验收（待后续公开发行），详见 [0.4.1 发布说明](docs/releases/0.4.1.md)、[0.4.1 验收记录](docs/releases/0.4.1-validation.md) 与 [隔离环境真实验收报告](docs/0.4.0-fix-validation-2026-11-25/VALIDATION_REPORT.md)。
 
@@ -26,19 +32,20 @@
 
 ## 版本、身份与构建
 
-以下应用入口统一为 `0.4.2`，只更新应用自身版本，不能全局替换第三方版本：
+以下应用入口统一对齐到当前发布版本（当前为 `0.6.1`），只更新应用自身版本，不能全局替换第三方版本：
 
-- `BillNote_frontend/package.json` 及 `package-lock.json` 的根包。
+- `BillNote_frontend/package.json`（前端主锁文件为 `pnpm-lock.yaml`，同步保留 `package-lock.json` 根包版本对齐）。
 - `BillNote_frontend/src-tauri/Cargo.toml` 和 `Cargo.lock` 的 `app` 包。
 - `BillNote_frontend/src-tauri/tauri.conf.json`。
 - `BillNote_frontend/src/pages/SettingPage/about.tsx` 兜底版本字符串与 `backend/app/services/system_maintenance.py` 的 `APP_VERSION` 常量及兜底值。
-- `tools/build_editions.py` 的 `VERSION`；安装构建工具从此导入。
+- `tools/build_editions.py` 的 `VERSION`（唯一真值源）；安装构建工具从此导入。
+- 统一校验与同步脚本：使用 `python tools/sync_version.py --check` 校验上述 10 处版本位点是否一致（CI 已自动执行）；发版升号时执行 `python tools/sync_version.py --version X.Y.Z --write` 精确同步应用自身版本，避免手工漏改或误改第三方依赖版本。
 
 公开发行提供单一 Windows x64 安装版，入口为 `tools/build_studio_installer.py`。按 `--help` 提供专用依赖、工具链和 Node 路径；公共脚本不使用维护者机器的绝对路径。安装配置覆盖为 `com.bilinote.studio`、后端端口 38484，用户数据为 `%LOCALAPPDATA%\BiliNoteStudio`。普通源码默认 `.full` 身份不能代替安装配置。
 
 不分发 Quick/Full 双版本或便携版，不内置 FFmpeg、PDF 导出/PyMuPDF、本地 Whisper或抖音链接下载。构建时重新核对冻结包裁剪；前端设置 `VITE_BILINOTE_DISTRIBUTION=installer` 和 `VITE_BILINOTE_LOCAL_WHISPER=0`。本机兼容部署工具不属于公开安装流程。
 
-公开 `.github/workflows/checks.yml` 仅运行源码检查，不按标签自动发布。新增专项检查由 `pnpm test:release` 统一运行；后端专项回归需要独立依赖和临时数据。全仓 TypeScript/lint 的既有问题须如实记录，构建通过不代表全仓无错误。
+公开 `.github/workflows/checks.yml` 仅运行源码检查，不按标签自动发布。新增专项检查与 Studio 核心目录 TypeScript 静态类型门禁（`tsconfig.studio.json` / `pnpm run typecheck:studio`）由 `pnpm test:release` 统一运行；后端专项回归需要独立依赖和临时数据。全仓既有历史文件的 lint/TS 问题须如实记录，核心目录类型通过与构建通过不代表全仓无历史噪音。
 
 ## 验证和公开发布
 
