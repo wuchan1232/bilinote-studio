@@ -1,8 +1,8 @@
 # Changelog
 
-## [0.6.2] — 2026-12-07（已完成本机正式版热更新，未推送 GitHub 发布）
+## [0.6.2] — 2026-12-08
 
-围绕**「恢复后能继续用，搜到后能准确打开」**完成的体验与可靠性修订版：打通 Windows DPAPI 跨机密钥恢复前后端闭环并杜绝更新元数据/切换开关静默清空原密文，升级桌面全库搜索相关性三档排序，统一侧栏检索与命令面板的来源直达及键盘/IME 交互，并将本次触达的核心设置与检索模块纳入 `tsconfig.studio.json` 类型门禁。详见 [0.6.2 发布说明](docs/releases/0.6.2.md) 与 [0.6.2 隔离验收记录](docs/releases/0.6.2-validation.md)。
+围绕**「恢复后能继续用、搜到后能准确打开、大库流畅稳态交互」**完成的体验、性能与可靠性修订版：打通 Windows DPAPI 跨机密钥恢复前后端闭环并杜绝静默清空原密文，升级桌面全库搜索相关性三档排序与双入口统一来源直达，完成两阶段前端工程化性能优化（依赖瘦身、首屏懒加载、书架与字幕虚拟列表、分片持久化、增量单飞同步与就绪轮询）及 5 项界面交互稳定性精修。详见 [0.6.2 发布说明](docs/releases/0.6.2.md) 与 [0.6.2 验收记录](docs/releases/0.6.2-validation.md)。
 
 ### Fixed
 
@@ -18,8 +18,9 @@
 
 ### Changed
 
-- **类型门禁扩容与首屏按需拆分**：修复 `modelForm/Icons/index.tsx` 3 处严格类型告警，将 `modelForm/**/*.ts(x)`、`LibrarySearch.tsx`、`NoteHistory.tsx` 及新增工具模块纳入 `tsconfig.studio.json`（覆盖源文件从 `143` 增至 `167`，0 报错）；将 `NoteHistory.tsx` 低频弹窗 `MoveNotesDialog` 与 `LibraryMetadataDialog` 转为 `React.lazy`，首屏直载 JS 保持 `890.9 KB / 1350 KB`（低于 `0.6.1` 基线 `891.2 KB`）。
-- **全仓版本号同步与预览口径校准**：通过 `tools/sync_version.py` 将 10 处应用版本位点对齐至 `0.6.2`；同步校准 `docs/PREVIEW_STATUS.md` 正式安装记录为 `0.6.1` 并归档历史条目。
+- **类型门禁扩容与两阶段前端工程化优化**：将 `modelForm/**/*.ts(x)`、`LibrarySearch.tsx`、`NoteHistory.tsx` 及新增工具模块纳入 `tsconfig.studio.json`；移除 9 个零引用依赖与 4 个冗余图标文件，将 `NoteForm` 及低频弹窗转为 `React.lazy`，首屏直载 JS 压降至 **`792.5 KB / 1350 KB`**；书架与双语字幕接入 `@tanstack/react-virtual` 虚拟列表并将播放时钟改为瞬态订阅；`OrganizerPage` 与 `ModelSelector` 拆分记忆化与细粒度状态订阅；IndexedDB `taskStorage` 改为按任务分片持久化（兼容旧整数组自动迁移清理）；`syncNotes` 改为增量导入、单飞去重并保护同步中新增在途任务；`useTaskPolling` 等后端就绪后再启动；笔记与对话图片默认 `loading="lazy" decoding="async"`。
+- **界面交互稳定性精修**：弹窗关闭改为纯 `opacity` 渐出与保活挂载防缩放变形；复习库弹窗锁定最低高度并抽离共用生产控制器 `reviewBankState.ts`（防跨状态借卡、防答题后旧缓存复活及晚到修改覆盖）；`MarkdownHeader` 切笔记顶栏防先完整再收缩闪烁；`NoteForm` 链接框逐字输入不打乱、无 blur 按 Enter 统一规范化分享文案/裸 BV 号并防护中文 IME 组合提交，「解析合集」与清除按钮改为并排 flex 布局零遮挡。
+- **全仓版本号同步与公开包发布**：通过 `tools/sync_version.py` 将 10 处应用版本位点对齐至 `0.6.2`，完成公开 Windows x64 安装包构建、`38484` 洁净运行时审计及本机正式版热更新启动验真。
 
 ## [0.6.1] — 2026-12-06
 

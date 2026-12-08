@@ -1,16 +1,16 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-07",
+  "updated_at": "2026-12-08",
   "timezone": "America/Los_Angeles",
   "product": "BiliNote Studio",
   "consolidated_version": "0.6.2",
   "source": {
     "branch": "main",
-    "base_release_commit": "5fd1b5f",
+    "base_release_commit": "1e48816",
     "desktop_code_level": "0.6.2",
     "backend_code_level": "0.6.2",
     "local_installed_version": "0.6.2",
-    "dev_release_status": "deployed_locally_not_pushed_to_git",
+    "dev_release_status": "published_github_and_deployed_locally",
     "version_fields_aligned": true,
     "workspaces": [
       "E:/codex/bilinote",

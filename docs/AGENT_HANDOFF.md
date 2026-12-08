@@ -1,12 +1,11 @@
 # BiliNote Studio：Agent 接手说明
 
-整理日期：2026-12-07（America/Los_Angeles）。
+整理日期：2026-12-08（America/Los_Angeles）。
 
 ## 当前仓库状态与版本口径
 
-- **主开发工作区与正式实装状态**：
-  - **主开发工作区与本机正式版已对齐 `0.6.2`**：`e:\agy work\bilinote studio` 已基于 `0.6.1`（`5fd1b5f`）自主推进完成 **`0.6.2`** 构筑、隔离真实验收与 `dot`（Codex `gpt-6.2-sol`）5 轮异构只读交叉验收签收（`verdict: deliverable`），并已于 `2026-12-07` 经用户明确授权完成本机正式版 `E:\AI-Tools\BiliNote` 无损原子热更新实装与主桌面启动验真，详见 [0.6.2 设计文档](plans/2026-12-07-studio-0.6.2-design.md)、[0.6.2 发布说明](releases/0.6.2.md) 与 [0.6.2 验收记录](releases/0.6.2-validation.md)。
-  - **Git / 公开发布状态未变动**：按用户要求本次仅本地热更新，未执行 Git 推送、未构建公开安装包，GitHub 公开最新正式版仍为 **`0.6.1`**。
+- **主开发工作区、公开正式版与本机实装均已对齐 `0.6.2`**：
+  - `e:\agy work\bilinote studio` 已完成 `0.6.2` 全套构筑（DPAPI 密钥恢复、`/library/search` 三档排序与双搜索统一导航 + 两阶段前端工程化优化与 5 项 UI 交互精修）、两阶段 `dot` 异构只读交叉验收签收（基线 5 轮 + 前端优化 3 轮，均 `verdict: deliverable`）、公开 Windows x64 安装包（`BiliNote-Studio-0.6.2-windows-x64-setup.exe`，`79,598,491` 字节）三步构建与 `38484` 洁净运行时审计、GitHub `v0.6.2` 推送发布，以及经用户明确授权的本机正式版 `E:\AI-Tools\BiliNote` 原子热更新与主桌面启动验真，详见 [0.6.2 发布说明](releases/0.6.2.md) 与 [0.6.2 验收记录](releases/0.6.2-validation.md)。
 - **`0.6.2` 核心改进（已本地实装，未推送 GitHub）**：
   - **DPAPI 密钥跨机恢复闭环与防静默清空**：前端新增 `utils/providerRecovery.ts` 映射 `api_key_decryption_failed` / `api_key_configured`（保留缺失/`null` 为 `undefined`，不误转 `false`）；服务商卡片展示语义徽标「需重填密钥」，未启用预设存在解密失败时自动展开，编辑页展示单句 `role="alert"` 告警并仅在解密失败态禁用「获取列表 / 连通 / 能力检测」（不误伤无 Key 本地模型如 Ollama）；开关切换仅发 `{ id, enabled }`，编辑保存对照加载快照仅提交显式改动字段且省略空/掩码 `api_key` 保护库中原密文，提交新密钥后经 `loadProviderById` 核对 ID 与显式布尔值后才清标。
   - **桌面 `/library/search` 三档相关性排序**：`backend/app/services/library_search.py` 的 `search_notes` 升级为「完整标题精确命中 → 标题命中全部检索词 → 仅正文命中」，以未截断完整标题参与匹配与定档（展示标题仍保 300 字符上限），同档按 `note_id` 稳定升序再分页；标题与正文双命中时按标题定档并保留正文定位（`match_kind="body"`），空版本列表（`markdown: []`）明确输出空 `version_id` 不伪造 `'legacy'`。
@@ -22,7 +21,7 @@
   - **体验打磨与工程底座**：首屏直载 JS 压降至 `889.4 KB / 1350 KB`；修复跨平台 CI `test:release` 与清理 `related_notes.py` 失效向量分支；悬浮播放器字幕四档合一热切换、关闭钮等距、8 向连续等比缩放原地落位与速开圆钮样式常驻；阅读页顶部续读悬窗定时收起贴顶小半圆、底部文末悬窗定时自动淡出；原文参照支持即时过滤与匹配跳转；图片查看器放宽缩小至 `25%`；设置页浅/深色、存储行、模型预设箭头及输入卡片边框统一精修。
 - **版本字段现状**：`BillNote_frontend/package.json`、`BillNote_frontend/package-lock.json`（根包）、`BillNote_frontend/src-tauri/Cargo.toml`、`BillNote_frontend/src-tauri/Cargo.lock`（`app` 包）、`BillNote_frontend/src-tauri/tauri.conf.json`、`BillNote_frontend/src/pages/SettingPage/about.tsx`、`backend/app/services/system_maintenance.py`、`tools/build_editions.py` 共 10 处位点均已通过 `python tools/sync_version.py --check` 统一对齐为 `0.6.2`（本机正式版 `E:\AI-Tools\BiliNote` 现亦运行 `0.6.2`）。
 - **历史版本发布与验收记录**：见 [0.6.2 发布说明（已本地实装）](releases/0.6.2.md)、[0.6.2 验收记录](releases/0.6.2-validation.md)、[0.6.1 发布说明](releases/0.6.1.md)、[0.6.1 验收记录](releases/0.6.1-validation.md)、[0.6.0 发布说明](releases/0.6.0.md)、[0.6.0 验收记录](releases/0.6.0-validation.md)、[0.5.0 发布说明](releases/0.5.0.md)、[0.5.0 验收记录](releases/0.5.0-validation.md)、[0.4.2 发布说明](releases/0.4.2.md)、[0.4.1 发布说明](releases/0.4.1.md)、[0.4.0 修复隔离真实验收报告](0.4.0-fix-validation-2026-11-25/VALIDATION_REPORT.md) 及 `0.4.0` 分阶段验收报告（[4A](0.4.0-m4a-validation-2026-11-22/VALIDATION_REPORT.md) / [4B](0.4.0-m4b-validation-2026-11-22/VALIDATION_REPORT.md) / [4C+4D](0.4.0-m4cd-validation-2026-11-22/VALIDATION_REPORT.md)）。
-- **本地回滚备份**：最新 `0.6.1 → 0.6.2` 全量实装备份与一键回滚脚本留存于 `.BiliNote-dev\local-release-0.6.2`（历史备份留存于 `.BiliNote-dev\local-release-0.6.1`、`.BiliNote-dev\local-release-0.6.0`、`.BiliNote-dev\local-release-0.4.2-fe-perf`、`.BiliNote-dev\local-release-0.4.2`、`.BiliNote-dev\local-release-0.4.1` 与 `.BiliNote-dev\local-release-0.4.0`）。
+- **本地回滚备份**：最新 `0.6.2` 前端热更新备份留存于 `.BiliNote-dev\local-release-0.6.2-fe-perf`，`0.6.1 → 0.6.2` 全量实装备份留存于 `.BiliNote-dev\local-release-0.6.2`（历史备份留存于 `.BiliNote-dev\local-release-0.6.1`、`.BiliNote-dev\local-release-0.6.0`、`.BiliNote-dev\local-release-0.4.2-fe-perf`、`.BiliNote-dev\local-release-0.4.2`、`.BiliNote-dev\local-release-0.4.1` 与 `.BiliNote-dev\local-release-0.4.0`）。
 
 ## 必须先读的文件
 
