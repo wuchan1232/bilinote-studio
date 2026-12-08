@@ -1,6 +1,8 @@
 # Studio 源码同步与发行流程
 
-2026-12-06：[`v0.6.1` 已作为正式版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.6.1)（桌面受控模式 `X-Studio-Token` 会话鉴权与 CORS 收紧、SQLite `WAL`/整库恢复安全、Windows DPAPI 跨机降级、前端核心类型门禁与全仓版本校验脚本、公开 Windows x64 安装包与本机正式版无损实装），详见 [0.6.1 发布说明](docs/releases/0.6.1.md) 与 [0.6.1 验收记录](docs/releases/0.6.1-validation.md)。
+2026-12-08：[`v0.6.2` 已作为正式版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.6.2)（DPAPI 跨机密钥恢复闭环与防静默清空、`/library/search` 三档排序与双入口统一导航、两阶段前端工程化性能优化与大库/字幕虚拟列表、5 项界面交互稳定性精修、公开 Windows x64 安装包与本机正式版无损实装），详见 [0.6.2 发布说明](docs/releases/0.6.2.md) 与 [0.6.2 验收记录](docs/releases/0.6.2-validation.md)。
+
+历史记录（2026-12-06）：[`v0.6.1` 已作为正式版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.6.1)（桌面受控模式 `X-Studio-Token` 会话鉴权与 CORS 收紧、SQLite `WAL`/整库恢复安全、Windows DPAPI 跨机降级、前端核心类型门禁与全仓版本校验脚本、公开 Windows x64 安装包与本机正式版无损实装），详见 [0.6.1 发布说明](docs/releases/0.6.1.md) 与 [0.6.1 验收记录](docs/releases/0.6.1-validation.md)。
 
 历史记录（2026-12-04）：[`v0.6.0` 已作为正式版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.6.0)（含知识助手全面重构、体验打磨、公开 Windows x64 安装包构建与本机正式版无损实装），详见 [0.6.0 发布说明](docs/releases/0.6.0.md) 与 [0.6.0 验收记录](docs/releases/0.6.0-validation.md)。
 
@@ -24,7 +26,7 @@
 
 公开仓库从清理后的源码快照建立，不导入开发工作区的私人 Git 历史。后续在独立发布 checkout 逐文件对比应用源码、新增模块、依赖锁文件、必要测试和合成预览入口，不能整目录覆盖。
 
-保留公开用户指南、首发验证资料、根目录 `PolyForm Noncommercial 1.0.0` 许可（`LICENSE`）、上游 MIT 版权声明与原文（`licenses/UPSTREAM-BiliNote-MIT-LICENSE.txt`）及 `licenses/`。当前公共配图位于 `doc/showcase/studio-0.2.0/`（并保留历史 `doc/showcase/studio-20261012/`），来源说明随图片保留。
+保留公开用户指南、首发验证资料、根目录 `PolyForm Noncommercial 1.0.0` 许可（`LICENSE`）、上游 MIT 版权声明与原文（`licenses/UPSTREAM-BiliNote-MIT-LICENSE.txt`）及 `licenses/`。当前公共展示视频位于 `doc/showcase/studio-0.6.2/`，配图位于 `doc/showcase/studio-0.2.0/`（并保留历史 `doc/showcase/studio-0.4.0/`、`studio-0.3.0/` 与 `studio-20261012/`），来源说明随资产保留。
 
 不同步配置、Cookie、密钥、数据库、真实笔记、上传文件、缓存、日志、WebView2 数据、备份、构建产物、内部历史和本机部署截图。忽略规则不会移除已跟踪文件；检查实际 `BillNote_frontend` 拼写、已跟踪和新增文件。
 
@@ -32,7 +34,7 @@
 
 ## 版本、身份与构建
 
-以下应用入口统一对齐到当前发布版本（当前为 `0.6.1`），只更新应用自身版本，不能全局替换第三方版本：
+以下应用入口统一对齐到当前发布版本（当前为 `0.6.2`），只更新应用自身版本，不能全局替换第三方版本：
 
 - `BillNote_frontend/package.json`（前端主锁文件为 `pnpm-lock.yaml`，同步保留 `package-lock.json` 根包版本对齐）。
 - `BillNote_frontend/src-tauri/Cargo.toml` 和 `Cargo.lock` 的 `app` 包。

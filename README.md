@@ -1,25 +1,21 @@
-
-
-https://github.com/user-attachments/assets/5f5a369b-2f97-4815-a358-70b21a0d5be5
-
 # BiliNote Studio
 
 把视频教程与课程合集变成**可阅读、可回看、可自测、可追问、可整理、可外带**的结构化学习笔记。
 
 BiliNote Studio 是基于 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote) v2.4.5 独立维护的非官方二次开发桌面版。在保留视频转写、AI 总结、截图、思维导图与导出链路的基础上，全面聚焦**高信噪比结构化阅读、单实体悬浮音视频回看、后台无感蒸馏队列、主动回忆自测复习、课程级批量生产与计划式资料库整理**。
 
-> **版本状态（最新公开 Release `v0.6.1`）**：`0.6.1` Windows x64 安装包已完成安全加固、全链路审计与公开发布，请前往 [GitHub Releases (`v0.6.1`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.6.1) 下载，详见 [0.6.1 发布说明](docs/releases/0.6.1.md)、[0.6.1 验收记录](docs/releases/0.6.1-validation.md) 与 [CHANGELOG.md](CHANGELOG.md)。
+> **版本状态（最新公开 Release `v0.6.2`）**：`0.6.2` Windows x64 安装包已完成 DPAPI 密钥恢复闭环、全库搜索三档排序与双入口统一导航、书架/长字幕虚拟列表优化、交互精修及公开发布，请前往 [GitHub Releases (`v0.6.2`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.6.2) 下载，详见 [0.6.2 发布说明](docs/releases/0.6.2.md)、[0.6.2 验收记录](docs/releases/0.6.2-validation.md) 与 [CHANGELOG.md](CHANGELOG.md)。
 
-https://github.com/user-attachments/assets/6b312937-4a66-4b2c-b808-c16d896c64bf
+https://github.com/user-attachments/assets/5f5a369b-2f97-4815-a358-70b21a0d5be5
 
-> `v0.4.0` 完整功能演示（73 秒 · 有声），上方点击即可原地播放；如需本地留存可获取 [离线原画下载（1080p@60fps）](https://github.com/wuchan1232/bilinote-studio/releases/download/v0.4.0/BiliNote-Studio-0.4.0-Launch-Demo.mp4) 或查看 [0.4.0 演示说明](doc/showcase/studio-0.4.0/README.md)。首屏演示来自 `0.4.0` 独立隔离环境基于公开技术资料录制，下方功能配图来自 `0.3.0` 与 `0.2.0` 隔离交互预览（`ui-preview.html`），均不含私人笔记、Cookie 或真实服务商凭据，来源见 [0.3.0 配图说明](doc/showcase/studio-0.3.0/README.md) 与 [0.2.0 配图说明](doc/showcase/studio-0.2.0/README.md)。
+> BiliNote Studio 完整功能演示（60 秒 · 有声），上方点击即可原地播放；如需本地留存可获取 [离线原画下载（1080p@60fps）](doc/showcase/studio-0.6.2/BiliNote-Studio-0.6.2-Launch-Demo.mp4) 或查看 [演示资产说明](doc/showcase/studio-0.6.2/README.md)。首屏演示基于独立隔离环境与公开合成技术示例录制，下方功能配图来自 `0.3.0` 与 `0.2.0` 隔离交互预览（`ui-preview.html`），均不含私人笔记、Cookie 或真实服务商凭据，来源见 [0.3.0 配图说明](doc/showcase/studio-0.3.0/README.md) 与 [0.2.0 配图说明](doc/showcase/studio-0.2.0/README.md)。
 
 ---
 
 ## 核心亮点
 
 - **单实体卷帘悬浮音视频播放器**：将音频与视频回看统一为单一悬浮实体——默认收起为 `248×36px` 影院黑玻璃迷你音频条与无缝一体凹弧顶耳，支持实时字幕与贴顶自动下翻；按住顶耳上拉实时卷展为 16:9 视频（拉满无缝转全向自由拖框），触底继续下拉一比一压扁回音频条且音频不断；支持近边高阻尼防越界墙、四角 16:9 等比缩放、时间点点击直达、原文参照三向联动及 B 站 / YouTube 嵌入回看。
-- **极速冷启动与前端首屏瘦身**：后端 `create_app` 冷启动压缩至约 `1.0s`（9 项重型依赖延迟加载，0 预载）；前端重组件按需拆包，首屏直载 JS 压在 `1350 KB` 预算内；Tauri 桌面端采用异步 FFmpeg 检测，100% 兼容既有 `bili_note.db`、`records-v2` 存储与 Windows DPAPI 密钥。
+- **极速冷启动、前端首屏瘦身与大库流畅渲染**：后端 `create_app` 冷启动压缩至约 `1.0s`（9 项重型依赖延迟加载，0 预载）；前端重组件按需拆包，首屏直载 JS 压降至 `792.5 KB`（预算 `1350 KB`），书架与长双语字幕接入虚拟列表并支持按任务分片持久化；Tauri 桌面端采用异步 FFmpeg 检测，100% 兼容既有 `bili_note.db`、`records-v2` 存储与 Windows DPAPI 密钥。
 - **后台蒸馏队列 SSE 与无感导轨通知**：新增 `backend/app/jobs/` 任务总线与 `/api/jobs/events` 实时 SSE 推送；左侧导轨配备动态镂空遮罩「新建笔记」图标与强调色数字球（仅新建笔记页悬停展开队列预览，阅读页悬停静默防打扰），支持全部完成 / 逐条完成 / 静默三档提醒。
 - **课程级批量导入、字幕直出与批量结构化升级**：
   - 支持多 P 合集 / 播放列表懒加载解析、去重标记、自动建同名文件夹与费用确认后批量入队；
@@ -98,7 +94,7 @@ https://github.com/user-attachments/assets/6b312937-4a66-4b2c-b808-c16d896c64bf
 
 ### 1. Windows 安装（推荐）
 
-前往 [GitHub Releases (`v0.6.1`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.6.1) 下载单一 Windows x64 安装包（`BiliNote-Studio-0.6.1-windows-x64-setup.exe`，`79,596,046` 字节，SHA-256 `a36af62e4298fa6fd1eae01604d866a98ee2c871b79c7ce802408f43bb206ccf`）及校验文件 `SHA256SUMS.txt`，核对 SHA-256 后运行安装。
+前往 [GitHub Releases (`v0.6.2`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.6.2) 下载单一 Windows x64 安装包（`BiliNote-Studio-0.6.2-windows-x64-setup.exe`，`79,598,491` 字节，SHA-256 `698d1fb45993977496ef02d503150c8a1d61c075a399f3fdc01433e68e2e4cf8`）及校验文件 `SHA256SUMS.txt`，核对 SHA-256 后运行安装。
 
 - **独立身份与数据分离**：公开安装版应用标识 `com.bilinote.studio`，后端端口 `38484`（受桌面会话随机 `X-Studio-Token` 鉴权与严格 CORS 保护），用户数据位于 `%LOCALAPPDATA%\BiliNoteStudio`，不覆盖原版 BiliNote，也不会自动导入旧数据库；Studio `0.2.0 / 0.3.0 / 0.4.x / 0.5.0 / 0.6.x` 覆盖安装自动保留数据。
 - **外部依赖说明**：首次使用视频生成功能需本机已安装 FFmpeg 并配置转写与大模型服务；仅阅读、管理资料或导入 `.srt/.vtt` 字幕及本地文档不需要 FFmpeg。
@@ -126,7 +122,7 @@ pnpm dev:warm
 
 - **本地优先与外发透明**：笔记与学习状态均保存在本机；调用外部转写、大模型或联网检索时，仅按对应功能将必要正文、转录或检索词发送给所选服务商，模型不具备任意本地文件访问权限。
 - **归档与删除分离**：归档笔记可随时阅读与恢复；永久删除仅支持针对归档笔记手动触发且限于其专属目录。
-- **旧版边界**：Studio 采用独立安装目录与新存储结构（`records-v2`），不承诺与旧版原版 BiliNote 共享数据库或通用无损迁移；Studio 自身 `0.2.0 → 0.6.1` 保持 100% 存储与凭据兼容。
+- **旧版边界**：Studio 采用独立安装目录与新存储结构（`records-v2`），不承诺与旧版原版 BiliNote 共享数据库或通用无损迁移；Studio 自身 `0.2.0 → 0.6.2` 保持 100% 存储与凭据兼容。
 - **当前限制**：
   - 当前主要交付与实机验收围绕 Windows x64，尚未完成干净 Windows 虚拟机首次 WebView2 联网安装及跨平台验证。
   - 不同模型网关的协议与思考/联网参数存在差异，请以能力检测与实际测试为准。
@@ -136,6 +132,7 @@ pnpm dev:warm
 
 ## 文档与上游致谢
 
+- [0.6.2 发布说明](docs/releases/0.6.2.md) 与 [0.6.2 验收记录](docs/releases/0.6.2-validation.md)
 - [0.6.1 发布说明](docs/releases/0.6.1.md) 与 [0.6.1 验收记录](docs/releases/0.6.1-validation.md)
 - [0.6.0 发布说明](docs/releases/0.6.0.md) 与 [0.6.0 验收记录](docs/releases/0.6.0-validation.md)
 - [0.5.0 发布说明](docs/releases/0.5.0.md) 与 [0.5.0 验收记录](docs/releases/0.5.0-validation.md)
