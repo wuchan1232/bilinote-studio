@@ -223,6 +223,70 @@ class Milestone4DMaintenanceTests(unittest.TestCase):
         self.assertEqual(ok.json()["code"], 0)
         fake_engine.dispose.assert_called_once()
 
+    def test_backup_restore_roundtrip_preserves_notes_history_archive_and_sqlite_integrity(self):
+        # 经由真实 note_storage.save_task 写入含多版本（v2 当前 + v1 历史）与归档笔记的 records-v2 数据
+        note_storage.save_task({
+            "id": "note-active",
+            "status": "SUCCESS",
+            "markdown": [
+                {"ver_id": "v2", "content": "# 最新版本\n当前正文内容"},
+                {"ver_id": "v1", "content": "# 历史版本\n历史正文内容"},
+            ],
+            "audioMeta": {"title": "Python 指南", "platform": "bilibili"},
+            "archived_at": None,
+        })
+        note_storage.save_task({
+            "id": "note-archived",
+            "status": "SUCCESS",
+            "markdown": [{"ver_id": "v1", "content": "# 归档笔记\n归档内容保留"}],
+            "audioMeta": {"title": "旧教程归档", "platform": "youtube"},
+        })
+        note_storage.set_archived("note-archived", True, archived_at="2026-12-01T00:00:00Z")
+
+        zip_bytes = self.client.get("/api/system/backup?include_secrets=false").content
+
+        # 破坏当前笔记目录并篡改 SQLite 非敏感业务字段，验证恢复真实还原磁盘笔记与 SQLite 数据
+        active_dir = next(self.notes_dir.glob("*__note-active"))
+        archived_dir = next(self.notes_dir.glob("*__note-archived"))
+        (active_dir / "versions" / "v2.md").write_text("已被覆盖", encoding="utf-8")
+        (archived_dir / "_meta" / "manifest.json").write_text('{"task":{"id":"broken"}}', encoding="utf-8")
+        mut_conn = sqlite3.connect(str(self.db_path))
+        try:
+            mut_conn.execute("UPDATE providers SET name = 'MutatedAfterBackup' WHERE id = 'p1'")
+            mut_conn.commit()
+        finally:
+            mut_conn.close()
+
+        restored = self.client.post(
+            "/api/system/restore",
+            files={"file": ("backup.zip", zip_bytes, "application/zip")},
+        )
+        self.assertEqual(restored.status_code, 200)
+        self.assertEqual(restored.json()["code"], 0)
+
+        # 验证主笔记、历史版本、归档笔记及磁盘版本文件均可完整读取
+        loaded_active = note_storage.get_task("note-active")
+        self.assertEqual(loaded_active["id"], "note-active")
+        self.assertEqual([v["ver_id"] for v in loaded_active["markdown"]], ["v2", "v1"])
+        self.assertIn("当前正文内容", loaded_active["markdown"][0]["content"])
+        self.assertIn("历史正文内容", loaded_active["markdown"][1]["content"])
+        self.assertIn("当前正文内容", (active_dir / "versions" / "v2.md").read_text(encoding="utf-8"))
+        self.assertIn("历史正文内容", (active_dir / "versions" / "v1.md").read_text(encoding="utf-8"))
+
+        loaded_archived = note_storage.get_task("note-archived")
+        self.assertEqual(loaded_archived["archived_at"], "2026-12-01T00:00:00Z")
+        self.assertIn("归档内容保留", loaded_archived["markdown"][0]["content"])
+
+        # 验证 SQLite PRAGMA integrity_check == ok 且备份前业务字段真实回归
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            integrity = conn.execute("PRAGMA integrity_check;").fetchone()[0]
+            restored_provider_name = conn.execute("SELECT name FROM providers WHERE id = 'p1'").fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(integrity, "ok")
+        self.assertEqual(restored_provider_name, "DeepSeek")
+
 
 if __name__ == "__main__":
     unittest.main()

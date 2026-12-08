@@ -34,6 +34,7 @@
 .organizer-suggestions button { border:1px solid var(--surface-border);border-radius:12px;padding:11px 12px;background:var(--surface-panel);display:flex;justify-content:space-between;align-items:center;text-align:left;font-size:12px;gap:8px;color:var(--surface-description);transition:background-color 150ms var(--ease-apple),border-color 150ms var(--ease-apple); }
 .organizer-suggestions svg { flex-shrink:0; }
 .organizer-message { margin-bottom:28px; }
+.organizer-message:not(:last-of-type) { content-visibility: auto; contain-intrinsic-size: auto 140px; }
 .organizer-message-scope { font-size:11px;color:var(--surface-description);margin-bottom:8px;overflow-wrap:anywhere; }
 .organizer-message-text { white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;margin:0; }
 .organizer-query-results { margin:10px 0 0 20px;list-style:disc;line-height:1.8;font-size:12px; }

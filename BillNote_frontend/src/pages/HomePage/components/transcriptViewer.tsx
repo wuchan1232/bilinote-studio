@@ -2,7 +2,6 @@
 
 import { useTaskStore } from '@/store/taskStore'
 import { usePlaybackClockStore } from '@/store/playbackClockStore'
-import { scrollMotion } from '@/utils/motion'
 import {
   findSegmentIndexForTime,
   formatMediaTime,
@@ -10,7 +9,8 @@ import {
   hasUntranslatedCaptions,
   isForeignTranscript,
 } from '@/utils/mediaTranscriptSync'
-import { useCallback, useEffect, useMemo, useState, useRef, type ReactNode } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp, Languages, Loader2, Play, RefreshCw, ScrollText, Search, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -21,6 +21,8 @@ interface Segment {
   translated_text?: string
   speaker?: string
 }
+
+const EMPTY_SEGMENTS: Segment[] = []
 
 function renderHighlightedText(text: string, normalizedQuery: string): ReactNode {
   if (!normalizedQuery || !text) return text
@@ -51,6 +53,65 @@ function renderHighlightedText(text: string, normalizedQuery: string): ReactNode
   return parts
 }
 
+interface TranscriptSegmentRowProps {
+  index: number
+  segment: Segment
+  isActive: boolean
+  isFocusedMatch: boolean
+  showTranslation: boolean
+  normalizedQuery: string
+  onSelect: (index: number, start: number) => void
+}
+
+const TranscriptSegmentRow = memo(function TranscriptSegmentRow({
+  index,
+  segment,
+  isActive,
+  isFocusedMatch,
+  showTranslation,
+  normalizedQuery,
+  onSelect,
+}: TranscriptSegmentRowProps) {
+  return (
+    <button
+      type="button"
+      data-transcript-start={segment.start}
+      data-transcript-end={segment.end}
+      data-transcript-active={isActive ? 'true' : undefined}
+      aria-pressed={isActive}
+      className={cn(
+        'group flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--primary)]',
+        (isActive || isFocusedMatch) && 'bg-[color-mix(in_oklab,var(--reading-accent,var(--primary))_11%,transparent)] ring-1 ring-[color-mix(in_oklab,var(--reading-accent,var(--primary))_24%,transparent)]',
+      )}
+      onClick={() => onSelect(index, segment.start)}
+    >
+      <span className={cn(
+        'mt-0.5 w-11 shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground',
+        (isActive || isFocusedMatch) && 'font-semibold text-[var(--reading-accent,var(--primary))]',
+      )}>
+        {formatMediaTime(segment.start)}
+      </span>
+      <span className="min-w-0 flex-1 text-[13px] leading-relaxed text-foreground">
+        {segment.speaker && (
+          <span className="mr-1.5 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+            {renderHighlightedText(segment.speaker, normalizedQuery)}
+          </span>
+        )}
+        {showTranslation && segment.translated_text ? (
+          <>
+            <span className="block">{renderHighlightedText(segment.translated_text, normalizedQuery)}</span>
+            <span className="mt-0.5 block text-[11.5px] leading-snug text-muted-foreground">
+              {renderHighlightedText(segment.text, normalizedQuery)}
+            </span>
+          </>
+        ) : (
+          renderHighlightedText(segment.text, normalizedQuery)
+        )}
+      </span>
+    </button>
+  )
+})
+
 const TranscriptViewer = ({
   onClose,
   highlightTime,
@@ -76,12 +137,11 @@ const TranscriptViewer = ({
   const currentTaskId = useTaskStore(state => state.currentTaskId)
   const resolvedTaskId = taskId || currentTaskId
   const task = useTaskStore(state => state.tasks.find(item => item.id === resolvedTaskId) || null)
-  const playbackTime = usePlaybackClockStore(state => state.seconds)
   const [activeSegment, setActiveSegment] = useState<number | null>(null)
   const [showTranslation, setShowTranslation] = useState(true)
   const [query, setQuery] = useState('')
   const [matchCursor, setMatchCursor] = useState(0)
-  const segmentRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const lastScrolledIdxRef = useRef<number | null>(null)
 
@@ -92,7 +152,7 @@ const TranscriptViewer = ({
     lastScrolledIdxRef.current = null
   }, [resolvedTaskId])
 
-  const segments: Segment[] = task?.transcript?.segments || []
+  const segments: Segment[] = task?.transcript?.segments ?? EMPTY_SEGMENTS
   const hasTranslation = useMemo(() => hasTranslatedCaptions(segments), [segments])
   const hasUntranslated = useMemo(() => hasUntranslatedCaptions(segments), [segments])
   const needsTranslation = useMemo(() => !hasTranslation && isForeignTranscript(segments), [hasTranslation, segments])
@@ -123,6 +183,22 @@ const TranscriptViewer = ({
     [normalizedQuery, matchedIndices, segments],
   )
 
+  const rowVirtualizer = useVirtualizer({
+    count: visibleIndices.length,
+    getScrollElement: () => scrollContainerRef.current,
+    estimateSize: () => (showTranslation && hasTranslation ? 68 : 44),
+    overscan: 8,
+    gap: 4,
+    initialRect: { width: 320, height: 640 },
+    getItemKey: (virtualIndex) => visibleIndices[virtualIndex] ?? virtualIndex,
+  })
+
+  const scrollToSegmentIndex = useCallback((segIdx: number, align: 'auto' | 'center' = 'auto') => {
+    const visiblePos = normalizedQuery ? visibleIndices.indexOf(segIdx) : segIdx
+    if (visiblePos < 0 || visiblePos >= visibleIndices.length) return
+    rowVirtualizer.scrollToIndex(visiblePos, { align })
+  }, [normalizedQuery, visibleIndices, rowVirtualizer])
+
   const focusMatchAt = useCallback((nextCursor: number) => {
     if (!matchedIndices.length) return
     const wrapped = ((nextCursor % matchedIndices.length) + matchedIndices.length) % matchedIndices.length
@@ -131,9 +207,9 @@ const TranscriptViewer = ({
     setActiveSegment(segIdx)
     lastScrolledIdxRef.current = segIdx
     requestAnimationFrame(() => {
-      segmentRefs.current[segIdx]?.scrollIntoView({ behavior: scrollMotion(), block: 'nearest' })
+      scrollToSegmentIndex(segIdx, 'center')
     })
-  }, [matchedIndices])
+  }, [matchedIndices, scrollToSegmentIndex])
 
   // 响应外部显式跳转时间点（点击笔记时间戳或引用跳转）
   useEffect(() => {
@@ -142,32 +218,37 @@ const TranscriptViewer = ({
     if (matchedIndex >= 0) {
       setActiveSegment(matchedIndex)
       lastScrolledIdxRef.current = matchedIndex
-      segmentRefs.current[matchedIndex]?.scrollIntoView({ behavior: scrollMotion(), block: 'nearest' })
+      scrollToSegmentIndex(matchedIndex, 'center')
     }
-  }, [highlightTime, segments])
+  }, [highlightTime, segments, scrollToSegmentIndex])
 
-  // 响应底部原声回看条实时播放进度，平滑跟随高亮对应转写段（搜索过滤态不抢占滚动）
+  // 使用瞬态订阅监听播放时钟，仅在命中段落真正切换时触发状态更新与滚动，避免播放期每秒全量重渲染
   useEffect(() => {
-    if (playbackTime == null) return
-    const matchedIndex = findSegmentIndexForTime(segments, playbackTime)
-    if (matchedIndex >= 0 && matchedIndex !== lastScrolledIdxRef.current) {
-      setActiveSegment(matchedIndex)
-      lastScrolledIdxRef.current = matchedIndex
-      if (!normalizedQuery) {
-        segmentRefs.current[matchedIndex]?.scrollIntoView({ behavior: scrollMotion(), block: 'nearest' })
+    const syncPlayback = (seconds: number | null) => {
+      if (seconds == null) return
+      const matchedIndex = findSegmentIndexForTime(segments, seconds)
+      if (matchedIndex >= 0 && matchedIndex !== lastScrolledIdxRef.current) {
+        setActiveSegment(matchedIndex)
+        lastScrolledIdxRef.current = matchedIndex
+        if (!normalizedQuery) {
+          scrollToSegmentIndex(matchedIndex, 'auto')
+        }
       }
     }
-  }, [playbackTime, segments, normalizedQuery])
+    syncPlayback(usePlaybackClockStore.getState().seconds)
+    return usePlaybackClockStore.subscribe((state, prevState) => {
+      if (state.seconds !== prevState.seconds) {
+        syncPlayback(state.seconds)
+      }
+    })
+  }, [segments, normalizedQuery, scrollToSegmentIndex])
 
-  const handleSegmentClick = (index: number, start: number) => {
+  const handleSegmentClick = useCallback((index: number, start: number) => {
     setActiveSegment(index)
     lastScrolledIdxRef.current = index
-    segmentRefs.current[index]?.scrollIntoView({
-      behavior: scrollMotion(),
-      block: 'nearest',
-    })
+    scrollToSegmentIndex(index, 'auto')
     onSeekTime?.(start)
-  }
+  }, [scrollToSegmentIndex, onSeekTime])
 
   const totalDuration = segments.length > 0 ? formatMediaTime(segments[segments.length - 1]?.end || 0) : ''
 
@@ -330,54 +411,38 @@ const TranscriptViewer = ({
               </div>
             )}
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2">
+          <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2">
             {normalizedQuery && visibleIndices.length === 0 ? (
               <div className="flex h-32 items-center justify-center text-xs text-muted-foreground">未找到匹配语句</div>
             ) : (
-              <div className="space-y-1">
-                {visibleIndices.map((index) => {
+              <div
+                className="relative w-full"
+                style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+              >
+                {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+                  const index = visibleIndices[virtualRow.index]
                   const segment = segments[index]
+                  if (!segment) return null
                   const isActive = activeSegment === index
                   const isFocusedMatch = normalizedQuery !== '' && matchedIndices[matchCursor] === index
                   return (
-                    <button
-                      key={index}
-                      type="button"
-                      data-transcript-start={segment.start}
-                      data-transcript-end={segment.end}
-                      data-transcript-active={isActive ? 'true' : undefined}
-                      ref={el => { segmentRefs.current[index] = el }}
-                      aria-pressed={isActive}
-                      className={cn(
-                        'group flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--primary)]',
-                        (isActive || isFocusedMatch) && 'bg-[color-mix(in_oklab,var(--reading-accent,var(--primary))_11%,transparent)] ring-1 ring-[color-mix(in_oklab,var(--reading-accent,var(--primary))_24%,transparent)]',
-                      )}
-                      onClick={() => handleSegmentClick(index, segment.start)}
+                    <div
+                      key={virtualRow.key}
+                      data-index={virtualRow.index}
+                      ref={rowVirtualizer.measureElement}
+                      className="absolute left-0 top-0 w-full"
+                      style={{ transform: `translateY(${virtualRow.start}px)` }}
                     >
-                      <span className={cn(
-                        'mt-0.5 w-11 shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground',
-                        (isActive || isFocusedMatch) && 'font-semibold text-[var(--reading-accent,var(--primary))]',
-                      )}>
-                        {formatMediaTime(segment.start)}
-                      </span>
-                      <span className="min-w-0 flex-1 text-[13px] leading-relaxed text-foreground">
-                        {segment.speaker && (
-                          <span className="mr-1.5 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">
-                            {renderHighlightedText(segment.speaker, normalizedQuery)}
-                          </span>
-                        )}
-                        {showTranslation && segment.translated_text ? (
-                          <>
-                            <span className="block">{renderHighlightedText(segment.translated_text, normalizedQuery)}</span>
-                            <span className="mt-0.5 block text-[11.5px] leading-snug text-muted-foreground">
-                              {renderHighlightedText(segment.text, normalizedQuery)}
-                            </span>
-                          </>
-                        ) : (
-                          renderHighlightedText(segment.text, normalizedQuery)
-                        )}
-                      </span>
-                    </button>
+                      <TranscriptSegmentRow
+                        index={index}
+                        segment={segment}
+                        isActive={isActive}
+                        isFocusedMatch={isFocusedMatch}
+                        showTranslation={showTranslation}
+                        normalizedQuery={normalizedQuery}
+                        onSelect={handleSegmentClick}
+                      />
+                    </div>
                   )
                 })}
               </div>

@@ -150,7 +150,7 @@ export default function NoteImage({ src = '', alt = '', ...props }: Props) {
   }
   return <Dialog.Root open={open} onOpenChange={value => { if (!value) close() }}>
     <Dialog.Trigger asChild><button ref={trigger} type="button" className="note-image-thumbnail" data-note-image={src} aria-label={`查看图片：${alt || '笔记截图'}`} onClick={event => { event.preventDefault(); show() }}>
-      <img {...props} src={src} alt={alt} />
+      <img loading="lazy" decoding="async" {...props} src={src} alt={alt} />
     </button></Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Overlay className="note-image-backdrop" />

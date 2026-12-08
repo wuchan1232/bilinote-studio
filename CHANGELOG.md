@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.6.2] — 2026-12-07（已完成本机正式版热更新，未推送 GitHub 发布）
+
+围绕**「恢复后能继续用，搜到后能准确打开」**完成的体验与可靠性修订版：打通 Windows DPAPI 跨机密钥恢复前后端闭环并杜绝更新元数据/切换开关静默清空原密文，升级桌面全库搜索相关性三档排序，统一侧栏检索与命令面板的来源直达及键盘/IME 交互，并将本次触达的核心设置与检索模块纳入 `tsconfig.studio.json` 类型门禁。详见 [0.6.2 发布说明](docs/releases/0.6.2.md) 与 [0.6.2 隔离验收记录](docs/releases/0.6.2-validation.md)。
+
+### Fixed
+
+- **服务商 DPAPI 密钥跨机恢复闭环与防静默清空**：
+  - 前端完整映射 `api_key_decryption_failed` 与 `api_key_configured` 状态（`providerRecovery.ts`），服务商列表卡片展示语义徽标「需重填密钥」，存在解密失败的未启用官方预设不再折叠遮蔽，编辑页展示单句 `role="alert"` 引导告警；
+  - 消除 `providerStore.updateProvider` 合并列表空/掩码 `apiKey` 导致覆盖库中 DPAPI 密文的隐患：启用开关仅发 `{ id, enabled }`，编辑保存仅在用户输入非空且非掩码新密钥时发送 `api_key`；提交新密钥后经服务端安全回读确认，失败或回读不明绝不提前清标；
+  - 仅在 `apiKeyDecryptionFailed === true` 时禁用「获取列表 / 测试连通 / 能力检测」，不影响原本无需 API Key 的本地模型（如 Ollama）。
+- **桌面 `/library/search` 相关性倒挂修复**：`backend/app/services/library_search.py` 的 `search_notes` 升级为三档排序（规范化完整标题精确命中 → 标题命中全部检索词 → 仅正文命中，同档按 `note_id` 稳定升序再分页）；标题与正文双命中时按标题定档并保留正文摘录、版本、章节与 UTF-16 偏移（`match_kind: "body"`），不改动知识助手检索与响应结构。
+- **侧栏检索与命令面板导航分裂及键盘/IME 缺陷修复**：
+  - 新增共享工具 `librarySearchNavigation.ts`，统一映射搜索命中至 `NavigationSource` 并统一经 `openNoteSource` 打开（自动加载详情、同步归档/文件夹状态并校验版本有效性，失效时短提示且不误跳）；
+  - 命令面板改词立即清空旧 `contentHits` 并引入轮次号隔离过期异步响应，接纳远端标题与归档命中并按 `note_id` 去重（同笔记优先保留正文定位），去除正文摘录中重复的章节标题前缀；
+  - 侧栏检索与命令面板均支持 `↑/↓/Enter/Escape`、函数式状态步进（防同帧快按丢步）、可见滚动（`nearest`）与中文 IME 组合输入保护，侧栏完整保留分页与滚动恢复。
+
+### Changed
+
+- **类型门禁扩容与首屏按需拆分**：修复 `modelForm/Icons/index.tsx` 3 处严格类型告警，将 `modelForm/**/*.ts(x)`、`LibrarySearch.tsx`、`NoteHistory.tsx` 及新增工具模块纳入 `tsconfig.studio.json`（覆盖源文件从 `143` 增至 `167`，0 报错）；将 `NoteHistory.tsx` 低频弹窗 `MoveNotesDialog` 与 `LibraryMetadataDialog` 转为 `React.lazy`，首屏直载 JS 保持 `890.9 KB / 1350 KB`（低于 `0.6.1` 基线 `891.2 KB`）。
+- **全仓版本号同步与预览口径校准**：通过 `tools/sync_version.py` 将 10 处应用版本位点对齐至 `0.6.2`；同步校准 `docs/PREVIEW_STATUS.md` 正式安装记录为 `0.6.1` 并归档历史条目。
+
 ## [0.6.1] — 2026-12-06
 
 围绕**桌面端本机通信鉴权与 CORS 收紧、SQLite 并发写锁与整库恢复安全、Windows DPAPI 跨机恢复降级、前端核心 TypeScript 静态类型门禁与全仓版本号自动化校验**完成的安全与工程底座加固修订版，详见 [0.6.1 发布说明](docs/releases/0.6.1.md) 与 [0.6.1 验收记录](docs/releases/0.6.1-validation.md)。

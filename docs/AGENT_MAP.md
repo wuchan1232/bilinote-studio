@@ -21,12 +21,12 @@
 | 转写/取帧/生成参数 | `components/GenerationOptionsFields.tsx`、`pages/SettingPage/transcriber.tsx` | `transcriber/`、`downloaders/`、`utils/dynamic_frames.py`、`gpt/universal_gpt.py`、`gpt/request_chunker.py` |
 | 用量/对照/局部重做 | `pages/HomePage/components/GenerationDetailsDialog.tsx`、`RefineNoteDialog.tsx`、`services/generationRuns.ts` | `services/generation_usage.py`、`generation_comparisons.py`、`note_refinement.py` |
 | 任务诊断/仅保存恢复 | `pages/HomePage/components/NoteDiagnosticsPanel.tsx`、`services/noteDiagnostics.ts` | `services/note_diagnostics.py`、`note_storage.py`、`routers/note.py` |
-| 全文查找/定位 | `pages/HomePage/components/LibrarySearch.tsx`、`store/librarySearchStore.ts`、`utils/searchLocation.ts` | `routers/library_search.py`、`services/library_search.py` |
+| 全文查找/定位 | `pages/HomePage/components/LibrarySearch.tsx`、`components/CommandPalette.tsx`、`store/librarySearchStore.ts`、`utils/librarySearchNavigation.ts`、`utils/openNoteSource.ts`、`utils/searchLocation.ts` | `routers/library_search.py`、`services/library_search.py` |
 | 阅读布局/目录/位置 | `pages/HomePage/components/ReaderPane.tsx`、`MarkdownViewer.tsx`、`ReadingChatLayout.tsx`、`ReadingOutline.tsx`、`utils/prepareReadingRestore.ts` | `services/note_storage.py`（版本读取） |
 | 阅读聊天/图片/恢复 | `pages/HomePage/components/ChatPanel.tsx`、`store/readingAssistantStore.ts`、`utils/readingRecovery.ts`、`readingAttachments.ts`、`noteImageAttachment.ts` | `routers/chat.py`、`services/chat_service.py`、`reading_stream.py`、`protocol_clients.py` |
 | 流式事件/工作过程 | `services/chatStream.ts`、`utils/eventStream.ts`、`components/WorkProgress.tsx` | `services/reading_stream.py`、`organizer.py`、`organizer_sessions.py` |
 | 资料库问答/计划执行 | `pages/OrganizerPage/`、`store/organizerStore.ts`、`services/organizer.ts` | `routers/organizer.py`、`services/organizer.py`、`organizer_sessions.py`、`chat_tools.py` |
-| 模型协议/视觉检测 | `components/ModelCapabilitiesPanel.tsx`、`ReadingVisionStatus.tsx`、`hooks/useModelCapabilities.ts`、`services/providerProtocol.ts` | `services/model_capabilities.py`、`protocol_clients.py`、`gemini_client.py`、`routers/model_capabilities.py` |
+| 模型协议/视觉检测 | `components/Form/modelForm/`、`store/providerStore/index.ts`、`utils/providerRecovery.ts`、`components/ModelCapabilitiesPanel.tsx`、`ReadingVisionStatus.tsx`、`hooks/useModelCapabilities.ts`、`services/providerProtocol.ts` | `services/provider.py`、`services/model_capabilities.py`、`protocol_clients.py`、`gemini_client.py`、`routers/model_capabilities.py` |
 | 原生/外部联网 | `components/WebSearchSettings.tsx`、`AssistantChatSettings.tsx`、`hooks/useModelWebSearchSettings.ts`、`store/modelWebSearchStore.ts` | `services/native_search.py`、`web_search.py`、`search_tool.py`、`web_page.py`、`tavily_usage.py` |
 | 上下文预算/压缩 | `components/ModelContextSettings.tsx`、`hooks/useModelContext.ts`、`services/modelContext.ts` | `services/model_context.py`、`context_compaction.py` |
 | 标题栏/后端入口 | `components/DesktopChrome.tsx`、`components/BackendHealth/BackendStatusButton.tsx`、对应CSS | 桌面壳 `src-tauri/src/` 与健康接口；纯布局变更不需要启动正式后端 |
@@ -48,9 +48,9 @@
 | --- | --- | --- |
 | 受理/轮询/进度 | `check-note-generation.mjs`、`check-generation-polling.mjs`、`check-generation-options.mjs` | `test_note_admission_isolated.py`、`test_note_pipeline_isolated.py`、`test_generation_observability.py` |
 | 保存/诊断 | `check-desktop-experience-browser.mjs` | `test_note_save_recovery.py`、`test_note_diagnostics.py`、`test_note_diagnostics_routes.py` |
-| 查找/阅读 | `check-desktop-experience-browser.mjs`、`check-reading-position.mjs`、`check-reading-outline.mjs` | `test_direct_library_search.py`、`test_library_search.py` |
+| 查找/阅读 | `check-library-navigation.mjs`、`check-desktop-experience-browser.mjs`、`check-reading-position.mjs`、`check-reading-outline.mjs` | `test_direct_library_search.py`、`test_library_search.py` |
 | 图片/分栏/恢复 | `check-note-image-attachment.mjs`、`check-reading-chat-layout.mjs`、`check-reading-recovery.mjs`、`check-reading-recovery-browser.mjs` | `test_reading_protocols.py`、`test_reading_stream.py` |
-| 能力/模型 | `check-capability-submission-browser.mjs` | `test_model_capabilities.py`、`test_native_search_protocols.py`、`test_protocol_response_validation.py` |
+| 能力/模型 | `check-provider-key-recovery.mjs`、`check-capability-submission-browser.mjs` | `test_roadmap_phase1_batch2.py`、`test_model_capabilities.py`、`test_native_search_protocols.py`、`test_protocol_response_validation.py` |
 | 工作过程 | `check-work-progress.mjs`、`check-work-progress-browser.mjs`、`check-chat-stream.mjs` | `test_visible_tool_rounds.py`、`test_organizer_work_log.py` |
 | 联网/网页 | `check-automatic-search-browser.mjs`、`check-model-search-browser.mjs`、`check-tavily-usage-browser.mjs` | `test_automatic_search.py`、`test_search_policy.py`、`test_web_page_paging.py`、`test_official_deepseek_search.py` |
 | 上下文/整理 | `check-context-presets-browser.mjs`、`check-organizer-session.mjs` | `test_model_context.py`、`test_organizer_sessions.py`、`test_organizer_retention.py` |

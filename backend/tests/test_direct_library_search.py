@@ -179,6 +179,103 @@ class DirectLibrarySearchTests(unittest.TestCase):
         self.assertEqual([r['note_id'] for r in pages], [f'n{i:03}' for i in range(37)])
         self.assertEqual(search.search_notes('重复关键词', offset=999)['returned'], 0)
 
+    def test_relevance_ranking_exact_title_then_title_terms_then_body_and_preserves_body_locator(self):
+        # Deliberately choose note_ids whose alphabetical order is the exact inverse of relevance.
+        self.note('a_body_only_1', '# 杂记\n这篇正文提到了 Python Asyncio 实战', title='无关笔记一')
+        self.note('b_body_only_2', '# 总结\n另一个提及 Python 和 Asyncio 的正文', title='无关笔记二')
+        self.note('c_title_only_terms', '# 概述\n正文里没有英文词', title='深入 Python Asyncio 并发指南')
+        self.note('d_title_and_body', '# 实践章节\n😀 这里展示 Python Asyncio 核心写法', title='Python Asyncio 工程实践')
+        self.note('e_exact_title_only', '# 简介\n正文只有中文描述', title='Python Asyncio')
+        self.note('z_exact_title_and_body', '# 原理\n😀 完整讲解 Python Asyncio 调度器', title='  python   asyncio  ')
+
+        page1 = search.search_notes('Python Asyncio', offset=0, limit=3)
+        page2 = search.search_notes('Python Asyncio', offset=3, limit=3)
+        combined = page1['results'] + page2['results']
+
+        self.assertEqual(page1['total'], 6)
+        self.assertTrue(page1['has_more'])
+        self.assertEqual(page1['next_offset'], 3)
+        self.assertFalse(page2['has_more'])
+        self.assertEqual(
+            [r['note_id'] for r in combined],
+            [
+                'e_exact_title_only',      # tier 0 (exact normalized title), id 'e' < 'z'
+                'z_exact_title_and_body',  # tier 0 (exact normalized title + body match)
+                'c_title_only_terms',      # tier 1 (all terms in title, title-only)
+                'd_title_and_body',        # tier 1 (all terms in title + body match)
+                'a_body_only_1',           # tier 2 (body only), id 'a' < 'b'
+                'b_body_only_2',           # tier 2 (body only)
+            ],
+        )
+
+        # Dual match (title + body) MUST rank by title tier while preserving body excerpt, section, and UTF-16 locator.
+        exact_dual = combined[1]
+        self.assertEqual(exact_dual['match_kind'], 'body')
+        self.assertEqual(exact_dual['section_title'], '原理')
+        self.assertEqual(exact_dual['version_id'], 'v1')
+        self.assertIn('调度器', exact_dual['excerpt'])
+        body_z = '# 原理\n😀 完整讲解 Python Asyncio 调度器'
+        utf16_z = body_z.encode('utf-16-le')
+        self.assertEqual(
+            utf16_z[exact_dual['match_start_utf16'] * 2:exact_dual['match_end_utf16'] * 2].decode('utf-16-le'),
+            exact_dual['match_text'],
+        )
+
+        partial_dual = combined[3]
+        self.assertEqual(partial_dual['match_kind'], 'body')
+        self.assertEqual(partial_dual['section_title'], '实践章节')
+        self.assertIn('核心写法', partial_dual['excerpt'])
+
+        # Title-only match keeps match_kind='title'.
+        self.assertEqual(combined[0]['match_kind'], 'title')
+        self.assertEqual(combined[2]['match_kind'], 'title')
+
+    def test_long_title_exact_ranking_reversed_terms_and_empty_versions_title_hit(self):
+        # 300-char exact title vs 340-char prefix title (alphabetically smaller note_id)
+        prefix_300 = 'A' * 290 + ' Exact300X'
+        self.assertEqual(len(prefix_300), 300)
+        longer_340 = prefix_300 + ' TailSegmentBeyond300CharsMarker12345678'
+        self.assertEqual(len(longer_340), 340)
+        self.note('a_long_prefix', '# 杂记\n无关正文', title=longer_340)
+        self.note('z_exact_300', '# 杂记\n无关正文', title=prefix_300)
+
+        res_300 = search.search_notes(prefix_300)
+        self.assertEqual([r['note_id'] for r in res_300['results']], ['z_exact_300', 'a_long_prefix'])
+        self.assertEqual(len(res_300['results'][1]['title']), 300)
+
+        # Full 340-char title query (>300 chars, <=500 chars) must still match the untruncated title.
+        res_340 = search.search_notes(longer_340)
+        self.assertEqual([r['note_id'] for r in res_340['results']], ['a_long_prefix'])
+        self.assertEqual(res_340['results'][0]['match_kind'], 'title')
+
+        # Reversed non-adjacent title terms rank in tier 1 ahead of body-only tier 2.
+        self.note('a_body_only', '# 章节\n正文同时出现 任务组 与 异步', title='日常记录')
+        self.note('z_title_reordered', '# 章节\n正文无关', title='异步 并发 调度 任务组 实战')
+        reordered = search.search_notes('任务组 异步')
+        self.assertEqual([r['note_id'] for r in reordered['results']], ['z_title_reordered', 'a_body_only'])
+
+        # Empty markdown version list ([]) must report empty version_id rather than fake 'legacy'.
+        empty_dir = self.root / '空版本笔记__empty_ver'
+        (empty_dir / '_meta').mkdir(parents=True)
+        (empty_dir / 'versions').mkdir()
+        (empty_dir / '_meta' / 'manifest.json').write_text(
+            json.dumps({
+                'schema_version': 2,
+                'task': {
+                    'id': 'empty_ver',
+                    'status': 'FAILED',
+                    'markdown': [],
+                    'audioMeta': {'title': '无版本失败笔记检索标题'},
+                },
+            }),
+            encoding='utf-8',
+        )
+        empty_hit = search.search_notes('无版本失败笔记检索标题')
+        self.assertEqual(len(empty_hit['results']), 1)
+        self.assertEqual(empty_hit['results'][0]['note_id'], 'empty_ver')
+        self.assertEqual(empty_hit['results'][0]['match_kind'], 'title')
+        self.assertEqual(empty_hit['results'][0]['version_id'], '')
+
     def test_http_contract_validation_and_worker_route(self):
         self.note('a', '查找')
         app = FastAPI()

@@ -107,4 +107,64 @@ request.post = (async (_path: string, body: any) => ({ task_id: body.task_id }))
 await store.getState().retryTask('saved', { provider_id: 'p', model_name: 'm', request_id: 'after-cancel' })
 assert.equal(store.getState().tasks[0].cancelled, false, 'new retry clears stale cancelled flag')
 assert.equal(store.getState().tasks[0].status, 'PENDING')
-console.log('generation store: versions preserved / progress refresh / retry errors propagate / single submission / fresh ID / cancelled reset passed')
+
+// syncNotes skips POST /notes/import when server already has all local task IDs,
+// and only uploads truly missing legacy-local tasks.
+const importPayloads: any[] = []
+const existingTask = store.getState().tasks[0]
+request.get = (async () => [existingTask]) as typeof request.get
+request.post = (async (path: string, body: any) => {
+  if (path === '/notes/import') importPayloads.push(body)
+  return []
+}) as typeof request.post
+await store.getState().syncNotes()
+assert.equal(importPayloads.length, 0, 'syncNotes must not re-upload tasks already present on server')
+
+store.getState().addPendingTask('legacy-only', 'bilibili', { provider_id: 'p', model_name: 'm', request_id: 'legacy-req' })
+const legacyTask = store.getState().tasks.find(t => t.id === 'legacy-only')!
+let listCalls = 0
+request.get = (async () => {
+  listCalls++
+  return listCalls === 1 ? [existingTask] : [existingTask, legacyTask]
+}) as typeof request.get
+await store.getState().syncNotes()
+assert.equal(importPayloads.length, 1, 'syncNotes uploads only tasks missing on server')
+assert.deepEqual(importPayloads[0].tasks.map((t: any) => t.id), ['legacy-only'])
+
+// Concurrent syncNotes calls share one in-flight request, then reset for subsequent syncs.
+let concurrentLists = 0
+let releaseList!: (value: any) => void
+request.get = (async () => {
+  concurrentLists++
+  return new Promise(resolve => { releaseList = resolve })
+}) as typeof request.get
+const p1 = store.getState().syncNotes()
+const p2 = store.getState().syncNotes()
+assert.equal(concurrentLists, 1, 'concurrent syncNotes calls deduplicate into a single list request')
+releaseList([existingTask, legacyTask])
+await Promise.all([p1, p2])
+request.get = (async () => { concurrentLists++; return [existingTask, legacyTask] }) as typeof request.get
+await store.getState().syncNotes()
+assert.equal(concurrentLists, 2, 'subsequent syncNotes runs normally after prior sync settles')
+
+// New in-flight PENDING task created while listNotes() is in flight survives stale remote snapshot,
+// while a pre-existing completed note deleted remotely is not resurrected.
+store.getState().addPendingTask('remote-deleted-old', 'bilibili', { provider_id: 'p', model_name: 'm', request_id: 'old-deleted-req' })
+store.getState().updateTaskContent('remote-deleted-old', { status: 'SUCCESS', markdown: 'deleted on server' })
+let releaseRaceList!: (value: any) => void
+let raceListCalls = 0
+request.get = (async () => {
+  raceListCalls++
+  if (raceListCalls === 1) return new Promise(resolve => { releaseRaceList = resolve })
+  return [existingTask, legacyTask]
+}) as typeof request.get
+const racingSync = store.getState().syncNotes()
+store.getState().addPendingTask('sync-new-pending', 'bilibili', { provider_id: 'p', model_name: 'm', request_id: 'fresh-pending-req' })
+store.getState().setCurrentTask('sync-new-pending')
+// Server snapshot does not contain either remote-deleted-old or the just-created sync-new-pending.
+releaseRaceList([existingTask, legacyTask])
+await racingSync
+assert.ok(store.getState().tasks.some(t => t.id === 'sync-new-pending'), 'in-flight task added during syncNotes must survive stale remote snapshot')
+assert.equal(store.getState().currentTaskId, 'sync-new-pending', 'currentTaskId pointing to newly added in-flight task must be preserved')
+assert.equal(store.getState().tasks.some(t => t.id === 'remote-deleted-old'), false, 'pre-existing note deleted on server must not be resurrected')
+console.log('generation store: versions preserved / progress refresh / retry errors propagate / single submission / fresh ID / cancelled reset / incremental sync / in-flight race passed')

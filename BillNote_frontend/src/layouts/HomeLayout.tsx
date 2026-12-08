@@ -1,4 +1,4 @@
-import { type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Layers, SlidersHorizontal } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
 import { resolveSidebarTransition, type SidebarSnapshot } from '@/utils/sidebarTransition'
@@ -243,7 +243,7 @@ export default function HomeLayout({ NoteForm, ConfigureForm, Preview, History, 
           >
             <div className="workspace-compose-inner">
               <div className="workspace-compose-heading"><h1>新建视频笔记</h1></div>
-              <div className="workspace-composer">{NoteForm}</div>
+              <div className="workspace-composer"><Suspense fallback={null}>{NoteForm}</Suspense></div>
             </div>
           </div>
           <div
@@ -255,7 +255,7 @@ export default function HomeLayout({ NoteForm, ConfigureForm, Preview, History, 
             {Preview}
           </div>
         </div>
-        {hasTask && <Dialog open={isHomeRoute && composing && !creating} onOpenChange={open => { if (!open) onRead() }}><DialogContent className="note-generation-window"><DialogHeader><DialogTitle>生成设置</DialogTitle><DialogDescription className="truncate">{title}</DialogDescription></DialogHeader><div className="note-generation-window-body">{ConfigureForm ?? NoteForm}</div></DialogContent></Dialog>}
+        {hasTask && <Dialog open={isHomeRoute && composing && !creating} onOpenChange={open => { if (!open) onRead() }}><DialogContent className="note-generation-window"><DialogHeader><DialogTitle>生成设置</DialogTitle><DialogDescription className="truncate">{title}</DialogDescription></DialogHeader><div className="note-generation-window-body"><Suspense fallback={null}>{ConfigureForm ?? NoteForm}</Suspense></div></DialogContent></Dialog>}
       </main>
       {isOrganizerRoute && (
         <main className="workspace-main workspace-route-enter">

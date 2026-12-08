@@ -588,11 +588,15 @@ def _direct_owned(folder):
 def _direct_body(folder, note_id, task, root_key):
     """Read just the current revision; stat invalidation also notices manual edits."""
     global _DIRECT_CACHE_BYTES
-    markdown = task.get('markdown') or ''
-    if isinstance(markdown, str):
-        version_id, content, signature = 'legacy', markdown, ('legacy', markdown)
-    elif isinstance(markdown, list):
-        current = markdown[0]
+    raw_markdown = task.get('markdown')
+    if raw_markdown is None:
+        version_id, content, signature = 'legacy', '', ('legacy', '')
+    elif isinstance(raw_markdown, str):
+        version_id, content, signature = 'legacy', raw_markdown, ('legacy', raw_markdown)
+    elif isinstance(raw_markdown, list):
+        if not raw_markdown:
+            return '', '', ''
+        current = raw_markdown[0]
         version_id = note_storage.valid_id(current['ver_id'])
         path = folder / 'versions' / (version_id + '.md')
         information = _direct_stat(path)
@@ -741,11 +745,12 @@ def search_notes(query, scope='all', folder_id=None, offset=0, limit=20):
     if scope == 'all' and folder_id is not None:
         raise ValueError('全库查找不支持指定文件夹')
     terms = list(dict.fromkeys(_normalize(term) for term in query.split()))
+    normalized_query = ' '.join(_normalize(query).split())
     folders = note_folders.list_folders()
     folder_names = {folder['id']: folder['name'] for folder in folders['folders']}
     if folder_id is not None and folder_id not in folder_names:
         raise FileNotFoundError('文件夹不存在，请刷新后重试')
-    root, candidates, warnings, results = note_storage.ROOT.resolve(), {}, [], []
+    root, candidates, warnings, ranked_results = note_storage.ROOT.resolve(), {}, [], []
     root_key = str(root)
     if root.exists():
         for folder in sorted(root.iterdir(), key=lambda path: path.name):
@@ -776,16 +781,26 @@ def search_notes(query, scope='all', folder_id=None, offset=0, limit=20):
                 raise ValueError('Mismatched note ID')
             version_id, body, normalized = _direct_body(folder, note_id, task, root_key)
             live_ids.add(note_id)
-            title = str((task.get('audioMeta') or {}).get('title') or note_id)[:300]
-            match = _direct_match(body, terms, normalized)
-            match_kind = 'body'
-            if match is None:
-                match = _direct_match(title, terms)
-                match_kind = 'title'
-            if match is None:
+            full_title = str((task.get('audioMeta') or {}).get('title') or note_id)
+            display_title = full_title[:300]
+            body_match = _direct_match(body, terms, normalized)
+            title_match = _direct_match(full_title, terms)
+            if body_match is None and title_match is None:
                 continue
+            if ' '.join(_normalize(full_title).split()) == normalized_query:
+                rank_tier = 0
+            elif title_match is not None:
+                rank_tier = 1
+            else:
+                rank_tier = 2
+            if body_match is not None:
+                match = body_match
+                match_kind = 'body'
+            else:
+                match = title_match
+                match_kind = 'title'
             start, end = match
-            matched_text = body if match_kind == 'body' else title
+            matched_text = body if match_kind == 'body' else full_title
             excerpt_start = max(0, start - 100)
             excerpt_end = min(len(matched_text), max(end + 100, excerpt_start + EXCERPT_SIZE))
             excerpt = matched_text[excerpt_start:excerpt_end]
@@ -801,7 +816,7 @@ def search_notes(query, scope='all', folder_id=None, offset=0, limit=20):
             effective_section_id = (structured_hit['section_id'] if structured_hit and structured_hit.get('section_id') else section['section_id'])
             effective_section_title = (structured_hit['section_title'] if structured_hit and structured_hit.get('section_title') else section['section_title'])
             assigned = folders['assignments'].get(note_id, note_folders.DEFAULT_ID)
-            note = {'id': note_id, 'title': title, 'archived': bool(task.get('archived_at')), 'folder_id': assigned}
+            note = {'id': note_id, 'title': display_title, 'archived': bool(task.get('archived_at')), 'folder_id': assigned}
             result = _source(note, version_id, {'section_id': effective_section_id,
                 'section_title': effective_section_title, 'text': excerpt})
             locator = {'version_id': version_id, 'section_id': effective_section_id,
@@ -818,7 +833,7 @@ def search_notes(query, scope='all', folder_id=None, offset=0, limit=20):
                 match_end_utf16=len(matched_text[:end].encode('utf-16-le')) // 2,
                 match_text=matched_text[start:end], source=_direct_source(task),
                 locator=locator)
-            results.append(result)
+            ranked_results.append((rank_tier, note_id, result))
         except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError):
             warnings.append({'note_id': note_id, 'code': 'unreadable_note',
                              'message': '此篇笔记不可读取，已跳过；原文件未修改'})
@@ -829,6 +844,8 @@ def search_notes(query, scope='all', folder_id=None, offset=0, limit=20):
         for key in list(_DIRECT_CACHE):
             if key[0] == prefix and (scope == 'all' or key[1] in candidates) and key[1] not in live_ids:
                 _DIRECT_CACHE_BYTES -= _DIRECT_CACHE.pop(key)[2]
+    ranked_results.sort(key=lambda item: (item[0], item[1]))
+    results = [item[2] for item in ranked_results]
     selected = results[offset:offset + limit]
     following = offset + len(selected)
     return {'query': query.strip(), 'scope': scope, 'folder_id': folder_id, 'results': selected,

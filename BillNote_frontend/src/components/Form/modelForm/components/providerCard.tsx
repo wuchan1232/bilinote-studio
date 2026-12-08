@@ -26,20 +26,17 @@ const ProviderCard = ({
 }: IProviderCardProps) => {
   const navigate = useNavigate()
   const updateProvider = useProviderStore(state => state.updateProvider)
-  const enabled = useProviderStore(state => state.provider.find(p => p.id === id)?.enabled)
+  const providerRecord = useProviderStore(state => state.provider.find(p => p.id === id))
 
-  const isChecked = enabled === 1
+  const isChecked = providerRecord?.enabled === 1
+  const keyDecryptionFailed = Boolean(providerRecord?.apiKeyDecryptionFailed)
   const [busy, setBusy] = useState(false)
 
   const handleToggle = async (checked: boolean) => {
-    const allProviders = useProviderStore.getState().provider
-    const provider = allProviders.find(p => p.id === id)
-    if (!provider) return
     setBusy(true)
-    try { await updateProvider({
-      ...provider,
-      enabled: checked ? 1 : 0,
-    }) } catch { /* Request layer reports the failure. */ }
+    try {
+      await updateProvider({ id, enabled: checked ? 1 : 0 })
+    } catch { /* Request layer reports the failure. */ }
     finally { setBusy(false) }
   }
 
@@ -49,6 +46,7 @@ const ProviderCard = ({
         <div className="api-provider-info-head">
           <strong>{providerName}</strong>
           {protocol && protocolLabels[protocol] && <span className="api-provider-protocol">{protocolLabels[protocol]}</span>}
+          {keyDecryptionFailed && <span className="api-provider-alert">需重填密钥</span>}
         </div>
         <span title={endpoint}>{endpoint || '未配置地址'}</span>
       </button>

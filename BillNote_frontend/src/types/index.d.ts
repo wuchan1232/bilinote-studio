@@ -4,6 +4,8 @@ export interface IProvider {
   logo: string
   type: string
   apiKey: string
+  apiKeyConfigured?: boolean
+  apiKeyDecryptionFailed?: boolean
   baseUrl: string
   enabled: number
   protocol?: 'openai-chat' | 'openai-responses' | 'anthropic' | 'gemini'

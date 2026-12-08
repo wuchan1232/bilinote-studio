@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ClipboardEvent, type CSSProperties } from 'react'
 import { useForm, useWatch, type FieldErrors } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -56,8 +56,9 @@ import {
   isSubtitleSourceName,
   LINK_PLATFORMS,
   looksLikeCollectionUrl,
+  normalizeSubmissionSource,
   PLATFORM_LABELS,
-  withScheme,
+  shouldBlockUrlEnterKey,
 } from '@/utils/sourceUrl'
 import './generation.css'
 
@@ -72,7 +73,8 @@ const schema = z.object({
 }).superRefine((data, ctx) => {
   if (!data.video_url.trim()) { ctx.addIssue({ code: 'custom', path: ['video_url'], message: data.platform === 'local' ? '请选择视频文件或填写本地路径' : '请先粘贴视频链接' }); return }
   if (data.platform !== 'local') {
-    try { const url = new URL(withScheme(data.video_url)); if (!['https:', 'http:'].includes(url.protocol) || !url.hostname.includes('.')) throw new Error() }
+    const normalized = normalizeSubmissionSource(data.video_url, data.platform)
+    try { const url = new URL(normalized.url); if (!['https:', 'http:'].includes(url.protocol) || !url.hostname.includes('.')) throw new Error() }
     catch { ctx.addIssue({ code: 'custom', path: ['video_url'], message: '请输入有效的视频链接' }) }
   }
 })
@@ -251,7 +253,14 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
     submitGuard.current = true
     setSubmitting(true); setNotice(''); setSubmittedAt(Date.now()); setNow(Date.now())
     const outputLanguage = useInterfaceStore.getState().outputLanguage || 'zh-CN'
-    const payload: GenerateNotePayload = { ...values, video_url: values.platform === 'local' ? values.video_url.trim() : withScheme(values.video_url),
+    const normalizedSource = normalizeSubmissionSource(values.video_url, values.platform)
+    if (normalizedSource.platform !== values.platform) {
+      form.setValue('platform', normalizedSource.platform)
+    }
+    if (values.platform !== 'local' && normalizedSource.url && normalizedSource.url !== values.video_url) {
+      form.setValue('video_url', normalizedSource.url)
+    }
+    const payload: GenerateNotePayload = { ...values, platform: normalizedSource.platform, video_url: normalizedSource.url,
       format: normalizeNoteFormats(values.format), link: true, screenshot: values.format.includes('screenshot'), provider_id: providerId,
       task_id: currentTask?.id || crypto.randomUUID(), request_id: crypto.randomUUID(), output_language: outputLanguage, generation_options: normalizeGenerationOptions(generationOptions) }
     if (creating) setPending(payload)
@@ -385,14 +394,9 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
     }
   }
 
-  const handleUrlInput = (raw: string, onChange: (value: string) => void) => {
-    if (platform === 'local') {
-      setExtractHint('')
-      onChange(raw)
-      return
-    }
+  const applyExtractedUrl = (raw: string, onChange: (value: string) => void, { autoResolve = true }: { autoResolve?: boolean } = {}) => {
     const { url, platform: detected, extracted } = extractShareInput(raw)
-    onChange(url)
+    if (url !== raw) onChange(url)
     setCollectionResolution(null)
     if (detected) form.setValue('platform', detected)
     if (extracted) {
@@ -400,7 +404,49 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
     } else {
       setExtractHint('')
     }
-    if (!editing && looksLikeCollectionUrl(url)) {
+    if (autoResolve && !editing && looksLikeCollectionUrl(url)) {
+      void triggerResolveCollection(url, { silentSingle: true })
+    }
+  }
+
+  const handleUrlInput = (raw: string, onChange: (value: string) => void) => {
+    // 逐字输入阶段绝不改写原始文本，避免 new URL / 去标点把未输入完的网址打乱
+    onChange(raw)
+    if (platform === 'local') {
+      setExtractHint('')
+      return
+    }
+    setCollectionResolution(null)
+    setExtractHint('')
+    const detected = extractShareInput(raw).platform
+    if (detected) form.setValue('platform', detected)
+  }
+
+  const handleUrlPaste = (event: ClipboardEvent<HTMLInputElement>, onChange: (value: string) => void) => {
+    if (platform === 'local') return
+    const pasted = event.clipboardData.getData('text')
+    if (!pasted) return
+    const input = event.currentTarget
+    const current = input.value || ''
+    const start = input.selectionStart ?? current.length
+    const end = input.selectionEnd ?? current.length
+    const nextRaw = current.slice(0, start) + pasted + current.slice(end)
+    const { url, extracted } = extractShareInput(nextRaw)
+    if (extracted || looksLikeCollectionUrl(url)) {
+      event.preventDefault()
+      onChange(nextRaw)
+      applyExtractedUrl(nextRaw, onChange)
+    }
+  }
+
+  const handleUrlBlur = (raw: string, onChange: (value: string) => void, onBlur: () => void) => {
+    onBlur()
+    if (platform === 'local' || !raw.trim()) return
+    const { url, platform: detected, extracted } = extractShareInput(raw)
+    if (detected) form.setValue('platform', detected)
+    if (extracted && url) {
+      applyExtractedUrl(raw, onChange, { autoResolve: !collectionResolution })
+    } else if (!editing && !collectionResolution && looksLikeCollectionUrl(url)) {
       void triggerResolveCollection(url, { silentSingle: true })
     }
   }
@@ -532,39 +578,50 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                               autoCapitalize="none"
                               spellCheck={false}
                               enterKeyHint="done"
-                              placeholder="粘贴视频、X、小宇宙播客或网页文章链接，自动识别来源…"
-                              onChange={event => handleUrlInput(event.target.value, field.onChange)}
-                            />
-                          </FormControl>
-                          {Boolean(field.value) && !locked && (
-                            <>
-                              {platforms.find(item => item.value === platform)?.supportsCollection !== false && (
-                                <button
-                                  type="button"
-                                  className="composer-collection-trigger"
-                                  disabled={resolvingCollection || batchSubmitting}
-                                  title="解析多 P 合集或播放列表"
-                                  onClick={() => void triggerResolveCollection(field.value || '')}
-                                >
-                                  {resolvingCollection ? (
-                                    <Loader2 size={12} className="generation-spin" aria-hidden="true" />
-                                  ) : (
-                                    <Layers size={12} strokeWidth={1.75} aria-hidden="true" />
-                                  )}
-                                  <span>{resolvingCollection ? '解析中…' : '解析合集'}</span>
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                className="composer-url-clear"
-                                aria-label="清空链接"
-                                title="清空链接"
-                                onClick={() => { field.onChange(''); setExtractHint(''); setCollectionResolution(null) }}
-                              >
-                                <X size={13} strokeWidth={1.75} aria-hidden="true" />
-                              </button>
-                            </>
-                          )}
+                               placeholder="粘贴视频、X、小宇宙播客或网页文章链接，自动识别来源…"
+                               onChange={event => handleUrlInput(event.target.value, field.onChange)}
+                               onPaste={event => handleUrlPaste(event, field.onChange)}
+                               onBlur={() => handleUrlBlur(field.value || '', field.onChange, field.onBlur)}
+                               onKeyDown={event => {
+                                 if (shouldBlockUrlEnterKey({
+                                   key: event.key,
+                                   isComposing: event.nativeEvent.isComposing,
+                                   keyCode: event.keyCode,
+                                 })) {
+                                   event.preventDefault()
+                                 }
+                               }}
+                             />
+                           </FormControl>
+                           {Boolean(field.value) && !locked && (
+                             <div className="composer-url-actions">
+                               {platforms.find(item => item.value === platform)?.supportsCollection !== false && (
+                                 <button
+                                   type="button"
+                                   className="composer-collection-trigger"
+                                   disabled={resolvingCollection || batchSubmitting}
+                                   title="解析多 P 合集或播放列表"
+                                   onClick={() => void triggerResolveCollection(field.value || '')}
+                                 >
+                                   {resolvingCollection ? (
+                                     <Loader2 size={12} className="generation-spin" aria-hidden="true" />
+                                   ) : (
+                                     <Layers size={12} strokeWidth={1.75} aria-hidden="true" />
+                                   )}
+                                   <span>{resolvingCollection ? '解析中…' : '解析合集'}</span>
+                                 </button>
+                               )}
+                               <button
+                                 type="button"
+                                 className="composer-url-clear"
+                                 aria-label="清空链接"
+                                 title="清空链接"
+                                 onClick={() => { field.onChange(''); setExtractHint(''); setCollectionResolution(null) }}
+                               >
+                                 <X size={13} strokeWidth={1.75} aria-hidden="true" />
+                               </button>
+                             </div>
+                           )}
                         </div>
                         {extractHint && <p className="composer-extract-hint" role="status"><Sparkles size={12} strokeWidth={1.7} aria-hidden="true" /><span>{extractHint}</span></p>}
                         <FormMessage />

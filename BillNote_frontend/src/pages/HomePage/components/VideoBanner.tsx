@@ -64,7 +64,7 @@ export default function VideoBanner({ audioMeta, videoUrl, modelName, styleLabel
 
   return (
     <div className="video-source-row" title={title || metaText}>
-      {showCover && <img src={coverUrl} alt="" referrerPolicy="no-referrer" className="h-5 w-8 shrink-0 rounded object-cover" />}
+      {showCover && <img src={coverUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" className="h-5 w-8 shrink-0 rounded object-cover" />}
       <span className="min-w-0 truncate">{metaText}</span>
       {hasExternalLink && (
         <a href={originalUrl} target="_blank" rel="noopener noreferrer" className="video-source-link">

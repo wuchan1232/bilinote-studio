@@ -26,3 +26,34 @@ const unknown = (await storage.getItem('test'))?.state.tasks[0] as any
 assert.equal(unknown.formData.request_id, 'accepted-no-response')
 assert.equal(unknown.submissionError, 'response lost')
 assert.equal(unknown.statusMessage, '正在核对')
+
+// Per-task sharding: editing one task or switching selection never rewrites unrelated notes.
+const other = { id: 'other', status: 'SUCCESS', markdown: [{ ver_id: 'other-v1', content: 'second note'.repeat(5000) }], attemptStartedAt: 2 }
+await storage.setItem('test', { state: { tasks: [task, other], currentTaskId: 'large' }, version: 0 })
+const beforeEdit = writes.length
+await storage.setItem('test', { state: { tasks: [{ ...task, status: 'SUCCESS' }, other], currentTaskId: 'large' }, version: 0 })
+assert.equal(writes.length, beforeEdit + 1)
+assert.deepEqual(writes[writes.length - 1].changed, ['task:large'], 'updating one note only writes that task shard')
+await storage.setItem('test', { state: { tasks: [{ ...task, status: 'SUCCESS' }, other], currentTaskId: 'other' }, version: 0 })
+assert.deepEqual(writes[writes.length - 1].changed, ['currentTaskId'], 'switching current note never rewrites any task shard')
+
+// Cold rehydration warms shard caches so immediate selection change remains single-field.
+const coldStorage = createTaskStorage<{ tasks: object[]; currentTaskId: string | null }>()
+const coldRestored = await coldStorage.getItem('test')
+assert.equal(coldRestored?.state.tasks.length, 2)
+assert.equal((coldRestored?.state.tasks[1] as any).id, 'other')
+await coldStorage.setItem('test', { state: { tasks: coldRestored!.state.tasks, currentTaskId: 'large' }, version: 0 })
+assert.deepEqual(writes[writes.length - 1].changed, ['currentTaskId'], 'hydrated storage keeps shard refs warm')
+
+// Legacy single-array `tasks` snapshot still hydrates cleanly and removes old `tasks` key on first sharded save.
+const { recordStorageDriver } = await import('./shims/record-storage-driver')
+await recordStorageDriver.commit('legacy-array', ['tasks', 'currentTaskId'], [['tasks', [other]], ['currentTaskId', 'other']], [], 0)
+const legacyStorage = createTaskStorage<{ tasks: object[]; currentTaskId: string | null }>()
+const legacyRestored = await legacyStorage.getItem('legacy-array')
+assert.equal((legacyRestored?.state.tasks[0] as any)?.id, 'other', 'legacy single-field tasks snapshot stays readable')
+await legacyStorage.setItem('legacy-array', { state: { tasks: [{ ...other, status: 'FAILED' }], currentTaskId: 'other' }, version: 0 })
+const migratedSnapshot = await recordStorageDriver.read('legacy-array')
+assert.equal('tasks' in migratedSnapshot.fields, false, 'first sharded save removes legacy whole-array tasks field')
+assert.deepEqual(migratedSnapshot.fields.taskOrder, ['other'])
+assert.equal((migratedSnapshot.fields['task:other'] as any)?.status, 'FAILED')
+console.log('generation storage: per-task shards / warm hydration / legacy array migration passed')

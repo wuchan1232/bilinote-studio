@@ -2,9 +2,15 @@
 
 ## 当前活跃预览
 
-- 当前无活跃开发预览（所有临时开发/验收预览服务均已精确停止并释放端口）。
+- 无活跃开发预览。
 
 ## 已停止历史预览
+
+- **`127.0.0.1:21494/`**（`task-154`，PID `39364`，隔离前端，直连 `http://127.0.0.1:19494/api`，`VITE_APP_VERSION=0.6.2`、`VITE_BILINOTE_EDITION=full`、`VITE_BILINOTE_DISTRIBUTION=installer`）与 **`127.0.0.1:19494`**（`task-179`，PID `38416`，隔离后端，临时数据目录 `.BiliNote-dev\fe-perf-preview`）：两阶段前端工程化优化、5 项 UI/交互修复与 `dot` 3 轮交叉审查签收（`bilinote-studio-dot-review-20261208072912-ee3d`）完成后，已于 2026-12-08 核实无在途任务并按任务 ID 精确停止，确认 `19494`/`21494` 端口释放且临时目录 `.BiliNote-dev\fe-perf-preview` 已清理，不再可访问。
+
+- **`127.0.0.1:21493/`**（`task-730`，PID `37280`，隔离前端，直连 `http://127.0.0.1:19493/api`，`VITE_APP_VERSION=0.6.2`）与 **`127.0.0.1:19493`**（`task-729`，PID `39812`，隔离后端，临时数据目录 `.BiliNote-dev\v062-user-preview`）：`0.6.2` 用户体验预览结束后，已于 2026-12-07 精确停止并确认 `19493`/`21493` 监听端口释放及临时目录清理，不再可访问。
+
+- **`127.0.0.1:21492/`**（`task-298`，隔离前端，直连 `http://127.0.0.1:19492/api`，`VITE_APP_VERSION=0.6.2`、`VITE_BILINOTE_EDITION=full`、`VITE_BILINOTE_DISTRIBUTION=installer`）与 **`127.0.0.1:19492`**（`task-297` / `task-329` / `task-339` / `task-367` / `task-391` / `task-421`，隔离后端，临时数据目录 `.BiliNote-dev\v062-validation`）：`0.6.2` 隔离环境端到端验收（DPAPI 跨机密文故障注入与真 Key 恢复、双入口相关性排序/去重/键盘与 IME 保护、本地公开文档真实 LLM 生成与重启持久化验真）完成后，已于 2026-12-07 确认队列 `active_count: 0`、SQLite `PRAGMA integrity_check == "ok"` 并按精确任务 ID 停止释放，复核 `19492`/`21492` 端口空闲且临时数据目录 `.BiliNote-dev\v062-validation` 已清理，不再可访问；脱敏验收证据见 `docs/releases/0.6.2-validation.md`。
 
 - **`127.0.0.1:21489/`**（`task-882`，PID `29784`，隔离前端，直连 `http://127.0.0.1:19489/api`，`VITE_APP_VERSION=0.6.0`、`VITE_BILINOTE_DISTRIBUTION=installer`）与 **`127.0.0.1:19489`**（`task-881`，PID `8780`，隔离后端，临时数据目录 `.BiliNote-dev\v060-user-preview`）：`0.6.0` 用户人工体验与 5 批 UI 工艺精修完成后，已于 2026-12-04 确认 `active_count: 0` 并按精确任务 ID 停止释放，核实 `19489`/`21489` 端口空闲且临时预览目录已清理，不再可访问。
 
@@ -34,9 +40,14 @@
 
 ## 正式安装环境
 
-- **正式安装**：`E:\AI-Tools\BiliNote` 当前运行 **`0.6.0`**（已于 2026-12-04 经用户明确授权通过 `.BiliNote-dev\local-release-0.6.0\deploy_helper.py` 原子实装完整 `0.6.0` 桌面端与后端：桌面端 `app.exe` / `BiliNoteStudio.exe` `14,558,208` 字节，SHA256 `73e6d7e525a17bb7005eb7c6fa818917fb80237c5ad272135696ced0daf88389`；后端 `BiliNoteBackend.exe` / `BiliNoteStudioBackend.exe` `33,869,801` 字节，SHA256 `e42f02b38208f4df16bf7f5cbe536ead86d7aaa66f57c313ccca213423a14ea9`，TOC 159 模块 100% 源自本仓且含 `app.services.video_search` 与 `pypdf 7.1.1`；默认 `127.0.0.1:8483`，双启动器零变动；已通过 `cua-driver` `launch_app` 在主桌面 `WinSta0\Default` 拉起 `Start-BiliNote-Studio.cmd`，主窗口 `BiliNote Studio` 与单实例 IPC 窗均可见）。已完成启动后全量验真：`GET /api/sys_health`（`backend/ffmpeg/db` 全部 `ok`）、`_internal/build-info.json` 与 `GET /api/system/check-update` 均为 `"0.6.0"`、全部 9 篇既有笔记与 8 个整理会话状态 100% 一致、1,357/1,357 受保护文件 SHA256 零变动、SQLite `PRAGMA integrity_check` 为 `ok`。
+- **当前正式安装**：`E:\AI-Tools\BiliNote` 当前运行 **`0.6.2`**（已于 2026-12-07 经用户明确授权通过 `.BiliNote-dev\local-release-0.6.2\deploy_helper.py` 原子热更新实装：桌面端 `app.exe` / `BiliNoteStudio.exe` `14,556,672` 字节，SHA-256 `549b2ccbc1b309131d8e44eeb3698556097fb225563bcb65cdb42f020a578163`；后端 `BiliNoteBackend.exe` / `BiliNoteStudioBackend.exe` `33,876,476` 字节，SHA-256 `bfaea5a0f08f86b79a09eccb9c75807179ea7df82cb1f1205327bdc10130ea2f`，TOC 159/159 模块源自本仓且 `pypdf_bundled: true`；默认 `127.0.0.1:8483`，启用 `X-Studio-Token` 会话鉴权与 SQLite `WAL`；已通过 `cua-driver` 在主桌面后台拉起 `Start-BiliNote-Studio.cmd`，PID `38332`，全量启动验真 `success: true`，详见 [0.6.2 验收记录](releases/0.6.2-validation.md)）。**按用户要求本次仅本地热更新，未推送 GitHub、未构建公开安装包。**
+- **历史正式实装归档**：
+  - `0.6.1`（2026-12-06 经用户明确授权无损原子实装：桌面端 `14,552,064` 字节，SHA-256 `f526098c390df02d73f2118e65eadc08e20b7c93c12719e5f6a8bbf3c0e09776`；后端 `33,875,982` 字节，SHA-256 `50aa6b1d5b85fab8ec0f66f7f11852608b5c1931883c6229377417bf0acdbd1e`；完整细目见 [0.6.1 验收记录](releases/0.6.1-validation.md)；后已热更新至 `0.6.2`）。
+  - `0.6.0`（2026-12-04 经用户明确授权通过 `.BiliNote-dev\local-release-0.6.0\deploy_helper.py` 原子实装：桌面端 `app.exe` / `BiliNoteStudio.exe` `14,558,208` 字节，SHA256 `73e6d7e525a17bb7005eb7c6fa818917fb80237c5ad272135696ced0daf88389`；后端 `BiliNoteBackend.exe` / `BiliNoteStudioBackend.exe` `33,869,801` 字节，SHA256 `e42f02b38208f4df16bf7f5cbe536ead86d7aaa66f57c313ccca213423a14ea9`，TOC 159 模块 100% 源自本仓且含 `app.services.video_search` 与 `pypdf 7.1.1`；后已升级至 `0.6.1`）。
 - **回滚备份**：
-  - 本次 `0.4.2 → 0.6.0` 全量实装备份与一键回滚脚本：`e:\agy work\bilinote studio\.BiliNote-dev\local-release-0.6.0\backup`（及 `Rollback.ps1`）。
+  - 最新 `0.6.1 → 0.6.2` 全量实装备份与一键回滚脚本：`e:\agy work\bilinote studio\.BiliNote-dev\local-release-0.6.2\backup`（及 `Rollback.ps1`）。
+  - 历史 `0.6.0 → 0.6.1` 全量实装备份与一键回滚脚本：`e:\agy work\bilinote studio\.BiliNote-dev\local-release-0.6.1\backup`（及 `Rollback.ps1`）。
+  - 历史 `0.4.2 → 0.6.0` 全量实装备份与一键回滚脚本：`e:\agy work\bilinote studio\.BiliNote-dev\local-release-0.6.0\backup`（及 `Rollback.ps1`）。
   - 历史 `0.4.2` 前端性能优化（T1~T6）桌面端备份与一键回滚脚本：`e:\agy work\bilinote studio\.BiliNote-dev\local-release-0.4.2-fe-perf\backup`（及 `Rollback.ps1`）。
   - 历史 `0.4.1 → 0.4.2` 全量实装备份与一键回滚脚本：`e:\agy work\bilinote studio\.BiliNote-dev\local-release-0.4.2\backup`（及 `Rollback.ps1`、`note-repair-backup/`）。
   - 历史 `0.4.0 → 0.4.1` 与 `0.3.0 → 0.4.0` 实装备份留存：`e:\agy work\bilinote studio\.BiliNote-dev\local-release-0.4.1\backup` 与 `.BiliNote-dev\local-release-0.4.0\backup`。

@@ -131,6 +131,36 @@ export const extractShareInput = (raw: string): { url: string; platform: string 
   return { url: trimmed, platform: inferPlatform(trimmed), extracted: false }
 }
 
+/**
+ * 校验与提交共用的统一来源规范化：
+ * 保留本地路径语义；非本地来源即使未触发 blur 也能先提取分享文案 / 裸 BV 号再补全协议。
+ */
+export const normalizeSubmissionSource = (
+  raw: string,
+  platform: string,
+): { url: string; platform: string; extracted: boolean } => {
+  const trimmed = raw.trim()
+  if (platform === 'local') {
+    return { url: trimmed, platform: 'local', extracted: false }
+  }
+  if (!trimmed) {
+    return { url: '', platform, extracted: false }
+  }
+  const { url: extractedUrl, platform: detected, extracted } = extractShareInput(trimmed)
+  const normalizedUrl = extractedUrl ? withScheme(extractedUrl) : ''
+  return {
+    url: normalizedUrl,
+    platform: detected || platform,
+    extracted: extracted || normalizedUrl !== trimmed,
+  }
+}
+
+export const shouldBlockUrlEnterKey = (event: {
+  key: string
+  isComposing?: boolean
+  keyCode?: number
+}): boolean => event.key === 'Enter' && (Boolean(event.isComposing) || event.keyCode === 229)
+
 export const isSubtitleSourceName = (value: string): boolean => /\.(srt|vtt)(?:[?#].*)?$/i.test(value.trim())
 
 export const isDocumentSourceName = (value: string): boolean => /\.(pdf|md|markdown|txt)(?:[?#].*)?$/i.test(value.trim())

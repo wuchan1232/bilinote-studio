@@ -1,7 +1,15 @@
 import { create } from 'zustand'
 import type { IProvider } from '@/types'
 import { addProvider, deleteProviderById, getProviderById, getProviderList, updateProviderById } from '@/services/model'
-import { useProviderProtocolStore, type ProviderProtocol } from '@/store/providerProtocolStore'
+import { useProviderProtocolStore } from '@/store/providerProtocolStore'
+import {
+  assertMatchingProviderRecord,
+  buildProviderUpdatePayload,
+  mergeProvidersPreservingRecovery,
+  normalizeRawProvider,
+  type ProviderUpdatePatch,
+  type RawProviderPayload,
+} from '@/utils/providerRecovery'
 
 interface ProviderStore {
   provider: IProvider[]
@@ -10,25 +18,12 @@ interface ProviderStore {
   getProviderById: (id: string | number) => IProvider | undefined
   getProviderList: () => IProvider[]
   fetchProviderList: () => Promise<void>
-  loadProviderById: (id: string) => Promise<IProvider>
+  loadProviderById: (id: string, options?: { syncProtocol?: boolean; requireMatchingId?: boolean }) => Promise<IProvider>
   addNewProvider: (provider: Partial<IProvider>) => Promise<string>
-  updateProvider: (provider: Partial<IProvider> & { id: string }) => Promise<void>
+  updateProvider: (provider: ProviderUpdatePatch, options?: { skipListRefresh?: boolean }) => Promise<void>
   deleteProvider: (id: string) => Promise<void>
 }
-interface RawProvider { id: string; name: string; logo: string; api_key: string; base_url: string; type: string; enabled: number; protocol?: ProviderProtocol }
-const validProtocols = new Set<ProviderProtocol>(['openai-chat', 'openai-responses', 'anthropic', 'gemini'])
-const normalizeProtocol = (value?: string): ProviderProtocol | undefined =>
-  value && validProtocols.has(value as ProviderProtocol) ? (value as ProviderProtocol) : undefined
-const normalize = (item: RawProvider): IProvider => ({
-  id: String(item.id),
-  name: item.name,
-  logo: item.logo,
-  apiKey: item.api_key,
-  baseUrl: item.base_url,
-  type: item.type,
-  enabled: item.enabled,
-  protocol: normalizeProtocol(item.protocol),
-})
+
 const syncProtocols = (items: IProvider[]) => {
   const setProtocol = useProviderProtocolStore.getState().setProtocol
   for (const item of items) {
@@ -43,14 +38,19 @@ export const useProviderStore = create<ProviderStore>((set, get) => ({
   getProviderById: id => get().provider.find(provider => String(provider.id) === String(id)),
   getProviderList: () => get().provider,
   fetchProviderList: async () => {
-    const list = await getProviderList() as unknown as RawProvider[]
-    const normalized = list.map(normalize)
+    const list = await getProviderList() as unknown as RawProviderPayload[]
+    const normalized = list.map(normalizeRawProvider)
     syncProtocols(normalized)
-    set({ provider: normalized })
+    set(state => ({ provider: mergeProvidersPreservingRecovery(state.provider, normalized) }))
   },
-  loadProviderById: async id => {
-    const item = normalize(await getProviderById(id) as unknown as RawProvider)
-    if (item.protocol) useProviderProtocolStore.getState().setProtocol(item.id, item.protocol)
+  loadProviderById: async (id, options) => {
+    const item = normalizeRawProvider(await getProviderById(id) as unknown as RawProviderPayload)
+    if (options?.requireMatchingId) {
+      assertMatchingProviderRecord(id, item)
+    }
+    if (options?.syncProtocol !== false && item.protocol && String(item.id) === String(id)) {
+      useProviderProtocolStore.getState().setProtocol(item.id, item.protocol)
+    }
     return item
   },
   addNewProvider: async provider => {
@@ -65,15 +65,11 @@ export const useProviderStore = create<ProviderStore>((set, get) => ({
     if (!id) throw new Error('服务商已保存，但返回的标识为空，请刷新列表。')
     return String(id)
   },
-  updateProvider: async provider => {
-    const merged = { ...get().getProviderById(provider.id), ...provider }
-    await updateProviderById({
-      ...merged,
-      api_key: merged.apiKey,
-      base_url: merged.baseUrl,
-      protocol: merged.protocol,
-    })
-    await get().fetchProviderList()
+  updateProvider: async (provider, options) => {
+    await updateProviderById(buildProviderUpdatePayload(provider))
+    if (!options?.skipListRefresh) {
+      await get().fetchProviderList()
+    }
   },
   deleteProvider: async id => {
     await deleteProviderById(id)

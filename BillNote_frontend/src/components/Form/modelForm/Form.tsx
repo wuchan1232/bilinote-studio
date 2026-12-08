@@ -20,6 +20,16 @@ import { Button } from '@/components/ui/button'
 import ChoiceSelect from '@/components/ChoiceSelect'
 import { isTranscriptionModel } from '@/utils/modelCapabilities'
 import { classifyProvider, newProviderEnabled, providerPresets, resolveProviderProtocol, selectProviderPreset } from '@/utils/providerProfiles'
+import {
+  applyProviderFieldDraft,
+  buildProviderEditPatch,
+  isProviderOnlineActionsBlocked,
+  resolveProviderDecryptionFailedOnLoad,
+  saveProviderWithReadbackVerification,
+  updateProviderFieldDraft,
+  type ProviderFieldDraft,
+  type ProviderFormSnapshot,
+} from '@/utils/providerRecovery'
 import { providerProtocolOptions, useProviderProtocolStore, type ProviderProtocol } from '@/store/providerProtocolStore'
 import { modelDisplayName } from '@/utils/modelDisplay'
 import './api-settings.css'
@@ -30,8 +40,9 @@ type ModelRowDraft = { model_name: string; display_name: string }
 type PingState = 'idle' | 'testing' | 'ok' | 'err'
 
 const emptyDraft = (): Draft => ({ name: '', apiKey: '', baseUrl: '', type: 'custom' })
-// Unsaved credentials exist only in memory and never in browser persistence.
-const drafts = new Map<string, Draft>()
+const emptySnapshot = (): ProviderFormSnapshot => ({ ...emptyDraft(), protocol: 'openai-chat' })
+// Unsaved per-field edits exist only in memory and never in browser persistence.
+const drafts = new Map<string, ProviderFieldDraft>()
 
 const protocolChoiceLabels: Record<ProviderProtocol, string> = {
   'openai-chat': 'OpenAI Chat Completions',
@@ -44,7 +55,13 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
   const { id } = useParams()
   const navigate = useNavigate()
   const key = isCreate ? 'new' : id || 'none'
-  const [draft, setDraft] = useState<Draft>(drafts.get(key) || emptyDraft())
+  const initialDraftSnapshot = applyProviderFieldDraft(emptySnapshot(), drafts.get(key))
+  const [draft, setDraft] = useState<Draft>({
+    name: initialDraftSnapshot.name,
+    apiKey: initialDraftSnapshot.apiKey,
+    baseUrl: initialDraftSnapshot.baseUrl,
+    type: initialDraftSnapshot.type,
+  })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -64,10 +81,12 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false)
   const [presetId, setPresetId] = useState('')
   const [protocol, setProtocol] = useState<ProviderProtocol>('openai-chat')
-  const [savedProtocol, setSavedProtocol] = useState<ProviderProtocol>('openai-chat')
+  const [savedSnapshot, setSavedSnapshot] = useState<ProviderFormSnapshot | null>(null)
+  const [keyDecryptionFailed, setKeyDecryptionFailed] = useState(false)
 
   const setProtocolPreference = useProviderProtocolStore(state => state.setProtocol)
   const loadProviderById = useProviderStore(state => state.loadProviderById)
+  const fetchProviderList = useProviderStore(state => state.fetchProviderList)
   const addNewProvider = useProviderStore(state => state.addNewProvider)
   const updateProvider = useProviderStore(state => state.updateProvider)
   const deleteProvider = useProviderStore(state => state.deleteProvider)
@@ -95,17 +114,30 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
     let active = true
     setLoading(true); setError(false); setSaved(false); setPresetId('')
     setRemoteOptions([]); setRemotePicked([]); setRemoteFilter(''); setSelectedModelIds([]); setPingStates({})
+    setSavedSnapshot(null); setKeyDecryptionFailed(false)
     const load = async () => {
       try {
-        const provider = !isCreate && id ? await loadProviderById(id) : null
+        const provider = !isCreate && id ? await loadProviderById(id, { requireMatchingId: true }) : null
         const enabled = !isCreate && id ? await fetchEnableModelById(id) as unknown as EnabledModel[] : []
         if (!active) return
-        const nextDraft = drafts.get(key) || (provider ? { name: provider.name, apiKey: provider.apiKey, baseUrl: provider.baseUrl, type: provider.type } : emptyDraft())
-        const resolvedProto = provider?.protocol
-          || resolveProviderProtocol(nextDraft.baseUrl, id ? useProviderProtocolStore.getState().protocols[id] : undefined)
-        setDraft(nextDraft)
-        setProtocol(resolvedProto)
-        setSavedProtocol(resolvedProto)
+        const serverProto = provider
+          ? (provider.protocol || resolveProviderProtocol(provider.baseUrl, id ? useProviderProtocolStore.getState().protocols[id] : undefined))
+          : 'openai-chat'
+        const serverBase: ProviderFormSnapshot = provider
+          ? {
+              name: provider.name,
+              apiKey: provider.apiKey,
+              baseUrl: provider.baseUrl,
+              type: provider.type,
+              protocol: serverProto,
+            }
+          : emptySnapshot()
+        const merged = applyProviderFieldDraft(serverBase, drafts.get(key))
+        const cachedProvider = id ? useProviderStore.getState().getProviderById(id) : undefined
+        setDraft({ name: merged.name, apiKey: merged.apiKey, baseUrl: merged.baseUrl, type: merged.type })
+        setProtocol(merged.protocol)
+        setSavedSnapshot(provider ? serverBase : null)
+        setKeyDecryptionFailed(resolveProviderDecryptionFailedOnLoad(provider, cachedProvider, id))
         setModels(enabled)
         setRowDrafts(Object.fromEntries(enabled.map(model => [model.id, { model_name: model.model_name, display_name: model.display_name || '' }])))
         setModelName(''); setNewDisplayName('')
@@ -118,7 +150,19 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
 
   const change = (field: keyof Draft, value: string) => {
     const next = { ...draft, [field]: value }
-    setDraft(next); drafts.set(key, next); setSaved(false)
+    setDraft(next)
+    const nextFieldDraft = updateProviderFieldDraft(drafts.get(key), field, value, savedSnapshot)
+    if (nextFieldDraft) drafts.set(key, nextFieldDraft)
+    else drafts.delete(key)
+    setSaved(false)
+  }
+
+  const changeProtocol = (value: ProviderProtocol) => {
+    setProtocol(value)
+    const nextFieldDraft = updateProviderFieldDraft(drafts.get(key), 'protocol', value, savedSnapshot)
+    if (nextFieldDraft) drafts.set(key, nextFieldDraft)
+    else drafts.delete(key)
+    setSaved(false)
   }
 
   const save = async () => {
@@ -132,11 +176,58 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
         drafts.delete(key)
         navigate(`/settings/model/${newId}`)
       } else if (id) {
-        await updateProvider({ ...draft, protocol, id })
-        setProtocolPreference(id, protocol)
-        setSavedProtocol(protocol)
-        drafts.delete(key)
-        setSaved(true)
+        const edit = buildProviderEditPatch(id, { ...draft, protocol }, savedSnapshot)
+        if (!edit.hasChanges) {
+          if (keyDecryptionFailed) {
+            toast.error('请先重新输入有效的 API Key 后再保存')
+            return
+          }
+          drafts.delete(key)
+          setSaved(true)
+          toast.success('配置无变更')
+          return
+        }
+        const outcome = await saveProviderWithReadbackVerification({
+          id,
+          patch: edit.patch,
+          previousFailed: keyDecryptionFailed,
+          updateProvider: patch => updateProvider(patch, { skipListRefresh: true }),
+          loadProvider: targetId => loadProviderById(targetId, { syncProtocol: false, requireMatchingId: true }),
+          resolveFallbackProtocol: refreshed => resolveProviderProtocol(
+            refreshed.baseUrl,
+            useProviderProtocolStore.getState().protocols[id],
+          ),
+          commitVerified: (refreshed, effectiveProtocol) => {
+            useProviderStore.getState().setProvider(refreshed)
+            if (refreshed.protocol || edit.patch.protocol !== undefined) {
+              setProtocolPreference(id, effectiveProtocol)
+            }
+            setSavedSnapshot({
+              name: refreshed.name,
+              apiKey: refreshed.apiKey,
+              baseUrl: refreshed.baseUrl,
+              type: refreshed.type,
+              protocol: effectiveProtocol,
+            })
+            setDraft({ name: refreshed.name, apiKey: refreshed.apiKey, baseUrl: refreshed.baseUrl, type: refreshed.type })
+            setProtocol(effectiveProtocol)
+            void fetchProviderList().catch(() => undefined)
+          },
+        })
+        setKeyDecryptionFailed(outcome.apiKeyDecryptionFailed)
+        if (!outcome.verified || !outcome.refreshed) {
+          toast.error('配置已提交，但未能确认密钥状态，请刷新页面核对')
+          return
+        }
+        if (edit.attemptedKeyUpdate && outcome.apiKeyDecryptionFailed) {
+          toast.error('密钥仍无法在本机解密，请重新确认后保存')
+        } else {
+          drafts.delete(key)
+          setSaved(true)
+          window.dispatchEvent(new Event('user-save-provider'))
+          toast.success('服务商配置已保存')
+        }
+        return
       }
       window.dispatchEvent(new Event('user-save-provider'))
       toast.success('服务商配置已保存')
@@ -151,6 +242,10 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
   }
 
   const pingModel = async (model: EnabledModel) => {
+    if (onlineActionsBlocked) {
+      toast.error('请先重新输入并保存 API Key')
+      return
+    }
     if (!id || drafts.has(key) || protocol !== savedProtocol) {
       toast('请先保存当前服务商连接配置')
       return
@@ -171,7 +266,9 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
     return q ? remoteOptions.filter(name => name.toLowerCase().includes(q)) : remoteOptions
   }, [remoteOptions, remoteFilter])
 
+  const savedProtocol = savedSnapshot?.protocol ?? protocol
   const hasUnsavedProvider = drafts.has(key) || protocol !== savedProtocol
+  const onlineActionsBlocked = !isCreate && isProviderOnlineActionsBlocked({ apiKeyDecryptionFailed: keyDecryptionFailed })
 
   if (loading) return <div className="settings-page api-settings">加载配置…</div>
   if (error) return <div className="settings-page api-settings" role="alert">无法加载配置，请重新打开。</div>
@@ -185,8 +282,8 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
           <button
             type="button"
             className="settings-button"
-            disabled={busy || hasUnsavedProvider}
-            title={hasUnsavedProvider ? '请先保存服务商配置' : '展开高阶能力检测'}
+            disabled={busy || hasUnsavedProvider || onlineActionsBlocked}
+            title={onlineActionsBlocked ? '请先重新输入并保存 API Key' : hasUnsavedProvider ? '请先保存服务商配置' : '展开高阶能力检测'}
             onClick={() => setCapabilitiesOpen(true)}
           >
             <SlidersHorizontal size={13} strokeWidth={1.6} />能力检测
@@ -209,7 +306,12 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
                 const selection = selectProviderPreset(draft, value)
                 setPresetId(value)
                 setDraft(selection.draft)
-                drafts.set(key, selection.draft)
+                const nextDraftFields: ProviderFieldDraft = {
+                  ...(drafts.get(key) || {}),
+                  ...selection.draft,
+                  ...(selection.protocol ? { protocol: selection.protocol } : {}),
+                }
+                drafts.set(key, nextDraftFields)
                 if (selection.protocol) setProtocol(selection.protocol)
                 setSaved(false)
               }}
@@ -227,7 +329,7 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
             value={protocol}
             disabled={busy}
             options={providerProtocolOptions.map(option => ({ ...option, label: protocolChoiceLabels[option.value] }))}
-            onChange={value => { setProtocol(value as ProviderProtocol); setSaved(false) }}
+            onChange={value => changeProtocol(value as ProviderProtocol)}
           />
         </div>
         <div className="api-field api-field-wide">
@@ -244,6 +346,11 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
               {showKey ? <EyeOff size={15} strokeWidth={1.6} /> : <Eye size={15} strokeWidth={1.6} />}
             </button>
           </div>
+          {onlineActionsBlocked && (
+            <p className="api-key-alert" role="alert">
+              本机无法解密已保存的密钥，请重新输入并保存。
+            </p>
+          )}
         </div>
         <div className="api-save-row api-field-wide">
           <span className="api-muted">
@@ -284,8 +391,8 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
             <button
               type="button"
               className="settings-button"
-              disabled={busy || hasUnsavedProvider}
-              title={hasUnsavedProvider ? '请先保存服务商配置' : '拉取服务商模型列表'}
+              disabled={busy || hasUnsavedProvider || onlineActionsBlocked}
+              title={onlineActionsBlocked ? '请先重新输入并保存 API Key' : hasUnsavedProvider ? '请先保存服务商配置' : '拉取服务商模型列表'}
               onClick={() => void run(async () => {
                 const result = await fetchModels(id!) as unknown as { models?: { id: string }[] | { data: { id: string }[] } }
                 const list = Array.isArray(result.models) ? result.models : result.models?.data || []
@@ -343,8 +450,8 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
                   <button
                     type="button"
                     className={`api-ping-btn${ping === 'ok' ? ' is-ok' : ping === 'err' ? ' is-err' : ''}`}
-                    title={`使用 ${protocolChoiceLabels[protocol]} 测试连通（真实请求）`}
-                    disabled={busy || ping === 'testing' || hasUnsavedProvider || dirty}
+                    title={onlineActionsBlocked ? '请先重新输入并保存 API Key' : `使用 ${protocolChoiceLabels[protocol]} 测试连通（真实请求）`}
+                    disabled={busy || ping === 'testing' || hasUnsavedProvider || dirty || onlineActionsBlocked}
                     onClick={() => void pingModel(model)}
                   >
                     {ping === 'testing' ? <Loader2 size={12} className="animate-spin" /> : ping === 'ok' ? <Check size={12} /> : <Zap size={12} strokeWidth={1.6} />}
@@ -468,7 +575,7 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
           <DialogTitle>高阶能力检测</DialogTitle>
           <DialogDescription>按需探测流式回复、看图、联网与工具调用（真实模型请求，可能计费）。</DialogDescription>
         </DialogHeader>
-        {!isCreate && id && <ModelCapabilitiesPanel providerId={id} models={models} protocol={protocol} disabled={busy || hasUnsavedProvider} />}
+        {!isCreate && id && <ModelCapabilitiesPanel providerId={id} models={models} protocol={protocol} disabled={busy || hasUnsavedProvider || onlineActionsBlocked} />}
       </DialogContent>
     </Dialog>
 

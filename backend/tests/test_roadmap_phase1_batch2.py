@@ -225,7 +225,10 @@ class Phase1Batch2Tests(unittest.TestCase):
             mock_get.assert_called_once_with(pid, 'claude-sonnet-4-5', protocol='anthropic')
 
     def test_purpose_preferences_persistence(self):
-        self.assertEqual(purpose_preferences.get_purpose_preferences(), {'generation': None, 'reading': None, 'organizer': None})
+        self.assertEqual(
+            purpose_preferences.get_purpose_preferences(),
+            {'generation': None, 'reading': None, 'organizer': None, 'translation': None},
+        )
         saved = purpose_preferences.update_purpose_preferences({
             'generation': {'provider_id': 'p1', 'model_name': 'claude-sonnet-4-5', 'protocol': 'anthropic'},
             'reading': {'provider_id': 'p2', 'model_name': 'gemini-2.5-pro', 'protocol': 'gemini'},
@@ -259,6 +262,39 @@ class Phase1Batch2Tests(unittest.TestCase):
             internal = ProviderService.get_provider_by_id('cross-machine')
             self.assertEqual(internal['api_key'], '')
             self.assertTrue(internal['api_key_decryption_failed'])
+
+            # Updating enabled/name/protocol while omitting api_key MUST keep original ciphertext untouched.
+            updated = ProviderService.update_provider(
+                'cross-machine',
+                {'enabled': 0, 'name': 'CrossMachine Renamed', 'protocol': 'anthropic'},
+            )
+            self.assertIsNotNone(updated)
+            self.assertEqual(updated['enabled'], 0)
+            self.assertEqual(updated['protocol'], 'anthropic')
+            with self.engine.begin() as conn:
+                stored_after_meta = conn.execute(
+                    text("SELECT api_key FROM providers WHERE id = 'cross-machine'")
+                ).scalar()
+            self.assertEqual(stored_after_meta, 'dpapi:v1:bm90LWEtdmFsaWQtY2lwaGVy')
+
+            safe_still_failed = ProviderService.get_provider_by_id_safe('cross-machine')
+            self.assertEqual(safe_still_failed['name'], 'CrossMachine Renamed')
+            self.assertTrue(safe_still_failed['api_key_decryption_failed'])
+
+        # Re-entering a new key on the current machine encrypts and clears decryption failure on safe readback.
+        recovered_update = ProviderService.update_provider(
+            'cross-machine',
+            {'api_key': 'sk-reentered-same-machine-9999', 'enabled': 1},
+        )
+        self.assertIsNotNone(recovered_update)
+        safe_recovered = ProviderService.get_provider_by_id_safe('cross-machine')
+        self.assertFalse(safe_recovered['api_key_decryption_failed'])
+        self.assertTrue(safe_recovered['api_key_configured'])
+        self.assertIn('*', safe_recovered['api_key'])
+        self.assertEqual(
+            ProviderService.get_provider_by_id('cross-machine')['api_key'],
+            'sk-reentered-same-machine-9999',
+        )
 
 
 if __name__ == '__main__':

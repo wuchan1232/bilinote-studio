@@ -135,6 +135,8 @@
 .api-provider-info-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .api-provider-info strong { font-size: var(--ui-font-size); font-weight: 550; color: var(--foreground); }
 .api-provider-protocol { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: color-mix(in oklab, var(--surface-text) 7%, transparent); color: var(--settings-copy-muted, var(--muted-foreground)); }
+.api-provider-alert { flex-shrink: 0; font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 999px; color: var(--runtime-error, var(--destructive)); background: color-mix(in srgb, var(--runtime-error, var(--destructive)) 12%, transparent); border: 1px solid color-mix(in srgb, var(--runtime-error, var(--destructive)) 26%, transparent); white-space: nowrap; }
+.api-key-alert { margin: 2px 0 0; font-size: max(12px, calc(var(--ui-font-size) - 1px)); color: var(--runtime-error, var(--destructive)); line-height: 1.45; }
 .api-provider-info > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: max(12px, calc(var(--ui-font-size) - 1px)); color: var(--settings-copy-muted, var(--muted-foreground)); }
 .api-provider-row .settings-row-controls { gap: 10px; }
 .api-empty { color: var(--muted-foreground); padding: 18px 0; }

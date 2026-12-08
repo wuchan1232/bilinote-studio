@@ -42,6 +42,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     build: {
+      target: ['es2022', 'chrome110', 'edge110', 'safari16'],
       rollupOptions: {
         output: {
           manualChunks: {

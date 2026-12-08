@@ -8,6 +8,7 @@ export const useLocation = () => ({ pathname: '/', search: '?view=create&source=
 export const useNavigate = () => (...args: unknown[]) => navigation.push(args)
 export const useState = (initial: unknown) => [typeof initial === 'function' ? initial() : initial, (next: unknown) => viewChanges.push(next)]
 export const useRef = (current: unknown) => ({ current })
+export const lazy = (factory: unknown) => factory
 export const useCallback = (callback: unknown) => callback
 export const useEffect = () => undefined
 export const useLayoutEffect = () => undefined

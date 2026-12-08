@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTheme } from 'next-themes'
+import toast from 'react-hot-toast'
 import {
   BookMarked,
   BotMessageSquare,
   FileText,
   HardDrive,
   Hash,
+  Loader2,
   Moon,
   PlusCircle,
   Search,
@@ -17,12 +19,24 @@ import {
 import { isQuickEdition } from '@/utils/edition'
 import { useTaskStore } from '@/store/taskStore'
 import { useCreateNoteDraftStore } from '@/store/createNoteDraftStore'
-import { useSourceNavigationStore } from '@/store/sourceNavigationStore'
 import { searchLibrary, type LibrarySearchHit } from '@/services/librarySearch'
 import { readSystemClipboardText } from '@/hooks/useQuickCapture'
 import { extractShareInput } from '@/utils/sourceUrl'
 import { scrollToChapter } from '@/utils/noteOutline'
 import { scrollMotion } from '@/utils/motion'
+import { openNoteSource } from '@/utils/openNoteSource'
+import { plainExcerpt } from '@/utils/plainExcerpt'
+import {
+  createAsyncRequestGuard,
+  dedupePaletteNoteHits,
+  isImeComposing,
+  libraryHitToNavigationSource,
+  paletteNoteItemId,
+  resolveActiveItemId,
+  selectVisibleSearchHits,
+  stepActiveItemId,
+  type ScopedSearchHits,
+} from '@/utils/librarySearchNavigation'
 import './command-palette.css'
 
 interface PaletteItem {
@@ -44,7 +58,7 @@ const GROUP_TITLES: Record<PaletteItem['group'], string> = {
   actions: '快捷指令',
   chapters: '当前笔记章节',
   notes: '本地笔记',
-  content: '正文搜索命中',
+  content: '全库搜索命中',
 }
 
 export default function CommandPalette({ open, onOpenChange }: Props) {
@@ -53,35 +67,61 @@ export default function CommandPalette({ open, onOpenChange }: Props) {
   const tasks = useTaskStore(state => state.tasks)
   const currentTaskId = useTaskStore(state => state.currentTaskId)
   const [query, setQuery] = useState('')
-  const [activeIndex, setActiveIndex] = useState(0)
-  const [contentHits, setContentHits] = useState<LibrarySearchHit[]>([])
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [scopedHits, setScopedHits] = useState<ScopedSearchHits<LibrarySearchHit>>({ token: 0, hits: [] })
+  const [openingId, setOpeningId] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const itemRefs = useRef(new Map<string, HTMLButtonElement>())
+  const focusedItemIdRef = useRef<string | null>(null)
+  const openRef = useRef(open)
+  const searchGuardRef = useRef(createAsyncRequestGuard())
+  const openGuardRef = useRef(createAsyncRequestGuard())
+  const keyboardNavRef = useRef(false)
+  const listId = useId()
+
+  openRef.current = open
 
   useEffect(() => {
-    if (!open) return
+    openGuardRef.current.invalidate()
+    setOpeningId(null)
+    focusedItemIdRef.current = null
+    const nextToken = searchGuardRef.current.next()
+    setScopedHits({ token: nextToken, hits: [] })
+    if (!open) {
+      return
+    }
     setQuery('')
-    setActiveIndex(0)
-    setContentHits([])
+    setActiveId(null)
     requestAnimationFrame(() => inputRef.current?.focus())
   }, [open])
 
-  // 输入 >= 2 字符时防抖检索后端正文，覆盖笔记全文直达
+  const handleQueryChange = useCallback((nextQuery: string) => {
+    const nextToken = searchGuardRef.current.next()
+    openGuardRef.current.invalidate()
+    focusedItemIdRef.current = null
+    setOpeningId(null)
+    setScopedHits({ token: nextToken, hits: [] })
+    setQuery(nextQuery)
+  }, [])
+
   useEffect(() => {
+    const token = searchGuardRef.current.current()
     const trimmed = query.trim()
     if (!open || trimmed.length < 2) {
-      setContentHits([])
       return
     }
     const ctrl = new AbortController()
     const timer = window.setTimeout(() => {
       void searchLibrary({ query: trimmed, scope: 'all', offset: 0, limit: 6 }, ctrl.signal)
         .then(page => {
-          if (!ctrl.signal.aborted) {
-            setContentHits(page.results || [])
+          if (!ctrl.signal.aborted && searchGuardRef.current.isLatest(token)) {
+            setScopedHits({ token, hits: page.results || [] })
           }
         })
         .catch(() => {
-          if (!ctrl.signal.aborted) setContentHits([])
+          if (!ctrl.signal.aborted && searchGuardRef.current.isLatest(token)) {
+            setScopedHits({ token, hits: [] })
+          }
         })
     }, 180)
     return () => {
@@ -90,7 +130,12 @@ export default function CommandPalette({ open, onOpenChange }: Props) {
     }
   }, [open, query])
 
-  const close = useCallback(() => onOpenChange(false), [onOpenChange])
+  const close = useCallback(() => {
+    openGuardRef.current.invalidate()
+    focusedItemIdRef.current = null
+    setOpeningId(null)
+    onOpenChange(false)
+  }, [onOpenChange])
 
   const openCreateWithClipboard = useCallback(async () => {
     close()
@@ -201,9 +246,42 @@ export default function CommandPalette({ open, onOpenChange }: Props) {
     ]
   }, [close, navigate, openCreateWithClipboard, resolvedTheme, setTheme])
 
+  const openPaletteSource = useCallback(async (source: ReturnType<typeof libraryHitToNavigationSource>, itemId: string) => {
+    if (openingId) return
+    const searchToken = searchGuardRef.current.current()
+    const openToken = openGuardRef.current.next()
+    setOpeningId(itemId)
+    const isStillCurrent = () =>
+      openRef.current
+      && openGuardRef.current.isLatest(openToken)
+      && searchGuardRef.current.isLatest(searchToken)
+    try {
+      const opened = await openNoteSource(source, isStillCurrent)
+      if (opened) {
+        close()
+        navigate('/?view=read')
+      }
+    } catch (error) {
+      const item = error as { msg?: string; message?: string }
+      if (isStillCurrent()) {
+        toast.error(item?.msg || item?.message || '来源已删除或不可读取，请重新查找')
+      }
+    } finally {
+      if (openGuardRef.current.isLatest(openToken)) {
+        setOpeningId(null)
+      }
+    }
+  }, [close, navigate, openingId])
+
+  const visibleContentHits = selectVisibleSearchHits(scopedHits, searchGuardRef.current.current())
+  const { remote: dedupedRemoteHits, supersededLocalIds } = useMemo(
+    () => dedupePaletteNoteHits(visibleContentHits),
+    [visibleContentHits],
+  )
+
   const noteItems = useMemo<PaletteItem[]>(() => {
     const q = query.trim().toLowerCase()
-    const activeNotes = tasks.filter(t => !t.archived_at)
+    const activeNotes = tasks.filter(t => !t.archived_at && !supersededLocalIds.has(t.id))
     const matched = q
       ? activeNotes.filter(t => {
           const title = (t.audioMeta?.title || t.id).toLowerCase()
@@ -211,19 +289,20 @@ export default function CommandPalette({ open, onOpenChange }: Props) {
           return title.includes(q) || platform.includes(q)
         })
       : activeNotes
-    return matched.slice(0, q ? 12 : 6).map(t => ({
-      id: `note:${t.id}`,
-      group: 'notes',
-      label: t.audioMeta?.title || t.id,
-      subtitle: t.audioMeta?.platform || t.formData?.platform || '笔记',
-      icon: <FileText size={13} strokeWidth={1.65} />,
-      run: () => {
-        useTaskStore.getState().setCurrentTask(t.id)
-        close()
-        navigate('/?view=read')
-      },
-    }))
-  }, [tasks, query, close, navigate])
+    return matched.slice(0, q ? 12 : 6).map(t => {
+      const itemId = paletteNoteItemId(t.id)
+      return {
+        id: itemId,
+        group: 'notes',
+        label: t.audioMeta?.title || t.id,
+        subtitle: t.audioMeta?.platform || t.formData?.platform || '笔记',
+        icon: openingId === itemId
+          ? <Loader2 size={13} className="animate-spin" />
+          : <FileText size={13} strokeWidth={1.65} />,
+        run: () => openPaletteSource({ source_type: 'note', note_id: t.id, metadata_only: true }, itemId),
+      }
+    })
+  }, [tasks, query, supersededLocalIds, openingId, openPaletteSource])
 
   const filteredItems = useMemo<PaletteItem[]>(() => {
     const q = query.trim().toLowerCase()
@@ -235,46 +314,75 @@ export default function CommandPalette({ open, onOpenChange }: Props) {
 
     const actions = actionItems.filter(matchText)
     const chapters = chapterItems.filter(matchText).slice(0, 8)
-    const content: PaletteItem[] = contentHits
-      .filter(hit => hit.match_kind === 'body')
-      .map((hit, idx) => ({
-        id: `hit:${hit.note_id}:${hit.section_id}:${idx}`,
+    const content: PaletteItem[] = dedupedRemoteHits.map(hit => {
+      const itemId = paletteNoteItemId(hit.note_id)
+      const metaTags = `${hit.folder_name}${hit.archived ? ' · 已归档' : ''}`
+      const excerptText = plainExcerpt(hit.excerpt || hit.text)
+      const sectionPrefix = hit.section_title && !excerptText.startsWith(hit.section_title)
+        ? `${hit.section_title} · `
+        : ''
+      const subtitle = hit.match_kind === 'body'
+        ? `${sectionPrefix}${hit.archived ? '已归档 · ' : ''}${excerptText}`
+        : `${metaTags} · 标题命中`
+      return {
+        id: itemId,
         group: 'content',
         label: hit.title || hit.note_id,
-        subtitle: `${hit.section_title ? `${hit.section_title} · ` : ''}${hit.excerpt}`,
-        icon: <Sparkles size={13} strokeWidth={1.65} />,
-        run: () => {
-          useTaskStore.getState().setCurrentTask(hit.note_id)
-          useSourceNavigationStore.getState().open({
-            note_id: hit.note_id,
-            version_id: hit.version_id || undefined,
-            section_id: hit.section_id || undefined,
-            section_title: hit.section_title || undefined,
-            text: hit.match_text || hit.text,
-          })
-          close()
-          navigate('/?view=read')
-        },
-      }))
+        subtitle,
+        icon: openingId === itemId
+          ? <Loader2 size={13} className="animate-spin" />
+          : hit.match_kind === 'body'
+            ? <Sparkles size={13} strokeWidth={1.65} />
+            : <FileText size={13} strokeWidth={1.65} />,
+        run: () => openPaletteSource(libraryHitToNavigationSource(hit), itemId),
+      }
+    })
 
-    return [...(q ? [] : actions), ...chapters, ...noteItems, ...content, ...(q ? actions : [])]
-  }, [actionItems, chapterItems, contentHits, noteItems, query, close, navigate])
+    return [...(q ? [] : actions), ...chapters, ...content, ...noteItems, ...(q ? actions : [])]
+  }, [actionItems, chapterItems, dedupedRemoteHits, noteItems, openingId, openPaletteSource, query])
+
+  const itemIds = useMemo(() => filteredItems.map(item => item.id), [filteredItems])
+  const resolvedActiveId = useMemo(
+    () => resolveActiveItemId(itemIds, activeId),
+    [itemIds, activeId],
+  )
 
   useEffect(() => {
-    setActiveIndex(0)
-  }, [query, filteredItems.length])
+    setActiveId(resolvedActiveId)
+  }, [resolvedActiveId])
+
+  useEffect(() => {
+    if (!keyboardNavRef.current || !resolvedActiveId) return
+    keyboardNavRef.current = false
+    itemRefs.current.get(resolvedActiveId)?.scrollIntoView({ block: 'nearest' })
+  }, [resolvedActiveId])
+
+  // Restore DOM focus when a Tab-focused local note item moves to the remote content group with the same note:<id>.
+  useLayoutEffect(() => {
+    if (!open || !focusedItemIdRef.current) return
+    const targetId = focusedItemIdRef.current
+    const nextBtn = itemRefs.current.get(targetId)
+    if (!nextBtn) {
+      focusedItemIdRef.current = null
+      return
+    }
+    if (document.activeElement !== nextBtn && document.activeElement !== inputRef.current) {
+      nextBtn.focus({ preventScroll: true })
+    }
+  }, [open, filteredItems])
 
   if (!open) return null
 
-  const groups: Array<{ group: PaletteItem['group']; items: Array<{ item: PaletteItem; flatIndex: number }> }> = []
-  filteredItems.forEach((item, flatIndex) => {
+  const groups: Array<{ group: PaletteItem['group']; items: PaletteItem[] }> = []
+  filteredItems.forEach(item => {
     let bucket = groups.find(g => g.group === item.group)
     if (!bucket) {
       bucket = { group: item.group, items: [] }
       groups.push(bucket)
     }
-    bucket.items.push({ item, flatIndex })
+    bucket.items.push(item)
   })
+  const activeOptionDomId = resolvedActiveId ? `${listId}-opt-${itemIds.indexOf(resolvedActiveId)}` : undefined
 
   return (
     <div
@@ -290,55 +398,91 @@ export default function CommandPalette({ open, onOpenChange }: Props) {
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-activedescendant={activeOptionDomId}
             className="cmd-palette-input"
             placeholder="搜索笔记、正文片段、当前章节或输入指令…"
             value={query}
-            onChange={e => setQuery(e.target.value)}
+            onFocus={() => { focusedItemIdRef.current = null }}
+            onChange={e => handleQueryChange(e.target.value)}
             onKeyDown={event => {
+              if (isImeComposing(event)) return
               if (event.key === 'Escape') {
                 event.preventDefault()
                 close()
               } else if (event.key === 'ArrowDown') {
                 event.preventDefault()
-                setActiveIndex(i => (filteredItems.length ? (i + 1) % filteredItems.length : 0))
+                keyboardNavRef.current = true
+                setActiveId(prev => stepActiveItemId(itemIds, resolveActiveItemId(itemIds, prev), 1))
               } else if (event.key === 'ArrowUp') {
                 event.preventDefault()
-                setActiveIndex(i => (filteredItems.length ? (i - 1 + filteredItems.length) % filteredItems.length : 0))
-              } else if (event.key === 'Enter' && filteredItems[activeIndex]) {
-                event.preventDefault()
-                void filteredItems[activeIndex].run()
+                keyboardNavRef.current = true
+                setActiveId(prev => stepActiveItemId(itemIds, resolveActiveItemId(itemIds, prev), -1))
+              } else if (event.key === 'Enter' && resolvedActiveId && !openingId) {
+                const target = filteredItems.find(item => item.id === resolvedActiveId)
+                if (target) {
+                  event.preventDefault()
+                  void target.run()
+                }
               }
             }}
           />
           <kbd className="cmd-palette-kbd">Esc</kbd>
         </div>
 
-        <div className="cmd-palette-list" role="listbox" aria-label="命令与搜索结果">
+        <div id={listId} className="cmd-palette-list" role="listbox" aria-label="命令与搜索结果">
           {filteredItems.length === 0 ? (
             <p className="py-10 text-center text-xs text-muted-foreground">没有匹配的笔记或快捷指令</p>
           ) : (
             groups.map(({ group, items }) => (
               <div key={group} className="mb-1.5 last:mb-0">
                 <div className="cmd-palette-group-title">{GROUP_TITLES[group]}</div>
-                {items.map(({ item, flatIndex }) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="option"
-                    aria-selected={flatIndex === activeIndex}
-                    className={`cmd-palette-item${flatIndex === activeIndex ? ' is-active' : ''}`}
-                    onMouseEnter={() => setActiveIndex(flatIndex)}
-                    onClick={() => void item.run()}
-                  >
-                    <span className="cmd-palette-item-main">
-                      <span className="cmd-palette-item-icon">{item.icon}</span>
-                      <span className="cmd-palette-item-text">
-                        <span className="cmd-palette-item-label">{item.label}</span>
-                        {item.subtitle && <span className="cmd-palette-item-sub">{item.subtitle}</span>}
+                {items.map(item => {
+                  const isActive = item.id === resolvedActiveId
+                  const domId = `${listId}-opt-${itemIds.indexOf(item.id)}`
+                  return (
+                    <button
+                      key={item.id}
+                      id={domId}
+                      ref={el => {
+                        if (el) {
+                          itemRefs.current.set(item.id, el)
+                          return () => {
+                            if (itemRefs.current.get(item.id) === el) {
+                              itemRefs.current.delete(item.id)
+                            }
+                          }
+                        }
+                        return undefined
+                      }}
+                      type="button"
+                      role="option"
+                      aria-selected={isActive}
+                      data-palette-item={item.id}
+                      disabled={Boolean(openingId)}
+                      className={`cmd-palette-item${isActive ? ' is-active' : ''}`}
+                      onMouseEnter={() => setActiveId(item.id)}
+                      onFocus={() => { focusedItemIdRef.current = item.id; setActiveId(item.id) }}
+                      onBlur={event => {
+                        const nextTarget = event.relatedTarget as HTMLElement | null
+                        if (nextTarget && nextTarget !== document.body && !nextTarget.hasAttribute('data-palette-item')) {
+                          focusedItemIdRef.current = null
+                        }
+                      }}
+                      onClick={() => void item.run()}
+                    >
+                      <span className="cmd-palette-item-main">
+                        <span className="cmd-palette-item-icon">{item.icon}</span>
+                        <span className="cmd-palette-item-text">
+                          <span className="cmd-palette-item-label">{item.label}</span>
+                          {item.subtitle && <span className="cmd-palette-item-sub">{item.subtitle}</span>}
+                        </span>
                       </span>
-                    </span>
-                  </button>
-                ))}
+                    </button>
+                  )
+                })}
               </div>
             ))
           )}

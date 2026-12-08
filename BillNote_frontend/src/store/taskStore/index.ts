@@ -105,6 +105,7 @@ interface TaskStore {
 
 const taskStorage = createTaskStorage<TaskStore>()
 const submittingTasks = new Set<string>()
+let syncNotesInFlight: Promise<void> | null = null
 
 export const useTaskStore = create<TaskStore>()(
   persist(
@@ -300,24 +301,56 @@ export const useTaskStore = create<TaskStore>()(
 
 
       syncNotes: async () => {
-        // Keep the old IndexedDB snapshot until the server confirms its import.
-        const localTasks = get().tasks
-        try {
-          if (localTasks.length) await importNotes(localTasks)
-          const remote = await listNotes()
-          set(state => ({
-            tasks: remote.map(t => {
-              const local = state.tasks.find(existing => existing.id === t.id)
-              const before = localTasks.find(existing => existing.id === t.id)
-              return local && local.formData?.request_id !== before?.formData?.request_id ? local : mergeTaskSnapshot(local, t)
-            }),
-            currentTaskId: state.currentTaskId && remote.some(t => t.id === state.currentTaskId)
-              ? state.currentTaskId : null,
-          }))
-        } catch (error) {
-          console.error('笔记同步失败', error)
-          toast.error('笔记同步失败，已保留本机记录，请稍后重试')
-        }
+        if (syncNotesInFlight) return syncNotesInFlight
+        const run = (async () => {
+          // Keep the old IndexedDB snapshot until the server confirms its import.
+          const localTasks = get().tasks
+          try {
+            let remote = await listNotes()
+            if (localTasks.length) {
+              const remoteIds = new Set(remote.map(t => t.id))
+              const legacyOnly = localTasks.filter(t => !remoteIds.has(t.id))
+              if (legacyOnly.length) {
+                await importNotes(legacyOnly)
+                remote = await listNotes()
+              }
+            }
+            set(state => {
+              const localById = new Map(state.tasks.map(existing => [existing.id, existing]))
+              const beforeById = new Map(localTasks.map(existing => [existing.id, existing]))
+              const remoteIds = new Set(remote.map(t => t.id))
+              const preservedInFlight = state.tasks.filter(local => {
+                if (remoteIds.has(local.id)) return false
+                const before = beforeById.get(local.id)
+                const addedOrRetriedDuringSync = !before || (
+                  Boolean(local.formData?.request_id) &&
+                  local.formData?.request_id !== before.formData?.request_id
+                )
+                return addedOrRetriedDuringSync && !['SUCCESS', 'FAILED'].includes(local.status)
+              })
+              const mergedTasks = [
+                ...preservedInFlight,
+                ...remote.map(t => {
+                  const local = localById.get(t.id)
+                  const before = beforeById.get(t.id)
+                  return local && local.formData?.request_id !== before?.formData?.request_id ? local : mergeTaskSnapshot(local, t)
+                }),
+              ]
+              return {
+                tasks: mergedTasks,
+                currentTaskId: state.currentTaskId && mergedTasks.some(t => t.id === state.currentTaskId)
+                  ? state.currentTaskId : null,
+              }
+            })
+          } catch (error) {
+            console.error('笔记同步失败', error)
+            toast.error('笔记同步失败，已保留本机记录，请稍后重试')
+          }
+        })().finally(() => {
+          if (syncNotesInFlight === run) syncNotesInFlight = null
+        })
+        syncNotesInFlight = run
+        return run
       },
       loadTask: async id => {
         const before = get().tasks.find(t => t.id === id)

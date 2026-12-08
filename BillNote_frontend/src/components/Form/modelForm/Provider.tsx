@@ -123,7 +123,7 @@ const Provider = () => {
       <h3 className="api-provider-group-title">{group.title}<span>{group.items.length}</span></h3>
       {list(group.items)}
     </section>)}
-    {idleOfficial.length > 0 && <details className="api-provider-idle" open={!enabledOfficial.length && providers.every(provider => kind(provider) === 'official')}>
+    {idleOfficial.length > 0 && <details className="api-provider-idle" open={idleOfficial.some(provider => provider.apiKeyDecryptionFailed) || (!enabledOfficial.length && providers.every(provider => kind(provider) === 'official'))}>
       <summary className="api-provider-group-title">
         <ChevronRight size={14} strokeWidth={1.85} className="api-provider-idle-chevron" aria-hidden="true" />
         未启用的官方预设<span>{idleOfficial.length}</span>

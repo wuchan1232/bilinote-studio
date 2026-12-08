@@ -5,8 +5,9 @@ import { createTaskPollingScheduler, isActiveTask, pollingErrorMessage } from '@
 import toast from 'react-hot-toast'
 import { isKnownActivePhase } from '@/utils/taskProgress'
 
-export const useTaskPolling = (interval = 3000) => {
+export const useTaskPolling = (interval = 3000, enabled = true) => {
   useEffect(() => {
+    if (!enabled) return
     const scheduler = createTaskPollingScheduler({
       interval,
       concurrency: 3,
@@ -76,5 +77,5 @@ export const useTaskPolling = (interval = 3000) => {
       window.removeEventListener('bilinote-refresh-task', refresh)
       document.removeEventListener('visibilitychange', visible)
     }
-  }, [interval])
+  }, [interval, enabled])
 }

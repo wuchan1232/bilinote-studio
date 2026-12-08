@@ -173,7 +173,7 @@ export default function ReaderPane({ taskId, versionId, content, title, children
   const minutes = Math.max(1, Math.ceil(characterCount / 500))
 
   const useExternalToolbar = Boolean(readerToolbar) && !focus
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!readerToolbar) return
     readerToolbar.setHasReaderToolbar(!focus)
     return () => readerToolbar.setHasReaderToolbar(false)

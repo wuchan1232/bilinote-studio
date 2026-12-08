@@ -4,7 +4,7 @@ import { AlignLeft, BookMarked, BookOpen, Clock3, GitFork, Loader2, MessageSquar
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { formatVersionLabel } from '@/utils/versionLabel'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTaskStore } from '@/store/taskStore'
 import { fetchReviewBank } from '@/services/note'
@@ -73,10 +73,12 @@ export function MarkdownHeader({
   const task = useTaskStore(state => state.tasks.find(item => item.id === currentTask?.id))
   const [diagnosticsId, setDiagnosticsId] = useState<string | null>(null)
   const [reviewOpen, setReviewOpen] = useState(false)
+  const [reviewMounted, setReviewMounted] = useState(false)
   const [dueCount, setDueCount] = useState(0)
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null)
   const [toolbarSlot, setToolbarSlot] = useState<HTMLDivElement | null>(null)
-  const [hasReaderToolbar, setHasReaderToolbar] = useState(false)
+  const expectReaderToolbar = Boolean(hasReadableBody && viewMode === 'preview')
+  const [hasReaderToolbar, setHasReaderToolbar] = useState(expectReaderToolbar)
   const toolbarRef = useRef<HTMLDivElement | null>(null)
 
   const effectiveHasAnyReadable = hasAnyReadableVersion ?? hasReadableContent(task ?? currentTask)
@@ -97,14 +99,17 @@ export function MarkdownHeader({
   }, [currentTask?.id, refreshDueCount])
 
   useEffect(() => {
-    const onOpenReview = () => setReviewOpen(true)
+    const onOpenReview = () => {
+      setReviewMounted(true)
+      setReviewOpen(true)
+    }
     window.addEventListener('bilinote-open-review-bank', onOpenReview)
     return () => window.removeEventListener('bilinote-open-review-bank', onOpenReview)
   }, [])
 
   const portalActive = !workspaceTopbar || workspaceTopbar.active
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!workspaceTopbar) return
     workspaceTopbar.setHasTopbarOwner(portalActive)
     return () => workspaceTopbar.setHasTopbarOwner(false)
@@ -142,7 +147,7 @@ export function MarkdownHeader({
           </SelectContent>
         </Select>
       )}
-      <div ref={setStatusSlot} className="workspace-topbar-status" />
+      <div ref={setStatusSlot} className="workspace-topbar-status" data-expect-status={expectReaderToolbar ? 'true' : undefined} />
       {showCompactStatusPill && task && (
         failed ? (
           <button
@@ -196,7 +201,7 @@ export function MarkdownHeader({
       aria-label="阅读工具栏"
       className="workspace-topbar-toolbar"
     >
-      <div ref={setToolbarSlot} role="group" aria-label="阅读控制" className="workspace-topbar-group" hidden={!hasReaderToolbar} />
+      <div ref={setToolbarSlot} role="group" aria-label="阅读控制" className="workspace-topbar-group" data-expect-reader={expectReaderToolbar ? 'true' : undefined} hidden={!hasReaderToolbar} />
       <div role="group" aria-label="视图与面板" className="workspace-topbar-group">
         <button
           type="button"
@@ -247,7 +252,10 @@ export function MarkdownHeader({
         )}
         <button
           type="button"
-          onClick={() => setReviewOpen(true)}
+          onClick={() => {
+            setReviewMounted(true)
+            setReviewOpen(true)
+          }}
           className="workspace-topbar-btn"
           title={dueCount > 0 ? `错题与高频避坑回顾（今日到期 ${dueCount} 项）` : '错题与高频避坑回顾'}
           aria-label={dueCount > 0 ? `复习库，今日到期 ${dueCount} 项` : '复习库'}
@@ -293,7 +301,7 @@ export function MarkdownHeader({
         </header>
       )}
       {children}
-      {reviewOpen && (
+      {reviewMounted && (
         <Suspense fallback={null}>
           <ReviewBankDialog
             open={reviewOpen}

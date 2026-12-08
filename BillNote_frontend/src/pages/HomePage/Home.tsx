@@ -1,8 +1,9 @@
 import { useInterfaceStore } from '@/store/interfaceStore'
-import { FC, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { FC, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import HomeLayout from '@/layouts/HomeLayout.tsx'
-import NoteForm from '@/pages/HomePage/components/NoteForm.tsx'
 import MarkdownViewer from '@/pages/HomePage/components/MarkdownViewer.tsx'
+
+const NoteForm = lazy(() => import('@/pages/HomePage/components/NoteForm.tsx'))
 import { useTaskStore } from '@/store/taskStore'
 import History from '@/pages/HomePage/components/History.tsx'
 import { useLocation, useNavigate } from 'react-router-dom'
@@ -40,6 +41,12 @@ export const HomePage: FC = () => {
     : requestedRouteView === 'read'
       ? 'notes'
       : view
+  const [composeMounted, setComposeMounted] = useState(() => effectiveView !== 'notes')
+  const showCompose = composeMounted || effectiveView !== 'notes'
+
+  useEffect(() => {
+    if (effectiveView !== 'notes') setComposeMounted(true)
+  }, [effectiveView])
 
   useEffect(() => {
     const restoreStartup = () => {
@@ -123,8 +130,8 @@ export const HomePage: FC = () => {
       onCreate={createNote}
       onRead={openNotes}
       onConfigure={() => setView('configure')}
-      NoteForm={<><div hidden={effectiveView === 'configure'}><NoteForm creating onSubmitted={submitted} /></div>{null}</>}
-      ConfigureForm={<NoteForm onSubmitted={submitted} />}
+      NoteForm={showCompose ? <><div hidden={effectiveView === 'configure'}><NoteForm creating onSubmitted={submitted} /></div>{null}</> : null}
+      ConfigureForm={effectiveView === 'configure' ? <NoteForm onSubmitted={submitted} /> : null}
       Preview={currentTask ? <MarkdownViewer key={currentTask.id} status={status} /> : <div className="workspace-empty">
         <h1>暂时没有笔记</h1>
         <p>点击左上角的新建笔记图标，整理你的第一篇视频笔记。</p>

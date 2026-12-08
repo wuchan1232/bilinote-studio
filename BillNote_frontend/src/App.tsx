@@ -43,8 +43,8 @@ const OrganizerPage = lazy(() => import('@/pages/OrganizerPage'))
 const SettingsLanding = lazy(() => import('@/pages/SettingPage/SettingsLanding'))
 
 function App() {
-  useTaskPolling(3000) // 每 3 秒轮询一次
   const { loading, initialized, failed, lastError, retry } = useCheckBackend()
+  useTaskPolling(3000, initialized) // 后端就绪后每 3 秒轮询活跃任务
   const [paletteOpen, setPaletteOpen] = useState(false)
   useQuickCapture(initialized)
 

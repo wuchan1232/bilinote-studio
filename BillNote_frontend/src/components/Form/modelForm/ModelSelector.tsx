@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useModelStore } from '@/store/modelStore'
 import { Input } from '@/components/ui/input'
 import {
@@ -18,18 +18,25 @@ interface ModelSelectorProps {
 }
 
 export function ModelSelector({ providerId }: ModelSelectorProps) {
-  const { models, loading, selectedModel, loadModels, setSelectedModel, addNewModel } =
-    useModelStore()
+  const models = useModelStore(state => state.models)
+  const loading = useModelStore(state => state.loading)
+  const selectedModel = useModelStore(state => state.selectedModel)
+  const loadModels = useModelStore(state => state.loadModels)
+  const setSelectedModel = useModelStore(state => state.setSelectedModel)
+  const addNewModel = useModelStore(state => state.addNewModel)
   const [search, setSearch] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
-  const filteredModels = models.filter(model => {
-    if (isTranscriptionModel(model.id)) return false
-    const keywords = search.trim().toLowerCase().split(/\s+/)
-    const target = model.id.toLowerCase()
-    return keywords.every(kw => target.includes(kw))
-  })
+  const filteredModels = useMemo(() => {
+    const keywords = search.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    return models.filter(model => {
+      if (isTranscriptionModel(model.id)) return false
+      if (!keywords.length) return true
+      const target = model.id.toLowerCase()
+      return keywords.every(kw => target.includes(kw))
+    })
+  }, [models, search])
 
   useEffect(() => {
     if (providerId) {

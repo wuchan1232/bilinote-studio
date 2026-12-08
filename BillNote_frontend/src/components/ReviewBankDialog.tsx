@@ -1,4 +1,4 @@
-import { lazy, Suspense, type CSSProperties, type KeyboardEvent, useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, type CSSProperties, type KeyboardEvent, useEffect, useState, useSyncExternalStore } from 'react'
 import {
   AlertTriangle,
   BookMarked,
@@ -19,18 +19,18 @@ import {
   submitReviewQuizPractice,
   updateReviewPitStatus,
   type ReviewBankItem,
-  type ReviewBankResponse,
 } from '@/services/note'
 import { useTaskStore } from '@/store/taskStore'
 import { useSourceNavigationStore } from '@/store/sourceNavigationStore'
+import {
+  createReviewBankController,
+  type ReviewFilterKind,
+} from '@/utils/reviewBankState'
 import { useNavigate } from 'react-router-dom'
 
 const TopicQuizDialog = lazy(() => import('@/components/TopicQuizDialog'))
 
-type FilterKind = 'all' | 'wrong_quiz' | 'pit'
-type ReviewStatusFilter = 'due' | 'pending' | 'mastered'
-
-const FILTER_TABS: readonly FilterKind[] = ['all', 'wrong_quiz', 'pit']
+const FILTER_TABS: readonly ReviewFilterKind[] = ['all', 'wrong_quiz', 'pit']
 
 const REVIEW_ACTION_BTN = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-[var(--surface-border)] bg-[color-mix(in_srgb,var(--surface-raised)_82%,transparent)] px-2.5 text-[11.5px] font-medium text-foreground whitespace-nowrap transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-45'
 const REVIEW_ACTION_ACCENT_BTN = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--reading-accent,var(--primary))_38%,transparent)] bg-[color-mix(in_srgb,var(--reading-accent,var(--primary))_12%,transparent)] px-2.5 text-[11.5px] font-medium text-[var(--reading-accent,var(--primary))] whitespace-nowrap transition-colors hover:bg-[color-mix(in_srgb,var(--reading-accent,var(--primary))_20%,transparent)] disabled:opacity-45'
@@ -67,35 +67,32 @@ export default function ReviewBankDialog({
   onStatsChanged?: () => void
 }) {
   const navigate = useNavigate()
-  const [kind, setKind] = useState<FilterKind>('all')
-  const [statusFilter, setStatusFilter] = useState<ReviewStatusFilter>('due')
-  const [loading, setLoading] = useState(false)
-  const [data, setData] = useState<ReviewBankResponse | null>(null)
-  const [error, setError] = useState('')
-  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({})
-  const [practicePicked, setPracticePicked] = useState<Record<string, { key: string; isCorrect: boolean; nextInterval?: number }>>({})
-  const [busyKey, setBusyKey] = useState<string | null>(null)
   const [topicQuizOpen, setTopicQuizOpen] = useState(false)
-
-  const loadBank = useCallback(async (targetStatus: ReviewStatusFilter) => {
-    setLoading(true)
-    setError('')
-    try {
-      const result = await fetchReviewBank({ kind: 'all', status: targetStatus, limit: 200 })
-      setData(result)
-    } catch {
-      setError('暂无法读取复习库，请稍后重试')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
+  const [topicQuizMounted, setTopicQuizMounted] = useState(false)
+  const [controller] = useState(() => createReviewBankController({
+    fetchReviewBank,
+    submitReviewQuizPractice,
+    updateReviewPitStatus,
+    onToastSuccess: message => toast.success(message),
+    onToastError: message => toast.error(message),
+    onStatsChanged,
+  }))
 
   useEffect(() => {
-    if (!open) return
-    setExpandedKeys({})
-    setPracticePicked({})
-    void loadBank(statusFilter)
-  }, [open, statusFilter, loadBank])
+    controller.updateCallbacks({
+      onToastSuccess: message => toast.success(message),
+      onToastError: message => toast.error(message),
+      onStatsChanged,
+    })
+  }, [controller, onStatsChanged])
+
+  useEffect(() => {
+    controller.setOpen(open)
+  }, [controller, open])
+
+  const state = useSyncExternalStore(controller.subscribe, controller.getState, controller.getState)
+  const { kind, statusFilter, error, expandedKeys, practicePicked, busyKey } = state
+  const { phase, currentData, visibleItems, counts } = controller.getView()
 
   const openNote = (item: ReviewBankItem) => {
     useTaskStore.getState().setCurrentTask(item.task_id)
@@ -111,86 +108,6 @@ export default function ReviewBankDialog({
     navigate('/?view=read')
   }
 
-  const toggleExpand = (key: string) => {
-    setExpandedKeys(prev => ({ ...prev, [key]: !prev[key] }))
-  }
-
-  const handlePracticePick = async (item: ReviewBankItem, itemKey: string, optionKey: string) => {
-    if (busyKey) return
-    setBusyKey(itemKey)
-    try {
-      const result = await submitReviewQuizPractice({
-        task_id: item.task_id,
-        section_id: item.section_id,
-        selected_key: optionKey,
-      })
-      setPracticePicked(prev => ({
-        ...prev,
-        [itemKey]: { key: optionKey, isCorrect: result.is_correct, nextInterval: result.interval_days },
-      }))
-      if (result.is_correct && result.interval_days) {
-        toast.success(`答对了，已安排 ${result.interval_days} 天后复习`)
-      }
-      onStatsChanged?.()
-    } catch {
-      const fallbackCorrect = Boolean(item.correct_key && optionKey === item.correct_key)
-      setPracticePicked(prev => ({
-        ...prev,
-        [itemKey]: { key: optionKey, isCorrect: fallbackCorrect },
-      }))
-    } finally {
-      setBusyKey(null)
-    }
-  }
-
-  const handleAdvancePitReview = async (item: ReviewBankItem, itemKey: string) => {
-    if (busyKey || !item.annotation_id) return
-    setBusyKey(itemKey)
-    try {
-      const result = await updateReviewPitStatus({
-        task_id: item.task_id,
-        section_id: item.section_id,
-        annotation_id: item.annotation_id,
-        remembered: true,
-      })
-      toast.success(`已记牢，${result.interval_days || 1} 天后再次复习`)
-      await loadBank(statusFilter)
-      onStatsChanged?.()
-    } catch {
-      toast.error('推进复习计划失败，请稍后重试')
-    } finally {
-      setBusyKey(null)
-    }
-  }
-
-  const handleToggleMastered = async (item: ReviewBankItem, itemKey: string, nextMastered: boolean) => {
-    if (busyKey) return
-    setBusyKey(itemKey)
-    try {
-      if (item.kind === 'wrong_quiz') {
-        await submitReviewQuizPractice({
-          task_id: item.task_id,
-          section_id: item.section_id,
-          mastered: nextMastered,
-        })
-      } else if (item.annotation_id) {
-        await updateReviewPitStatus({
-          task_id: item.task_id,
-          section_id: item.section_id,
-          annotation_id: item.annotation_id,
-          mastered: nextMastered,
-        })
-      }
-      toast.success(nextMastered ? '已标为掌握' : '已移回待复习')
-      await loadBank(statusFilter)
-      onStatsChanged?.()
-    } catch {
-      toast.error('更新复习状态失败，请稍后重试')
-    } finally {
-      setBusyKey(null)
-    }
-  }
-
   const activeIndex = FILTER_TABS.indexOf(kind)
   const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft' && event.key !== 'Home' && event.key !== 'End') return
@@ -200,18 +117,12 @@ export default function ReviewBankDialog({
       : event.key === 'End'
         ? FILTER_TABS.length - 1
         : (activeIndex + (event.key === 'ArrowRight' ? 1 : -1) + FILTER_TABS.length) % FILTER_TABS.length
-    setKind(FILTER_TABS[nextIndex])
+    controller.setKind(FILTER_TABS[nextIndex])
   }
-
-  const visibleItems = (data?.items || []).filter(item => {
-    if (kind === 'all') return true
-    if (kind === 'wrong_quiz') return item.kind === 'wrong_quiz'
-    return item.kind === 'pit_annotation'
-  })
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl max-h-[84dvh] flex flex-col gap-3">
+      <DialogContent className="review-bank-dialog sm:max-w-2xl">
         <DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
             <DialogTitle className="flex items-center gap-2">
@@ -222,7 +133,10 @@ export default function ReviewBankDialog({
               <button
                 type="button"
                 className={REVIEW_ACTION_ACCENT_BTN}
-                onClick={() => setTopicQuizOpen(true)}
+                onClick={() => {
+                  setTopicQuizMounted(true)
+                  setTopicQuizOpen(true)
+                }}
               >
                 <Layers size={12} strokeWidth={1.7} />
                 <span>专题小测</span>
@@ -237,27 +151,27 @@ export default function ReviewBankDialog({
                   role="radio"
                   aria-checked={statusFilter === 'due'}
                   className={`inline-flex items-center justify-center rounded-full px-2.5 py-1 leading-none transition-colors ${statusFilter === 'due' ? 'bg-[var(--surface-raised)] font-medium text-[var(--reading-accent,var(--primary))] shadow-[inset_0_0_0_1px_var(--surface-hairline)]' : 'text-muted-foreground hover:text-foreground'}`}
-                  onClick={() => setStatusFilter('due')}
+                  onClick={() => controller.setStatusFilter('due')}
                 >
-                  今日到期{typeof data?.due_total === 'number' ? ` (${data.due_total})` : ''}
+                  今日到期{typeof counts.due_total === 'number' ? ` (${counts.due_total})` : ''}
                 </button>
                 <button
                   type="button"
                   role="radio"
                   aria-checked={statusFilter === 'pending'}
                   className={`inline-flex items-center justify-center rounded-full px-2.5 py-1 leading-none transition-colors ${statusFilter === 'pending' ? 'bg-[var(--surface-raised)] font-medium text-[var(--reading-accent,var(--primary))] shadow-[inset_0_0_0_1px_var(--surface-hairline)]' : 'text-muted-foreground hover:text-foreground'}`}
-                  onClick={() => setStatusFilter('pending')}
+                  onClick={() => controller.setStatusFilter('pending')}
                 >
-                  待复习{typeof data?.pending_total === 'number' ? ` (${data.pending_total})` : ''}
+                  待复习{typeof counts.pending_total === 'number' ? ` (${counts.pending_total})` : ''}
                 </button>
                 <button
                   type="button"
                   role="radio"
                   aria-checked={statusFilter === 'mastered'}
                   className={`inline-flex items-center justify-center rounded-full px-2.5 py-1 leading-none transition-colors ${statusFilter === 'mastered' ? 'bg-[var(--surface-raised)] font-medium text-[var(--reading-accent,var(--primary))] shadow-[inset_0_0_0_1px_var(--surface-hairline)]' : 'text-muted-foreground hover:text-foreground'}`}
-                  onClick={() => setStatusFilter('mastered')}
+                  onClick={() => controller.setStatusFilter('mastered')}
                 >
-                  已掌握{typeof data?.mastered_total === 'number' ? ` (${data.mastered_total})` : ''}
+                  已掌握{typeof counts.mastered_total === 'number' ? ` (${counts.mastered_total})` : ''}
                 </button>
               </div>
             </div>
@@ -277,9 +191,9 @@ export default function ReviewBankDialog({
         >
           <span className="codex-segmented-thumb" aria-hidden="true" />
           {([
-            { id: 'all', label: `全部${data ? ` (${data.total})` : ''}` },
-            { id: 'wrong_quiz', label: `错题${data ? ` (${data.wrong_quiz_count})` : ''}` },
-            { id: 'pit', label: `高频避坑${data ? ` (${data.pit_count})` : ''}` },
+            { id: 'all', label: `全部${currentData ? ` (${currentData.total})` : ''}` },
+            { id: 'wrong_quiz', label: `错题${currentData ? ` (${currentData.wrong_quiz_count})` : ''}` },
+            { id: 'pit', label: `高频避坑${currentData ? ` (${currentData.pit_count})` : ''}` },
           ] as const).map(tab => (
             <button
               key={tab.id}
@@ -287,23 +201,23 @@ export default function ReviewBankDialog({
               role="tab"
               aria-selected={kind === tab.id}
               className={`codex-segmented-tab text-xs ${kind === tab.id ? 'is-active' : ''}`}
-              onClick={() => setKind(tab.id)}
+              onClick={() => controller.setKind(tab.id)}
             >
               {tab.label}
             </button>
           ))}
         </div>
 
-        <div key={`${statusFilter}:${kind}`} className="codex-segmented-panel min-h-0 flex-1 overflow-y-auto px-0.5 pr-2" role="tabpanel" aria-label="复习条目列表">
-          {loading ? (
-            <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
+        <div className="review-bank-panel px-0.5 pr-2" role="tabpanel" aria-label="复习条目列表">
+          {phase === 'loading' ? (
+            <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
               <Loader2 size={15} className="animate-spin" />
               <span>正在汇总复习条目…</span>
             </div>
-          ) : error ? (
-            <p className="py-10 text-center text-xs text-destructive" role="alert">{error}</p>
-          ) : !visibleItems.length ? (
-            <div className="flex flex-col items-center justify-center gap-2 py-12 text-center text-muted-foreground">
+          ) : phase === 'error' ? (
+            <div className="flex flex-1 items-center justify-center text-center text-xs text-destructive" role="alert">{error}</div>
+          ) : phase === 'empty' ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-muted-foreground">
               <CheckCircle2 size={22} strokeWidth={1.5} className="opacity-60" />
               <p className="text-xs">
                 {statusFilter === 'due'
@@ -312,13 +226,13 @@ export default function ReviewBankDialog({
                     ? '当前没有待复习条目'
                     : '暂未标记已掌握条目'}
               </p>
-              {statusFilter === 'due' && (data?.pending_total || 0) > 0 && (
+              {statusFilter === 'due' && (counts.pending_total || 0) > 0 && (
                 <button
                   type="button"
                   className={REVIEW_ACTION_BTN}
-                  onClick={() => setStatusFilter('pending')}
+                  onClick={() => controller.setStatusFilter('pending')}
                 >
-                  查看全部待复习 ({data?.pending_total})
+                  查看全部待复习 ({counts.pending_total})
                 </button>
               )}
             </div>
@@ -343,7 +257,7 @@ export default function ReviewBankDialog({
                   >
                     <div
                       className="cursor-pointer p-3"
-                      onClick={() => toggleExpand(key)}
+                      onClick={() => controller.toggleExpand(key)}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -392,7 +306,7 @@ export default function ReviewBankDialog({
                             title={isExpanded ? '收起' : '展开'}
                             onClick={(event) => {
                               event.stopPropagation()
-                              toggleExpand(key)
+                              controller.toggleExpand(key)
                             }}
                           >
                             <ChevronDown size={14} className={`transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`} />
@@ -431,7 +345,7 @@ export default function ReviewBankDialog({
                                   type="button"
                                   disabled={answered || busy}
                                   className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${optClass}`}
-                                  onClick={() => void handlePracticePick(item, key, opt.key)}
+                                  onClick={() => void controller.handlePracticePick(item, key, opt.key)}
                                 >
                                   <span className="flex min-w-0 items-center gap-2">
                                     <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--surface-hover)] font-mono text-[11px] font-semibold">
@@ -463,11 +377,7 @@ export default function ReviewBankDialog({
                             <button
                               type="button"
                               className={REVIEW_ACTION_BTN}
-                              onClick={() => setPracticePicked(prev => {
-                                const next = { ...prev }
-                                delete next[key]
-                                return next
-                              })}
+                              onClick={() => controller.clearPracticePick(key)}
                             >
                               <RotateCcw size={12} />
                               <span>再试一次</span>
@@ -477,7 +387,7 @@ export default function ReviewBankDialog({
                             type="button"
                             disabled={busy}
                             className={isMastered ? REVIEW_ACTION_BTN : REVIEW_ACTION_ACCENT_BTN}
-                            onClick={() => void handleToggleMastered(item, key, !isMastered)}
+                            onClick={() => void controller.handleToggleMastered(item, key, !isMastered)}
                           >
                             <CheckCircle2 size={12} />
                             <span>{isMastered ? '移回待复习' : '标为已掌握'}</span>
@@ -501,7 +411,7 @@ export default function ReviewBankDialog({
                                   type="button"
                                   disabled={busy}
                                   className={REVIEW_ACTION_BTN}
-                                  onClick={() => void handleAdvancePitReview(item, key)}
+                                  onClick={() => void controller.handleAdvancePitReview(item, key)}
                                 >
                                   <Clock size={12} />
                                   <span>记住了</span>
@@ -511,7 +421,7 @@ export default function ReviewBankDialog({
                                 type="button"
                                 disabled={busy}
                                 className={isMastered ? REVIEW_ACTION_BTN : REVIEW_ACTION_ACCENT_BTN}
-                                onClick={() => void handleToggleMastered(item, key, !isMastered)}
+                                onClick={() => void controller.handleToggleMastered(item, key, !isMastered)}
                               >
                                 <CheckCircle2 size={12} />
                                 <span>{isMastered ? '移回待复习' : '标为已掌握'}</span>
@@ -528,14 +438,13 @@ export default function ReviewBankDialog({
           )}
         </div>
       </DialogContent>
-      {topicQuizOpen && (
+      {topicQuizMounted && (
         <Suspense fallback={null}>
           <TopicQuizDialog
             open={topicQuizOpen}
             onOpenChange={setTopicQuizOpen}
             onCompleted={() => {
-              void loadBank(statusFilter)
-              onStatsChanged?.()
+              void controller.handleTopicQuizCompleted()
             }}
           />
         </Suspense>

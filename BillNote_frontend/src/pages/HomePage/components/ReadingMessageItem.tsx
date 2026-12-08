@@ -20,7 +20,7 @@ interface AttachmentActions {
 export const ReadingAttachmentCard = memo(function ReadingAttachmentCard({ attachment: a, onQuote, onImage, onPreview, onRemove }: AttachmentActions & { attachment: ReadingAttachment; onRemove?: () => void }) {
   return a.type === 'quote' ? <QuoteAttachment attachment={a} onOriginal={parts => onQuote(a, parts)} onRemove={onRemove} /> : <div className={`assistant-attachment ${a.imageSource ? 'assistant-attachment--note-image' : ''}`} data-removable={Boolean(onRemove)}>
     <button className="assistant-attachment-content" onClick={() => onPreview(a)} title={a.imageSource ? `预览附件 · ${a.imageSource.title}${a.versionId ? ` · ${a.versionId}` : ''}` : '预览附件'}>
-      {a.type === 'image' ? <img src={a.data_url} alt={a.name} /> : <MessageSquare size={15} />}
+      {a.type === 'image' ? <img src={a.data_url} alt={a.name} loading="lazy" decoding="async" /> : <MessageSquare size={15} />}
       <span><strong>{a.name}</strong><small>{a.imageSource ? `${a.imageSource.title}${a.versionId ? ` · ${a.versionId.slice(-6)}` : ''}${a.imageSource.timestamp ? ` · ${a.imageSource.timestamp}` : ''}` : a.type === 'image' ? '图片' : a.text?.slice(0, 20)}</small></span>
     </button>{a.imageSource && <button type="button" className="assistant-image-origin" aria-label={`回到原图：${a.name}`} title="回到笔记原图" onClick={() => onImage(a)}><ArrowRight size={13} /></button>}{onRemove && <button className="assistant-attachment-remove" aria-label={`移除 ${a.name}`} onClick={onRemove}><X size={13} /></button>}
   </div>

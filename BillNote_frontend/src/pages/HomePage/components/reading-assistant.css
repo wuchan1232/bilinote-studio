@@ -208,6 +208,7 @@
 .reading-chat-prompts button { text-align: left; padding: 7px 10px; border: 1px solid var(--surface-border); border-radius: 8px; font-size: 12px; }
 .reading-chat-prompts button:hover { background: var(--surface-hover); color: var(--surface-text); }
 .reading-message { margin-bottom: 22px; line-height: 1.75; }
+.reading-message:not(:last-of-type) { content-visibility: auto; contain-intrinsic-size: auto 120px; }
 .reading-message--user { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; width: fit-content; min-width: 0; max-width: 90%; margin-left: auto; }
 .reading-user-bubble { width: fit-content; min-width: 0; max-width: 100%; padding: 8px 14px; border: 1px solid var(--surface-user-border); border-radius: 16px 16px 5px 16px; background: var(--surface-user-message); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06); line-height: 1.6; }
 .reading-user-bubble p { margin: 0; }

@@ -1,7 +1,7 @@
 import { shouldSendMessage, sendShortcutLabel } from '@/utils/sendShortcut'
 import { scrollMotion } from '@/utils/motion'
 import { useInterfaceStore } from '@/store/interfaceStore'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowUp, BookmarkPlus, Check, ExternalLink, Loader2, Plus, RefreshCw, RotateCcw, X } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -59,43 +59,276 @@ function formatSessionOption(session: OrganizerSession): string {
   return `${firstPrompt}${badge} · ${stamp}`
 }
 
+const statusNames = {
+  idle: '可以开始对话',
+  planning: '正在处理中',
+  executing: '正在执行操作',
+  undoing: '正在撤销操作',
+  clarification: '需要补充信息',
+  refused: '等待调整需求',
+  awaiting_approval: '等待确认计划',
+  completed: '本轮已完成',
+  cancelled: '已停止，可继续对话',
+  failed: '请求未完成',
+  interrupted: '上次处理已中断',
+} as const
+
+interface OrganizerMessageItemProps {
+  message: OrganizerMessage
+  sessionId?: string
+  busy: boolean
+  executing: boolean
+  pending: boolean
+  saving: boolean
+  resolveNoteTitle: (plan: OrganizerPlan, id: string) => string
+  onExecute: (message: OrganizerMessage) => void
+  onUndo: (message: OrganizerMessage) => void
+  onCancel: (messageId: string) => void
+  onSaveAsNote: (message: OrganizerMessage) => void
+  onOpenSavedNote: (taskId: string) => void
+}
+
+const OrganizerMessageItem = memo(function OrganizerMessageItem({
+  message,
+  sessionId,
+  busy,
+  executing,
+  pending,
+  saving,
+  resolveNoteTitle,
+  onExecute,
+  onUndo,
+  onCancel,
+  onSaveAsNote,
+  onOpenSavedNote,
+}: OrganizerMessageItemProps) {
+  const showStreamingBody = Boolean(message.active && message.work_phase === 'generating' && message.text.trim())
+  const showWorkText = Boolean(message.active && message.work_phase !== 'generating' && message.text.trim())
+  const hasCandidates = Boolean((message.video_candidates && message.video_candidates.length > 0) || message.video_search_meta?.warnings?.length)
+  const canSaveAsNote = Boolean(
+    sessionId
+    && message.role === 'assistant'
+    && !message.active
+    && message.text.trim().length > 0
+    && !['cancelled', 'superseded'].includes(message.phase || '')
+    && !message.text.startsWith('模型请求未完成：')
+    && !message.text.startsWith('当前任务已停止'),
+  )
+
+  return (
+    <article className={`organizer-message organizer-message--${message.role}`}>
+      {message.role === 'user' && <p className="organizer-message-text">{message.text}</p>}
+      {message.role === 'assistant' && (
+        <WorkProgress
+          entries={message.work_log}
+          text={showWorkText ? message.text : undefined}
+          events={message.tool_events}
+          active={message.active}
+          phase={message.work_phase}
+        />
+      )}
+      {message.role === 'assistant' && ((!message.active && message.text) || showStreamingBody) && (
+        <AssistantMarkdown content={message.text} streaming={Boolean(message.active)} />
+      )}
+      {!!message.sources?.length && <SourceList sources={message.sources} />}
+
+      {hasCandidates && sessionId && (
+        <VideoCandidatesCard
+          sessionId={sessionId}
+          candidates={message.video_candidates || []}
+          meta={message.video_search_meta}
+          disabled={Boolean(message.active)}
+        />
+      )}
+
+      {message.phase === 'superseded' && <div className="organizer-result">旧计划已被后续需求替代，不能再执行。</div>}
+      {message.plan?.query_note_ids?.length ? (
+        <ul className="organizer-query-results">
+          {message.plan.query_note_ids.map(id => <li key={id}>{resolveNoteTitle(message.plan!, id)}</li>)}
+        </ul>
+      ) : null}
+
+      {message.plan && message.plan.operations.length > 0 && (
+        <PlanActionCard
+          message={message}
+          busy={busy}
+          executing={executing}
+          pendingExists={pending}
+          onExecute={onExecute}
+          onUndo={onUndo}
+          onCancel={onCancel}
+        />
+      )}
+
+      {canSaveAsNote && (
+        <div className="organizer-message-actions">
+          {message.saved_note_id ? (
+            <button
+              type="button"
+              className="organizer-save-note-btn is-saved"
+              onClick={() => onOpenSavedNote(message.saved_note_id!)}
+            >
+              <ExternalLink size={12} aria-hidden="true" />
+              <span>打开已存笔记</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="organizer-save-note-btn"
+              disabled={saving}
+              onClick={() => onSaveAsNote(message)}
+            >
+              {saving
+                ? <Loader2 size={12} className="organizer-spin" aria-hidden="true" />
+                : <BookmarkPlus size={12} aria-hidden="true" />}
+              <span>存为新笔记</span>
+            </button>
+          )}
+        </div>
+      )}
+    </article>
+  )
+})
+
+interface OrganizerComposerProps {
+  model: ReturnType<typeof useOrganizerStore.getState>['model']
+  controls: ReturnType<typeof useModelWebSearchSettings>
+  contextBudget: ReturnType<typeof useModelContext>['budget']
+  session: OrganizerSession | null
+  busyState: ReturnType<typeof useOrganizerStore.getState>['busy']
+  busy: boolean
+  pending: boolean
+  catalogError: string | null
+  catalogLoading: boolean
+  onReloadCatalog: () => void
+  onSend: (instruction: string) => void
+}
+
+function OrganizerComposer({
+  model,
+  controls,
+  contextBudget,
+  session,
+  busyState,
+  busy,
+  pending,
+  catalogError,
+  catalogLoading,
+  onReloadCatalog,
+  onSend,
+}: OrganizerComposerProps) {
+  const draft = useOrganizerStore(state => state.draft)
+  const setDraft = useOrganizerStore(state => state.setDraft)
+  const setModel = useOrganizerStore(state => state.setModel)
+  const setControls = useOrganizerStore(state => state.setControls)
+  const cancel = useOrganizerStore(state => state.cancel)
+  const sendKey = useInterfaceStore(current => current.sendKey)
+  const composer = useComposerTextarea(draft, 54)
+  const slash = useCompactCommand(draft, busy || session?.status === 'planning', () => onSend('/compact'))
+  const disabled = busy || session?.status === 'planning' || !model || !draft.trim()
+
+  const triggerSend = (override?: string) => {
+    const instruction = (override ?? draft).trim()
+    if (!instruction || !model || busy || session?.status === 'planning') return
+    onSend(instruction)
+  }
+
+  return (
+    <div className="organizer-compose-area">
+      <div className="organizer-compose-inner">
+        {catalogError && (
+          <div className="organizer-error" role="alert">
+            {catalogError}
+            <button disabled={busy || catalogLoading} onClick={onReloadCatalog}>重新读取</button>
+          </div>
+        )}
+        {!model && <div className="organizer-config-hint">请在左侧「设置 · 模型与 API」中选择知识助手默认模型。</div>}
+        <div className="organizer-composer">
+          <SlashCommandMenu open={slash.open} id={slash.id} onSelect={slash.select} />
+          <textarea
+            ref={composer}
+            aria-controls={slash.open ? slash.id : undefined}
+            aria-activedescendant={slash.open ? `${slash.id}-compact` : undefined}
+            onBlur={slash.dismiss}
+            aria-label="向知识助手提问、搜索视频或整理笔记"
+            maxLength={4000}
+            placeholder={pending ? '继续补充或调整当前计划…' : '提问全库笔记、搜索 B 站 / YouTube 视频或自然语言整理资料…'}
+            value={draft}
+            onChange={event => setDraft(event.target.value)}
+            onKeyDown={event => {
+              if (slash.onKeyDown(event)) return
+              if (shouldSendMessage(event, useInterfaceStore.getState().sendKey)) {
+                event.preventDefault()
+                triggerSend()
+              }
+            }}
+            rows={1}
+          />
+          <div className="organizer-compose-toolbar">
+            <AIControls
+              contextBudget={contextBudget}
+              modelPicker={
+                <PurposeModelPicker
+                  inline
+                  value={model}
+                  onChange={setModel}
+                  label="知识助手模型"
+                  disabled={busy}
+                  controls={controls}
+                  onControlsChange={setControls}
+                />
+              }
+              modelName={model?.model_name}
+              value={controls}
+              context={session?.context || undefined}
+              draft={draft}
+            />
+            {(busyState === 'planning' || busyState === 'compacting' || session?.status === 'planning') && session ? (
+              <button className="organizer-send" aria-label="停止知识助手处理" title="停止当前处理" onClick={() => void cancel()}>
+                <X size={17} aria-hidden="true" />
+              </button>
+            ) : (
+              <button className="organizer-send" aria-label="发送消息给知识助手" title={sendShortcutLabel(sendKey)} disabled={disabled} onClick={() => triggerSend()}>
+                {busy ? <Loader2 size={17} className="organizer-spin" aria-hidden="true" /> : <ArrowUp size={18} aria-hidden="true" />}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export default function OrganizerPage() {
   const navigate = useNavigate()
-  const state = useOrganizerStore()
-  const sendKey = useInterfaceStore(current => current.sendKey)
+  const session = useOrganizerStore(state => state.session)
+  const sessions = useOrganizerStore(state => state.sessions)
+  const messages = useOrganizerStore(state => state.messages)
+  const busyState = useOrganizerStore(state => state.busy)
+  const error = useOrganizerStore(state => state.error)
+  const errorDetails = useOrganizerStore(state => state.errorDetails)
+  const compactNotice = useOrganizerStore(state => state.compactNotice)
+  const storeControls = useOrganizerStore(state => state.controls)
+  const storeModel = useOrganizerStore(state => state.model)
+  const modelOverridden = useOrganizerStore(state => state.modelOverridden)
+  const retentionPreview = useOrganizerStore(state => state.retentionPreview)
   const defaultModel = usePurposeModelStore(current => current.defaults.organizer)
-  const model = state.modelOverridden ? state.model : defaultModel
+  const model = modelOverridden ? storeModel : defaultModel
   const tasks = useTaskStore(current => current.tasks)
   const loadFolders = useFolderStore(current => current.loadFolders)
   const loadLibrary = useLibraryStore(current => current.loadLibrary)
   const [catalogError, setCatalogError] = useState<string | null>(null)
   const [catalogLoading, setCatalogLoading] = useState(true)
   const [savingMessageId, setSavingMessageId] = useState<string | null>(null)
-  const { setControls } = state
   const protocol = useEffectiveProviderProtocol(model?.provider_id)
   const { capabilities } = useModelCapabilities(model?.provider_id, model?.model_name, protocol)
-  const controls = useModelWebSearchSettings(model, state.controls, true, capabilities?.external_search_available)
+  const controls = useModelWebSearchSettings(model, storeControls, true, capabilities?.external_search_available)
   const { budget: contextBudget } = useModelContext(model?.provider_id, model?.model_name)
-  const composer = useComposerTextarea(state.draft, 54)
   const bottom = useRef<HTMLDivElement>(null)
-  const busy = Boolean(state.busy) || state.session?.status === 'executing' || state.session?.status === 'undoing'
-  const pendingMessage = state.messages.find(message => message.phase === 'pending')
+  const busy = Boolean(busyState) || session?.status === 'executing' || session?.status === 'undoing'
+  const pendingMessage = useMemo(() => messages.find(message => message.phase === 'pending'), [messages])
   const pending = Boolean(pendingMessage)
-  const detachedPlanning = !state.busy && state.session?.status === 'planning'
-
-  const statusNames = {
-    idle: '可以开始对话',
-    planning: '正在处理中',
-    executing: '正在执行操作',
-    undoing: '正在撤销操作',
-    clarification: '需要补充信息',
-    refused: '等待调整需求',
-    awaiting_approval: '等待确认计划',
-    completed: '本轮已完成',
-    cancelled: '已停止，可继续对话',
-    failed: '请求未完成',
-    interrupted: '上次处理已中断',
-  }
+  const detachedPlanning = !busyState && session?.status === 'planning'
 
   const loadCatalog = useCallback(async () => {
     setCatalogLoading(true)
@@ -121,9 +354,9 @@ export default function OrganizerPage() {
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'end', behavior: scrollMotion() })
-  }, [state.messages, state.busy, state.error])
+  }, [messages, busyState, error])
 
-  const refreshAfterChange = async () => {
+  const refreshAfterChange = useCallback(async () => {
     setCatalogLoading(true)
     try {
       const folderData = await getNoteFolders()
@@ -136,12 +369,11 @@ export default function OrganizerPage() {
     } finally {
       setCatalogLoading(false)
     }
-  }
+  }, [loadLibrary])
 
-  const send = (override?: string) => {
-    const instruction = (override ?? state.draft).trim()
-    if (!instruction || !model || busy || state.session?.status === 'planning') return
-    void state.send({
+  const send = useCallback((instruction: string) => {
+    if (!instruction || !model || busy || session?.status === 'planning') return
+    void useOrganizerStore.getState().send({
       instruction,
       ...webSearchState(
         settingsForModel(controls, model.model_name, requestEffortChoices(model.model_name, protocol)),
@@ -153,90 +385,111 @@ export default function OrganizerPage() {
       model_name: model.model_name,
       scope: { kind: 'all' },
     })
-  }
+  }, [model, busy, session?.status, controls, protocol, capabilities, contextBudget.user_limit])
 
-  const slash = useCompactCommand(state.draft, busy || state.session?.status === 'planning', () => send('/compact'))
-  const perform = async (message: OrganizerMessage, undo = false) => {
-    if (await (undo ? state.undo(message.id) : state.execute(message.id))) await refreshAfterChange()
-  }
+  const perform = useCallback(async (message: OrganizerMessage, undo = false) => {
+    const store = useOrganizerStore.getState()
+    if (await (undo ? store.undo(message.id) : store.execute(message.id))) await refreshAfterChange()
+  }, [refreshAfterChange])
 
-  const handleSaveAsNote = async (message: OrganizerMessage) => {
-    const sessionId = state.session?.session_id
+  const handleExecuteMessage = useCallback((message: OrganizerMessage) => {
+    void perform(message, false)
+  }, [perform])
+
+  const handleUndoMessage = useCallback((message: OrganizerMessage) => {
+    void perform(message, true)
+  }, [perform])
+
+  const handleCancelMessage = useCallback((messageId: string) => {
+    void useOrganizerStore.getState().cancel(messageId)
+  }, [])
+
+  const handleSaveAsNote = useCallback(async (message: OrganizerMessage) => {
+    const sessionId = useOrganizerStore.getState().session?.session_id
     if (!sessionId || savingMessageId || message.active) return
     setSavingMessageId(message.id)
     try {
       const saved = await saveOrganizerNote(sessionId, { message_id: message.id })
-      state.markMessageSaved(message.id, saved.task_id, saved.title)
+      useOrganizerStore.getState().markMessageSaved(message.id, saved.task_id, saved.title)
       try {
         const notes = await listNotes()
         useTaskStore.setState({ tasks: notes })
       } catch { /* Non-fatal library sync failure */ }
       toast.success(saved.already_saved ? '已关联到已保存的笔记' : `已保存为新笔记：${saved.title}`)
-    } catch (error) {
-      const msg = (error as { msg?: string; message?: string })?.msg || (error as Error)?.message || '保存为新笔记失败'
+    } catch (err) {
+      const msg = (err as { msg?: string; message?: string })?.msg || (err as Error)?.message || '保存为新笔记失败'
       toast.error(msg)
     } finally {
       setSavingMessageId(null)
     }
-  }
+  }, [savingMessageId])
 
-  const handleOpenSavedNote = async (taskId: string) => {
+  const handleOpenSavedNote = useCallback(async (taskId: string) => {
     try {
       if (await openNoteSource({ note_id: taskId, source_type: 'note', text: '' })) navigate('/?view=read')
     } catch {
       toast.error('该笔记暂不可用，请刷新笔记库后重试')
     }
-  }
+  }, [navigate])
 
-  const noteTitle = (plan: OrganizerPlan, id: string) =>
-    plan.notes?.find(note => note.id === id)?.title || tasks.find(task => task.id === id)?.audioMeta?.title || `笔记 ${id}`
-  const disabled = busy || state.session?.status === 'planning' || !model || !state.draft.trim()
+  const taskTitleMap = useMemo(
+    () => new Map(tasks.map(task => [task.id, task.audioMeta?.title || ''])),
+    [tasks],
+  )
+  const resolveNoteTitle = useCallback(
+    (plan: OrganizerPlan, id: string) => plan.notes?.find(note => note.id === id)?.title || taskTitleMap.get(id) || `笔记 ${id}`,
+    [taskTitleMap],
+  )
+  const sessionOptions = useMemo(
+    () => [
+      { value: '', label: '选择历史对话' },
+      ...sessions.map(item => ({
+        value: item.session_id,
+        label: formatSessionOption(item),
+      })),
+    ],
+    [sessions],
+  )
 
   return (
-    <main className={`organizer-page ${!state.messages.length ? 'organizer-page--empty' : ''}`}>
+    <main className={`organizer-page ${!messages.length ? 'organizer-page--empty' : ''}`}>
       <header className="organizer-topbar">
         <span className="organizer-title">知识助手</span>
         <ChoiceSelect
           className="organizer-session-select"
           label="历史对话"
-          value={state.session?.session_id || ''}
+          value={session?.session_id || ''}
           disabled={busy}
-          onChange={id => { if (id) void state.restore(id) }}
-          options={[
-            { value: '', label: '选择历史对话' },
-            ...state.sessions.map(session => ({
-              value: session.session_id,
-              label: formatSessionOption(session),
-            })),
-          ]}
+          onChange={id => { if (id) void useOrganizerStore.getState().restore(id) }}
+          options={sessionOptions}
         />
-        <button className="organizer-text-button" onClick={() => void state.clear()} disabled={busy || !state.messages.length}>
+        <button className="organizer-text-button" onClick={() => void useOrganizerStore.getState().clear()} disabled={busy || !messages.length}>
           <Plus size={14} aria-hidden="true" />
           新对话
         </button>
       </header>
 
       <div className="organizer-canvas">
-        {!!state.messages.length && (
+        {!!messages.length && (
           <div className="organizer-current-target">
             <span>全库对话 · 自动检索与工具协作</span>
-            <span>{state.busy === 'compacting' ? '压缩中' : state.busy === 'loading' ? '读取中' : state.session ? statusNames[state.session.status] : ''}</span>
+            <span>{busyState === 'compacting' ? '压缩中' : busyState === 'loading' ? '读取中' : session ? statusNames[session.status] : ''}</span>
           </div>
         )}
-        {state.compactNotice && <div className="organizer-current-target" role="status">{state.compactNotice}</div>}
+        {compactNotice && <div className="organizer-current-target" role="status">{compactNotice}</div>}
         {detachedPlanning && (
           <aside className="organizer-pending-summary" role="status">
             <span>后台仍在处理上一轮请求，可手动刷新同步或停止当前任务。</span>
             <div>
-              <button type="button" onClick={() => void state.refresh()}><RefreshCw size={13} aria-hidden="true" />刷新状态</button>
-              <button type="button" onClick={() => void state.cancel()}><X size={13} aria-hidden="true" />停止</button>
+              <button type="button" onClick={() => void useOrganizerStore.getState().refresh()}><RefreshCw size={13} aria-hidden="true" />刷新状态</button>
+              <button type="button" onClick={() => void useOrganizerStore.getState().cancel()}><X size={13} aria-hidden="true" />停止</button>
             </div>
           </aside>
         )}
-        {state.session?.status === 'interrupted' && (
+        {session?.status === 'interrupted' && (
           <aside className="organizer-pending-summary" role="status">
             <span>上次处理已中断，恢复后可继续对话；不会自动执行计划。</span>
-            <button disabled={busy} onClick={() => void state.recover()}><RotateCcw size={13} aria-hidden="true" />恢复对话</button>
+            <button disabled={busy} onClick={() => void useOrganizerStore.getState().recover()}><RotateCcw size={13} aria-hidden="true" />恢复对话</button>
           </aside>
         )}
         {pendingMessage && (
@@ -244,7 +497,7 @@ export default function OrganizerPage() {
             <div><strong title="核对计划后执行；输入新要求可修改计划">待确认 · {pendingMessage.plan!.operations.length} 项操作</strong></div>
             <div>
               <button onClick={() => document.getElementById(`organizer-plan-${pendingMessage.id}`)?.scrollIntoView({ block: 'start', behavior: scrollMotion() })}>详情</button>
-              <button disabled={busy} onClick={() => void state.cancel(pendingMessage.id)}>取消</button>
+              <button disabled={busy} onClick={() => void useOrganizerStore.getState().cancel(pendingMessage.id)}>取消</button>
               <button className="organizer-primary" disabled={busy} onClick={() => void perform(pendingMessage)}><Check size={13} aria-hidden="true" />确认执行</button>
             </div>
           </aside>
@@ -252,12 +505,12 @@ export default function OrganizerPage() {
 
         <section className="organizer-thread" aria-label="知识助手对话">
           <div className="organizer-thread-inner">
-            {!state.messages.length && (
+            {!messages.length && (
               <div className="organizer-welcome">
                 <h1>跨库问答、发现视频与整理笔记</h1>
                 <div className="organizer-suggestions">
                   {suggestions.map(text => (
-                    <button key={text} type="button" disabled={busy} onClick={() => state.setDraft(text)}>
+                    <button key={text} type="button" disabled={busy} onClick={() => useOrganizerStore.getState().setDraft(text)}>
                       <span>{text}</span>
                       <ArrowUp size={13} aria-hidden="true" />
                     </button>
@@ -266,111 +519,40 @@ export default function OrganizerPage() {
               </div>
             )}
 
-            {state.messages.map(message => {
-              const showStreamingBody = Boolean(message.active && message.work_phase === 'generating' && message.text.trim())
-              const showWorkText = Boolean(message.active && message.work_phase !== 'generating' && message.text.trim())
-              const hasCandidates = Boolean((message.video_candidates && message.video_candidates.length > 0) || message.video_search_meta?.warnings?.length)
-              const canSaveAsNote = Boolean(
-                state.session?.session_id
-                && message.role === 'assistant'
-                && !message.active
-                && message.text.trim().length > 0
-                && !['cancelled', 'superseded'].includes(message.phase || '')
-                && !message.text.startsWith('模型请求未完成：')
-                && !message.text.startsWith('当前任务已停止'),
-              )
+            {messages.map(message => (
+              <OrganizerMessageItem
+                key={message.id}
+                message={message}
+                sessionId={session?.session_id}
+                busy={busy}
+                executing={busyState === 'executing'}
+                pending={pending}
+                saving={savingMessageId === message.id}
+                resolveNoteTitle={resolveNoteTitle}
+                onExecute={handleExecuteMessage}
+                onUndo={handleUndoMessage}
+                onCancel={handleCancelMessage}
+                onSaveAsNote={handleSaveAsNote}
+                onOpenSavedNote={handleOpenSavedNote}
+              />
+            ))}
 
-              return (
-                <article className={`organizer-message organizer-message--${message.role}`} key={message.id}>
-                  {message.role === 'user' && <p className="organizer-message-text">{message.text}</p>}
-                  {message.role === 'assistant' && (
-                    <WorkProgress
-                      entries={message.work_log}
-                      text={showWorkText ? message.text : undefined}
-                      events={message.tool_events}
-                      active={message.active}
-                      phase={message.work_phase}
-                    />
-                  )}
-                  {message.role === 'assistant' && ((!message.active && message.text) || showStreamingBody) && (
-                    <AssistantMarkdown content={message.text} streaming={Boolean(message.active)} />
-                  )}
-                  {!!message.sources?.length && <SourceList sources={message.sources} />}
-
-                  {hasCandidates && state.session?.session_id && (
-                    <VideoCandidatesCard
-                      sessionId={state.session.session_id}
-                      candidates={message.video_candidates || []}
-                      meta={message.video_search_meta}
-                      disabled={Boolean(message.active)}
-                    />
-                  )}
-
-                  {message.phase === 'superseded' && <div className="organizer-result">旧计划已被后续需求替代，不能再执行。</div>}
-                  {message.plan?.query_note_ids?.length ? (
-                    <ul className="organizer-query-results">
-                      {message.plan.query_note_ids.map(id => <li key={id}>{noteTitle(message.plan!, id)}</li>)}
-                    </ul>
-                  ) : null}
-
-                  {message.plan && message.plan.operations.length > 0 && (
-                    <PlanActionCard
-                      message={message}
-                      busy={busy}
-                      executing={state.busy === 'executing'}
-                      pendingExists={pending}
-                      onExecute={msg => void perform(msg, false)}
-                      onUndo={msg => void perform(msg, true)}
-                      onCancel={id => void state.cancel(id)}
-                    />
-                  )}
-
-                  {canSaveAsNote && (
-                    <div className="organizer-message-actions">
-                      {message.saved_note_id ? (
-                        <button
-                          type="button"
-                          className="organizer-save-note-btn is-saved"
-                          onClick={() => void handleOpenSavedNote(message.saved_note_id!)}
-                        >
-                          <ExternalLink size={12} aria-hidden="true" />
-                          <span>打开已存笔记</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="organizer-save-note-btn"
-                          disabled={savingMessageId === message.id}
-                          onClick={() => void handleSaveAsNote(message)}
-                        >
-                          {savingMessageId === message.id
-                            ? <Loader2 size={12} className="organizer-spin" aria-hidden="true" />
-                            : <BookmarkPlus size={12} aria-hidden="true" />}
-                          <span>存为新笔记</span>
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </article>
-              )
-            })}
-
-            {state.busy && !state.messages.some(message => message.active) && <WorkProgress active phase={state.busy} />}
-            {state.error && (
+            {busyState && !messages.some(message => message.active) && <WorkProgress active phase={busyState} />}
+            {error && (
               <div className="organizer-error" role="alert">
-                {state.error}
-                {state.errorDetails && (
+                {error}
+                {errorDetails && (
                   <details className="organizer-error-details">
                     <summary>查看错误详情</summary>
                     <dl>
-                      <dt>类别</dt><dd>{state.errorDetails.kind}</dd>
-                      <dt>HTTP 状态</dt><dd>{state.errorDetails.http_status ?? '未提供'}</dd>
-                      <dt>供应商代码</dt><dd>{state.errorDetails.upstream_code || '未提供'}</dd>
-                      <dt>请求 ID</dt><dd>{state.errorDetails.request_id || '未提供'}</dd>
-                      <dt>协议</dt><dd>{state.errorDetails.protocol}</dd>
-                      <dt>时间</dt><dd>{state.errorDetails.occurred_at}</dd>
+                      <dt>类别</dt><dd>{errorDetails.kind}</dd>
+                      <dt>HTTP 状态</dt><dd>{errorDetails.http_status ?? '未提供'}</dd>
+                      <dt>供应商代码</dt><dd>{errorDetails.upstream_code || '未提供'}</dd>
+                      <dt>请求 ID</dt><dd>{errorDetails.request_id || '未提供'}</dd>
+                      <dt>协议</dt><dd>{errorDetails.protocol}</dd>
+                      <dt>时间</dt><dd>{errorDetails.occurred_at}</dd>
                     </dl>
-                    <p>{state.errorDetails.detail}</p>
+                    <p>{errorDetails.detail}</p>
                   </details>
                 )}
               </div>
@@ -379,76 +561,27 @@ export default function OrganizerPage() {
           </div>
         </section>
 
-        <div className="organizer-compose-area">
-          <div className="organizer-compose-inner">
-            {catalogError && (
-              <div className="organizer-error" role="alert">
-                {catalogError}
-                <button disabled={busy || catalogLoading} onClick={() => void loadCatalog()}>重新读取</button>
-              </div>
-            )}
-            {!model && <div className="organizer-config-hint">请在左侧「设置 · 模型与 API」中选择知识助手默认模型。</div>}
-            <div className="organizer-composer">
-              <SlashCommandMenu open={slash.open} id={slash.id} onSelect={slash.select} />
-              <textarea
-                ref={composer}
-                aria-controls={slash.open ? slash.id : undefined}
-                aria-activedescendant={slash.open ? `${slash.id}-compact` : undefined}
-                onBlur={slash.dismiss}
-                aria-label="向知识助手提问、搜索视频或整理笔记"
-                maxLength={4000}
-                placeholder={pending ? '继续补充或调整当前计划…' : '提问全库笔记、搜索 B 站 / YouTube 视频或自然语言整理资料…'}
-                value={state.draft}
-                onChange={event => state.setDraft(event.target.value)}
-                onKeyDown={event => {
-                  if (slash.onKeyDown(event)) return
-                  if (shouldSendMessage(event, useInterfaceStore.getState().sendKey)) {
-                    event.preventDefault()
-                    send()
-                  }
-                }}
-                rows={1}
-              />
-              <div className="organizer-compose-toolbar">
-                <AIControls
-                  contextBudget={contextBudget}
-                  modelPicker={
-                    <PurposeModelPicker
-                      inline
-                      value={model}
-                      onChange={state.setModel}
-                      label="知识助手模型"
-                      disabled={busy}
-                      controls={controls}
-                      onControlsChange={setControls}
-                    />
-                  }
-                  modelName={model?.model_name}
-                  value={controls}
-                  context={state.session?.context || undefined}
-                  draft={state.draft}
-                />
-                {(state.busy === 'planning' || state.busy === 'compacting' || state.session?.status === 'planning') && state.session ? (
-                  <button className="organizer-send" aria-label="停止知识助手处理" title="停止当前处理" onClick={() => void state.cancel()}>
-                    <X size={17} aria-hidden="true" />
-                  </button>
-                ) : (
-                  <button className="organizer-send" aria-label="发送消息给知识助手" title={sendShortcutLabel(sendKey)} disabled={disabled} onClick={() => send()}>
-                    {busy ? <Loader2 size={17} className="organizer-spin" aria-hidden="true" /> : <ArrowUp size={18} aria-hidden="true" />}
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
+        <OrganizerComposer
+          model={model}
+          controls={controls}
+          contextBudget={contextBudget}
+          session={session}
+          busyState={busyState}
+          busy={busy}
+          pending={pending}
+          catalogError={catalogError}
+          catalogLoading={catalogLoading}
+          onReloadCatalog={() => void loadCatalog()}
+          onSend={send}
+        />
       </div>
 
       <OrganizerRetentionDialog
-        preview={state.retentionPreview}
-        busy={Boolean(state.busy)}
-        error={state.error}
-        onCancel={state.cancelCreation}
-        onConfirm={() => void state.confirmCreation()}
+        preview={retentionPreview}
+        busy={Boolean(busyState)}
+        error={error}
+        onCancel={useOrganizerStore.getState().cancelCreation}
+        onConfirm={() => void useOrganizerStore.getState().confirmCreation()}
       />
     </main>
   )

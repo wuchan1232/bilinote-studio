@@ -12,9 +12,22 @@ body { font-family:var(--ui-font); color:var(--foreground); background:var(--bac
 [data-slot=select-item] { font-size:var(--ui-font-size) !important; padding:8px 34px 8px 10px !important; border-radius:9px !important; min-height:34px; line-height:1.4; cursor:pointer; transition:background-color 140ms var(--ease-apple), color 140ms var(--ease-apple); }
 [data-slot=select-item][data-highlighted] { background:var(--surface-hover) !important; color:var(--text-emphasis) !important; }
 .dark [data-slot=select-item][data-highlighted] { background:var(--surface-hover) !important; color:var(--text-emphasis) !important; }
+@keyframes dialog-pure-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes dialog-pure-fade-out { from { opacity: 1; } to { opacity: 0; } }
 [data-slot=dialog-overlay] { background:rgba(15,23,42,0.28) !important; backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); }
 .dark [data-slot=dialog-overlay] { background:rgba(0,0,0,0.48) !important; }
+[data-slot=dialog-overlay][data-state=open],
+[data-slot=dialog-content][data-state=open] { animation: dialog-pure-fade-in 150ms var(--ease-apple) both; }
+[data-slot=dialog-overlay][data-state=closed],
+[data-slot=dialog-content][data-state=closed] { animation: dialog-pure-fade-out 180ms var(--ease-apple) both; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  [data-slot=dialog-overlay],
+  [data-slot=dialog-content] { animation: none !important; }
+}
+html[data-reduced-motion=true] :is([data-slot=dialog-overlay], [data-slot=dialog-content]) { animation: none !important; }
 [data-slot=dialog-content] { background:var(--dialog-surface,var(--glass-bg-strong)) !important; color:var(--foreground) !important; backdrop-filter:var(--glass-blur); -webkit-backdrop-filter:var(--glass-blur); border:var(--glass-border) !important; box-shadow:var(--glass-shadow), var(--glass-highlight) !important; border-radius:22px !important; }
+.review-bank-dialog[data-slot=dialog-content] { min-height: min(380px, 72dvh); max-height: 84dvh; display: flex; flex-direction: column; gap: 12px; }
+.review-bank-panel { flex: 1 1 0%; min-height: 200px; display: flex; flex-direction: column; overflow-y: auto; }
 [data-slot=tooltip-content] { background:var(--glass-bg-strong) !important; color:var(--foreground) !important; backdrop-filter:var(--glass-blur); -webkit-backdrop-filter:var(--glass-blur); border:var(--glass-border) !important; box-shadow:var(--glass-shadow), var(--glass-highlight) !important; border-radius:10px !important; }
 .dark [data-slot=select-item][data-state=checked] { color:var(--text-emphasis) !important; }
 [data-slot=select-trigger]:focus-visible { outline:2px solid var(--focus-ring,var(--primary)); outline-offset:2px; box-shadow:none !important; }

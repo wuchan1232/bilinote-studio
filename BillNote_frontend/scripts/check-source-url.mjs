@@ -20,6 +20,8 @@ const {
   isDocumentSourceName,
   LINK_PLATFORMS,
   looksLikeCollectionUrl,
+  normalizeSubmissionSource,
+  shouldBlockUrlEnterKey,
 } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`)
 
 // 1. X / Twitter / 镜像 / 短链识别与规范化
@@ -77,4 +79,32 @@ assert.equal(isDocumentSourceName('notes.markdown'), true)
 assert.equal(isDocumentSourceName('draft.txt'), true)
 assert.equal(isDocumentSourceName('lesson.mp4'), false)
 
-console.log('sourceUrl: X, Xiaoyuzhou, Web article, local document, and YouTube t= preservation checks passed')
+// 7. 无 blur 直接提交（Enter / 键盘提交）：分享文案、裸 BV 号、本地路径语义与中文 IME 组合防护
+const submitShare = normalizeSubmissionSource(
+  '【精选教程】https://www.bilibili.com/video/BV1xx411c7mD?spm_id_from=333.999，强烈推荐！',
+  'youtube',
+)
+assert.equal(submitShare.url, 'https://www.bilibili.com/video/BV1xx411c7mD')
+assert.equal(submitShare.platform, 'bilibili')
+assert.equal(submitShare.extracted, true)
+
+const submitBareBv = normalizeSubmissionSource('  BV1xx411c7mD  ', 'youtube')
+assert.equal(submitBareBv.url, 'https://www.bilibili.com/video/BV1xx411c7mD')
+assert.equal(submitBareBv.platform, 'bilibili')
+assert.equal(submitBareBv.extracted, true)
+
+const submitSchemeless = normalizeSubmissionSource('www.youtube.com/watch?v=dQw4w9WgXcQ', 'youtube')
+assert.equal(submitSchemeless.url, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ')
+assert.equal(submitSchemeless.platform, 'youtube')
+
+const submitLocal = normalizeSubmissionSource('  C:\\Videos\\demo_lesson.mp4  ', 'local')
+assert.equal(submitLocal.url, 'C:\\Videos\\demo_lesson.mp4')
+assert.equal(submitLocal.platform, 'local')
+assert.equal(submitLocal.extracted, false)
+
+assert.equal(shouldBlockUrlEnterKey({ key: 'Enter', isComposing: true, keyCode: 13 }), true)
+assert.equal(shouldBlockUrlEnterKey({ key: 'Enter', isComposing: false, keyCode: 229 }), true)
+assert.equal(shouldBlockUrlEnterKey({ key: 'Enter', isComposing: false, keyCode: 13 }), false)
+assert.equal(shouldBlockUrlEnterKey({ key: 'a', isComposing: true, keyCode: 229 }), false)
+
+console.log('sourceUrl: X, Xiaoyuzhou, Web article, local document, YouTube t= preservation, and no-blur/IME submission checks passed')

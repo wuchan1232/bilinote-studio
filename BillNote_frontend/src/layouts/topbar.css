@@ -57,8 +57,16 @@
 }
 .workspace-topbar-left:empty,
 .workspace-topbar-right:empty,
-.workspace-topbar-status:empty {
+.workspace-topbar-status:empty:not([data-expect-status="true"]) {
   display: none;
+}
+.workspace-topbar-status[data-expect-status="true"]:empty {
+  min-width: clamp(62px, 9cqi, 74px);
+  height: 28px;
+}
+.workspace-topbar-group[data-expect-reader="true"]:empty {
+  min-width: 96px;
+  height: 28px;
 }
 .workspace-topbar-status {
   display: flex;
@@ -239,22 +247,22 @@
 /* Container queries must only target descendants of .workspace-topbar. */
 @container workspace-topbar (max-width: 1160px) {
   .workspace-topbar:has(.workspace-topbar-status-pill) .workspace-topbar-btn:has(.topbar-btn-label),
-  .workspace-topbar:has(.note-version-trigger):has(.reader-status-choice) .workspace-topbar-btn:has(.topbar-btn-label) {
+  .workspace-topbar:has(.note-version-trigger):has(.reader-status-choice, .workspace-topbar-status[data-expect-status="true"]) .workspace-topbar-btn:has(.topbar-btn-label) {
     padding: 0 6px;
   }
   .workspace-topbar:has(.workspace-topbar-status-pill) .workspace-topbar-btn .topbar-btn-label,
-  .workspace-topbar:has(.note-version-trigger):has(.reader-status-choice) .workspace-topbar-btn .topbar-btn-label {
+  .workspace-topbar:has(.note-version-trigger):has(.reader-status-choice, .workspace-topbar-status[data-expect-status="true"]) .workspace-topbar-btn .topbar-btn-label {
     max-width: 0;
     margin-left: 0;
     opacity: 0;
   }
 }
 @container workspace-topbar (max-width: 1020px) {
-  .workspace-topbar:has(.reader-status-choice) .workspace-topbar-btn:has(.topbar-btn-label),
+  .workspace-topbar:has(.reader-status-choice, .workspace-topbar-status[data-expect-status="true"]) .workspace-topbar-btn:has(.topbar-btn-label),
   .workspace-topbar:has(.note-version-trigger) .workspace-topbar-btn:has(.topbar-btn-label) {
     padding: 0 6px;
   }
-  .workspace-topbar:has(.reader-status-choice) .workspace-topbar-btn .topbar-btn-label,
+  .workspace-topbar:has(.reader-status-choice, .workspace-topbar-status[data-expect-status="true"]) .workspace-topbar-btn .topbar-btn-label,
   .workspace-topbar:has(.note-version-trigger) .workspace-topbar-btn .topbar-btn-label {
     max-width: 0;
     margin-left: 0;

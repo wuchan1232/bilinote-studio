@@ -7,10 +7,9 @@ import { AnimatedFilterSlidersIcon } from '@/components/AnimatedRailIcons'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { Button } from '@/components/ui/button.tsx'
 import { FC, lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import toast from 'react-hot-toast'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import MoveNotesDialog from '@/pages/HomePage/components/MoveNotesDialog.tsx'
-import LibraryMetadataDialog from '@/pages/HomePage/components/LibraryMetadataDialog.tsx'
 import { defaultLibraryFilters, filterAndSortLibraryTasks, type LibraryFilters } from '@/utils/libraryFilters'
 import type { LearningStatus } from '@/services/noteLibrary'
 import { hasReadableContent, readingLabels } from '@/utils/readingStatus'
@@ -26,6 +25,8 @@ import { useLibrarySearchStore } from '@/store/librarySearchStore'
 import { useDistillQueueStore } from '@/store/distillQueueStore'
 import ChoiceSelect from '@/components/ChoiceSelect'
 
+const MoveNotesDialog = lazy(() => import('./MoveNotesDialog'))
+const LibraryMetadataDialog = lazy(() => import('./LibraryMetadataDialog'))
 const NoteExportDialog = lazy(() => import('./NoteExportDialog'))
 const GenerationDetailsDialog = lazy(() => import('./GenerationDetailsDialog'))
 
@@ -63,6 +64,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
   const [upgradeBusy, setUpgradeBusy] = useState(false)
   const [upgradeModelKey, setUpgradeModelKey] = useState('')
   const upgradeDialogRef = useRef<HTMLDialogElement | null>(null)
+  const listScrollRef = useRef<HTMLDivElement | null>(null)
   const upgradeDialogTitleId = useId()
   const modelList = useModelStore(state => state.modelList)
   const loadEnabledModels = useModelStore(state => state.loadEnabledModels)
@@ -85,6 +87,16 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
     [tasks, archived, folderId, assignments, filters.taskStatus],
   )
   const filteredTasks = useMemo(() => filterAndSortLibraryTasks(visibleTasks, entries, filters), [visibleTasks, entries, filters])
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds])
+  const noteRowVirtualizer = useVirtualizer({
+    count: filteredTasks.length,
+    getScrollElement: () => listScrollRef.current,
+    estimateSize: () => 50,
+    overscan: 10,
+    gap: 2,
+    initialRect: { width: 260, height: 600 },
+    getItemKey: (index) => filteredTasks[index]?.id ?? index,
+  })
   const filteredIds = useMemo(() => new Set(filteredTasks.map(task => task.id)), [filteredTasks])
   const selectedReadableIds = useMemo(() => filteredTasks.filter(task => selectedIds.includes(task.id) && hasReadableContent(task)).map(task => task.id), [filteredTasks, selectedIds])
   const selectedUpgradeableIds = useMemo(() => {
@@ -253,43 +265,64 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
         {selectedReadableIds.length !== selectedIds.length && <span className="w-full">{selectedReadableIds.length ? `阅读状态仅应用于 ${selectedReadableIds.length} 篇有正文笔记` : '选中的任务暂无正文，不能设置阅读状态'}</span>}
       </>}
     </div>
-    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-    {filteredTasks.length === 0 ? <div className="py-6 text-center"><p className="text-xs text-muted-foreground">{hasActiveFilters ? '没有匹配的笔记' : archived ? '归档区暂无笔记' : '此文件夹暂无笔记'}</p></div> : <div className="flex flex-col gap-0.5">{filteredTasks.map(task => {
-      const entry = entries[task.id] || defaultLibraryEntry()
-      const title = generationTitle(task)
-      return <div key={task.id} data-note-current={selectedId === task.id} className={cn('group relative rounded-[10px] px-2 py-1.5 transition-[background-color,box-shadow] duration-150 hover:bg-[var(--surface-hover)]', selectedId === task.id && 'note-row-current')}>
-        <div className="flex min-w-0 items-center gap-1.5">
-          <button type="button" aria-label={`${selectedIds.includes(task.id) ? '取消选择' : '选择'}：${title}`} aria-pressed={selectedIds.includes(task.id)} className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[selected=true]:opacity-100" data-selected={selectedIds.includes(task.id)} onClick={() => toggleSelected(task.id)}>{selectedIds.includes(task.id) ? <CheckSquare className="h-3.5 w-3.5 text-primary" /> : <Square className="h-3.5 w-3.5" />}</button>
-          <button type="button" data-note-select title={title} aria-current={selectedId === task.id ? 'true' : undefined} onClick={() => onSelect(task.id)} className="min-w-0 flex-1 rounded py-0.5 pr-7 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
-            <span className="flex items-center gap-1.5">
-              <span className="min-w-0 truncate text-xs font-medium text-foreground">{title}</span>
-              {activeQueueTaskIds.has(task.id) && (
-                <span className="note-row-distilling-dot" title="后台更新中" aria-label="后台更新中" />
-              )}
-            </span>
-            <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <span className={cn(task.status === 'FAILED' && 'text-destructive', !['SUCCESS', 'FAILED'].includes(task.status) && 'text-primary font-medium')}>{generationStatusLabel(task)}</span>
-              {hasReadableContent(task) && <><span>·</span><span>{readingLabels[entry.learning_status]}</span></>}
-              {entry.favorite && <Star aria-label="已收藏" className="h-2.5 w-2.5 fill-current" />}
-              {entry.pinned && <Pin aria-label="已置顶" className="h-2.5 w-2.5" />}
-            </span>
-          </button>
-        </div>
-        <NoteActionsPopover title={title} open={actionId === task.id} onOpenChange={open => setActionId(open ? task.id : null)} actions={[
-          { label: entry.favorite ? '取消收藏' : '收藏', icon: <Star />, pressed: entry.favorite, disabled: !libraryReady, onSelect: () => void updateMetadata([task.id], { favorite: !entry.favorite }, entry.favorite ? '已取消收藏' : '已收藏') },
-          { label: entry.pinned ? '取消置顶' : '置顶', icon: <Pin />, pressed: entry.pinned, disabled: !libraryReady, onSelect: () => void updateMetadata([task.id], { pinned: !entry.pinned }, entry.pinned ? '已取消置顶' : '已置顶') },
-          { label: '标签备注', icon: <Pencil />, disabled: !libraryReady, onSelect: () => setMetadataId(task.id) },
-          { label: '移动', icon: <FolderInput />, disabled: !foldersReady, onSelect: () => { setSelectedIds([task.id]); setMoveOpen(true) } },
-          { label: '打开文件夹', icon: <FolderOpen />, disabled: !isTauri() || Boolean(openingFolderId), description: !isTauri() ? '仅桌面版可打开本地教程文件夹' : '在文件资源管理器中打开该笔记的教程目录', onSelect: () => void openFolder(task.id) },
-          { label: '导出', icon: <Download />, disabled: !hasReadableContent(task), description: !hasReadableContent(task) ? '暂无可导出的正文' : '选择该笔记的版本并导出 Markdown', onSelect: () => setExportId(task.id) },
-          { label: ['FAILED', 'SUBMISSION_UNKNOWN'].includes(task.status) ? '诊断与恢复' : '生成详情', icon: <Info />, onSelect: () => setDetailsId(task.id) },
-          { label: archived ? '恢复' : '归档', icon: archived ? <RotateCcw /> : <Archive />, disabled: Boolean(busyId) || !['SUCCESS', 'FAILED'].includes(task.status), onSelect: () => { if (archived) void perform(task.id, () => restoreTask(task.id), '笔记已恢复'); else void perform(task.id, () => archiveTask(task.id), '笔记已归档') } },
-        ]} deleteAction={archived ? { label: '彻底删除', icon: <Trash2 />, destructive: true, disabled: Boolean(busyId) || !['SUCCESS', 'FAILED'].includes(task.status), onSelect: () => setConfirmId(task.id) } : undefined} />
+    <div ref={listScrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+    {filteredTasks.length === 0 ? <div className="py-6 text-center"><p className="text-xs text-muted-foreground">{hasActiveFilters ? '没有匹配的笔记' : archived ? '归档区暂无笔记' : '此文件夹暂无笔记'}</p></div> : (
+      <div className="relative w-full" style={{ height: `${noteRowVirtualizer.getTotalSize()}px` }}>
+        {noteRowVirtualizer.getVirtualItems().map((virtualRow) => {
+          const task = filteredTasks[virtualRow.index]
+          if (!task) return null
+          const entry = entries[task.id] || defaultLibraryEntry()
+          const title = generationTitle(task)
+          const isSelected = selectedIdSet.has(task.id)
+          return (
+            <div
+              key={virtualRow.key}
+              data-index={virtualRow.index}
+              ref={noteRowVirtualizer.measureElement}
+              className="absolute left-0 top-0 w-full"
+              style={{ transform: `translateY(${virtualRow.start}px)` }}
+            >
+              <div data-note-current={selectedId === task.id} className={cn('group relative rounded-[10px] px-2 py-1.5 transition-[background-color,box-shadow] duration-150 hover:bg-[var(--surface-hover)]', selectedId === task.id && 'note-row-current')}>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <button type="button" aria-label={`${isSelected ? '取消选择' : '选择'}：${title}`} aria-pressed={isSelected} className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[selected=true]:opacity-100" data-selected={isSelected} onClick={() => toggleSelected(task.id)}>{isSelected ? <CheckSquare className="h-3.5 w-3.5 text-primary" /> : <Square className="h-3.5 w-3.5" />}</button>
+                  <button type="button" data-note-select title={title} aria-current={selectedId === task.id ? 'true' : undefined} onClick={() => onSelect(task.id)} className="min-w-0 flex-1 rounded py-0.5 pr-7 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                    <span className="flex items-center gap-1.5">
+                      <span className="min-w-0 truncate text-xs font-medium text-foreground">{title}</span>
+                      {activeQueueTaskIds.has(task.id) && (
+                        <span className="note-row-distilling-dot" title="后台更新中" aria-label="后台更新中" />
+                      )}
+                    </span>
+                    <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <span className={cn(task.status === 'FAILED' && 'text-destructive', !['SUCCESS', 'FAILED'].includes(task.status) && 'text-primary font-medium')}>{generationStatusLabel(task)}</span>
+                      {hasReadableContent(task) && <><span>·</span><span>{readingLabels[entry.learning_status]}</span></>}
+                      {entry.favorite && <Star aria-label="已收藏" className="h-2.5 w-2.5 fill-current" />}
+                      {entry.pinned && <Pin aria-label="已置顶" className="h-2.5 w-2.5" />}
+                    </span>
+                  </button>
+                </div>
+                <NoteActionsPopover title={title} open={actionId === task.id} onOpenChange={open => setActionId(open ? task.id : null)} actions={[
+                  { label: entry.favorite ? '取消收藏' : '收藏', icon: <Star />, pressed: entry.favorite, disabled: !libraryReady, onSelect: () => void updateMetadata([task.id], { favorite: !entry.favorite }, entry.favorite ? '已取消收藏' : '已收藏') },
+                  { label: entry.pinned ? '取消置顶' : '置顶', icon: <Pin />, pressed: entry.pinned, disabled: !libraryReady, onSelect: () => void updateMetadata([task.id], { pinned: !entry.pinned }, entry.pinned ? '已取消置顶' : '已置顶') },
+                  { label: '标签备注', icon: <Pencil />, disabled: !libraryReady, onSelect: () => setMetadataId(task.id) },
+                  { label: '移动', icon: <FolderInput />, disabled: !foldersReady, onSelect: () => { setSelectedIds([task.id]); setMoveOpen(true) } },
+                  { label: '打开文件夹', icon: <FolderOpen />, disabled: !isTauri() || Boolean(openingFolderId), description: !isTauri() ? '仅桌面版可打开本地教程文件夹' : '在文件资源管理器中打开该笔记的教程目录', onSelect: () => void openFolder(task.id) },
+                  { label: '导出', icon: <Download />, disabled: !hasReadableContent(task), description: !hasReadableContent(task) ? '暂无可导出的正文' : '选择该笔记的版本并导出 Markdown', onSelect: () => setExportId(task.id) },
+                  { label: ['FAILED', 'SUBMISSION_UNKNOWN'].includes(task.status) ? '诊断与恢复' : '生成详情', icon: <Info />, onSelect: () => setDetailsId(task.id) },
+                  { label: archived ? '恢复' : '归档', icon: archived ? <RotateCcw /> : <Archive />, disabled: Boolean(busyId) || !['SUCCESS', 'FAILED'].includes(task.status), onSelect: () => { if (archived) void perform(task.id, () => restoreTask(task.id), '笔记已恢复'); else void perform(task.id, () => archiveTask(task.id), '笔记已归档') } },
+                ]} deleteAction={archived ? { label: '彻底删除', icon: <Trash2 />, destructive: true, disabled: Boolean(busyId) || !['SUCCESS', 'FAILED'].includes(task.status), onSelect: () => setConfirmId(task.id) } : undefined} />
+              </div>
+            </div>
+          )
+        })}
       </div>
-    })}</div>}
+    )}
     </div>
     </>}
-    <MoveNotesDialog open={moveOpen} folders={folders} count={selectedIds.length} busy={moveBusy} onOpenChange={open => { if (!moveBusy) setMoveOpen(open) }} onMove={target => void moveSelected(target)} />
+    {moveOpen && (
+      <Suspense fallback={null}>
+        <MoveNotesDialog open={moveOpen} folders={folders} count={selectedIds.length} busy={moveBusy} onOpenChange={open => { if (!moveBusy) setMoveOpen(open) }} onMove={target => void moveSelected(target)} />
+      </Suspense>
+    )}
     {exportTask && (
       <Suspense fallback={null}>
         <NoteExportDialog key={exportTask.id} task={exportTask} onClose={() => setExportId(null)} />
@@ -300,7 +333,11 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
         <GenerationDetailsDialog key={`${detailsTask.id}:${detailsVersion?.ver_id || ''}`} taskId={detailsTask.id} noteTitle={generationTitle(detailsTask)} versionId={detailsVersion?.ver_id || ''} modelName={detailsVersion?.model_name || detailsTask.formData?.model_name || ''} initialTab={['FAILED', 'SUBMISSION_UNKNOWN'].includes(detailsTask.status) ? 'diagnostics' : 'overview'} allowComparison={detailsTask.status === 'SUCCESS' && Boolean(detailsVersion)} pollGenerationRuns={!['SUCCESS', 'FAILED'].includes(detailsTask.status)} onClose={() => setDetailsId(null)} />
       </Suspense>
     )}
-    {metadataTask && <LibraryMetadataDialog open={Boolean(metadataId)} title={metadataTask.audioMeta?.title || '未命名笔记'} entry={entries[metadataTask.id] || defaultLibraryEntry()} busy={metadataBusy} showReadingStatus={hasReadableContent(metadataTask)} onOpenChange={open => { if (!open && !metadataBusy) setMetadataId(null) }} onSave={changes => { setMetadataBusy(true); void updateEntries([metadataTask.id], changes).then(() => { toast.success('笔记信息已保存'); setMetadataId(null) }).catch(error => { console.error('保存笔记信息失败', error); toast.error('保存失败，请稍后重试') }).finally(() => setMetadataBusy(false)) }} />}
+    {metadataTask && (
+      <Suspense fallback={null}>
+        <LibraryMetadataDialog open={Boolean(metadataId)} title={metadataTask.audioMeta?.title || '未命名笔记'} entry={entries[metadataTask.id] || defaultLibraryEntry()} busy={metadataBusy} showReadingStatus={hasReadableContent(metadataTask)} onOpenChange={open => { if (!open && !metadataBusy) setMetadataId(null) }} onSave={changes => { setMetadataBusy(true); void updateEntries([metadataTask.id], changes).then(() => { toast.success('笔记信息已保存'); setMetadataId(null) }).catch(error => { console.error('保存笔记信息失败', error); toast.error('保存失败，请稍后重试') }).finally(() => setMetadataBusy(false)) }} />
+      </Suspense>
+    )}
     <dialog
       ref={upgradeDialogRef}
       className="batch-upgrade-dialog"
