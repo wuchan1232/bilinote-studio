@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/5f5a369b-2f97-4815-a358-70b21a0d5be5
+
 # BiliNote Studio
 
 把视频教程与课程合集变成**可阅读、可回看、可自测、可追问、可整理、可外带**的结构化学习笔记。
