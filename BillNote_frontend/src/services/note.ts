@@ -589,6 +589,8 @@ export interface EnqueueBatchPayload {
   create_folder?: boolean
   folder_name?: string
   folder_id?: string
+  create_overview?: boolean
+  collection_title?: string
 }
 
 export interface EnqueueBatchResult {
@@ -596,10 +598,31 @@ export interface EnqueueBatchResult {
   folder: { id: string; name: string } | null
   enqueued: Array<{ task_id: string; job_id: string; title: string; url: string; platform: string }>
   skipped: Array<{ index: number; reason: string }>
+  overview?: { pending: boolean } | null
 }
 
 export const enqueueBatch = async (payload: EnqueueBatchPayload): Promise<EnqueueBatchResult> => {
   return await request.post('/ingestion/enqueue-batch', payload, { timeout: 30000, suppressToast: true })
+}
+
+export interface CollectionOverviewPayload {
+  note_ids: string[]
+  collection_title: string
+  provider_id: string
+  model_name: string
+  output_language?: 'zh-CN' | 'source'
+}
+
+export interface CollectionOverviewResult {
+  task_id: string
+  job_id: string
+  title: string
+  source_count: number
+  skipped: Array<{ task_id: string; reason: string }>
+}
+
+export const createCollectionOverview = async (payload: CollectionOverviewPayload): Promise<CollectionOverviewResult> => {
+  return await request.post('/collections/overview', payload, { timeout: 30000, suppressToast: true })
 }
 
 export interface BatchUpgradeStructuredPayload {

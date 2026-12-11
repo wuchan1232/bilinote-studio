@@ -14,7 +14,7 @@ import uuid
 from app.enums.note_enums import DownloadQuality
 from app.jobs.manager import get_job_manager
 from app.jobs.models import JobKind, JobSpec, JobStatus
-from app.services import note_folders, note_storage
+from app.services import collection_overview, note_folders, note_storage
 from app.utils.logger import get_logger
 from app.utils.url_parser import detect_video_platform, normalize_video_url
 
@@ -263,6 +263,8 @@ def enqueue_batch_items(
     create_folder: bool = False,
     folder_name: str | None = None,
     folder_id: str | None = None,
+    create_overview: bool = False,
+    collection_title: str | None = None,
 ) -> dict[str, Any]:
     if not items:
         raise ValueError("请至少勾选 1 个视频条目")
@@ -338,6 +340,13 @@ def enqueue_batch_items(
             _request_id: str = request_id,
         ):
             def _runner(_record, token, updater):
+                try:
+                    _run_item(token, updater)
+                finally:
+                    if create_overview:
+                        collection_overview.schedule_batch_check(batch_id)
+
+            def _run_item(token, updater):
                 token.raise_if_cancelled()
                 updater(status=JobStatus.DOWNLOADING, progress=18, stage_message="正在拉取课程视频与字幕")
                 _run_single_batch_item(
@@ -378,7 +387,7 @@ def enqueue_batch_items(
                 batch_id=batch_id,
             ),
             _make_runner(),
-            on_cancel=lambda tid=task_id, rid=request_id: note_storage.request_cancellation(tid, rid),
+            on_cancel=lambda tid=task_id, rid=request_id: _cancel_item(tid, rid, batch_id if create_overview else None),
         )
         enqueued.append(
             {
@@ -390,9 +399,32 @@ def enqueue_batch_items(
             }
         )
 
+    overview = None
+    if create_overview and len(enqueued) >= collection_overview.MIN_NOTES:
+        overview_title = (collection_title or (target_folder or {}).get("name") or folder_name or "课程合集")
+        collection_overview.register_batch(
+            batch_id,
+            task_ids=[item["task_id"] for item in enqueued],
+            collection_title=str(overview_title),
+            provider_id=provider_id,
+            model_name=model_name,
+            output_language=output_language,
+            folder_id=(target_folder or {}).get("id"),
+        )
+        overview = {"pending": True}
+        # Items may all have finished (or failed fast) before registration.
+        collection_overview.schedule_batch_check(batch_id)
+
     return {
         "batch_id": batch_id,
         "folder": target_folder,
         "enqueued": enqueued,
         "skipped": skipped,
+        "overview": overview,
     }
+
+
+def _cancel_item(task_id: str, request_id: str, batch_id: str | None) -> None:
+    note_storage.request_cancellation(task_id, request_id)
+    # A cancelled queued item never runs, so its runner cannot trigger the follow-up check.
+    collection_overview.schedule_batch_check(batch_id)

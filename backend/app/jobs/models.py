@@ -61,6 +61,7 @@ class JobKind(str, Enum):
     REGENERATE = "regenerate"
     UPGRADE_STRUCTURED = "upgrade_structured"
     BATCH_ITEM = "batch_item"
+    COLLECTION_OVERVIEW = "collection_overview"
 
 
 class JobCancelledError(RuntimeError):
