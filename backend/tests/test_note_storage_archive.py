@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from app.routers import note as note_router
 from app.services.note import NoteGenerator, _cache_task_id
-from app.enmus.task_status_enums import TaskStatus
+from app.enums.task_status_enums import TaskStatus
 from app.services import note_storage as storage
 
 

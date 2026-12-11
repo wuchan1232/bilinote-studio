@@ -83,7 +83,7 @@ class AdmissionTests(unittest.TestCase):
                    'R': Response, 'HTTPException': HTTPError, 'NOTE_OUTPUT_DIR': storage.ROOT,
                    '_active_tasks': set(), '_active_requests': {}, '_active_lock': threading.RLock(),
                    'task_serial_executor': types.SimpleNamespace(run=lambda call: call())}
-        exec(compile((ROOT / 'app/enmus/task_status_enums.py').read_text(), 'enums', 'exec'), self.ns)
+        exec(compile((ROOT / 'app/enums/task_status_enums.py').read_text(), 'enums', 'exec'), self.ns)
         exec(compile((ROOT / 'app/models/transcriber_model.py').read_text(encoding='utf-8'), 'transcript', 'exec'), self.ns)
         methods(ROOT / 'app/services/note.py', {'_update_status', '_read_transcript_cache'}, self.ns, 'NoteGenerator')
         light = self.ns['NoteGenerator']

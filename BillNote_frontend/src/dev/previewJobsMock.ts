@@ -89,7 +89,6 @@ const STAGES: Array<{ status: JobStatus; progress: number; stage_message: string
 
 function scheduleProgress(entry: MockJobEntry, offsetMs = 0): void {
   clearTimers(entry)
-  const { record } = entry
   for (const step of STAGES) {
     const timer = globalThis.setTimeout(() => {
       if (!isJobActiveStatus(entry.record.status)) return
