@@ -6,6 +6,7 @@ import { useFolderStore } from '@/store/folderStore'
 import { openNoteSource } from '@/utils/openNoteSource'
 import type { OrganizerMessage } from '@/store/organizerStore'
 import type { OrganizerOperation, OrganizerPlan, TagDiffItem } from '@/services/organizer'
+import { noteTitle as displayNoteTitle } from '@/utils/noteTitle'
 
 const actionNames: Record<OrganizerOperation['type'], string> = {
   create_folder: '创建文件夹',
@@ -65,7 +66,7 @@ export default function PlanActionCard({
 
   const noteTitle = (id: string) =>
     plan.notes?.find(note => note.id === id)?.title
-    || tasks.find(task => task.id === id)?.audioMeta?.title
+    || displayNoteTitle(tasks.find(task => task.id === id), '')
     || `笔记 ${id}`
 
   const folderTitle = (p: OrganizerPlan, id?: string) =>

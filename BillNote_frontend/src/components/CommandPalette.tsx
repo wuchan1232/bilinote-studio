@@ -38,6 +38,7 @@ import {
   type ScopedSearchHits,
 } from '@/utils/librarySearchNavigation'
 import './command-palette.css'
+import { noteSearchText, noteTitle } from '@/utils/noteTitle'
 
 interface PaletteItem {
   id: string
@@ -284,7 +285,7 @@ export default function CommandPalette({ open, onOpenChange }: Props) {
     const activeNotes = tasks.filter(t => !t.archived_at && !supersededLocalIds.has(t.id))
     const matched = q
       ? activeNotes.filter(t => {
-          const title = (t.audioMeta?.title || t.id).toLowerCase()
+          const title = (noteSearchText(t) || t.id).toLowerCase()
           const platform = (t.audioMeta?.platform || t.formData?.platform || '').toLowerCase()
           return title.includes(q) || platform.includes(q)
         })
@@ -294,7 +295,7 @@ export default function CommandPalette({ open, onOpenChange }: Props) {
       return {
         id: itemId,
         group: 'notes',
-        label: t.audioMeta?.title || t.id,
+        label: noteTitle(t, t.id),
         subtitle: t.audioMeta?.platform || t.formData?.platform || '笔记',
         icon: openingId === itemId
           ? <Loader2 size={13} className="animate-spin" />

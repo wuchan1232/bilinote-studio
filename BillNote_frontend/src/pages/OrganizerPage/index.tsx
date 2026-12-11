@@ -33,6 +33,7 @@ import WorkProgress from '@/components/WorkProgress'
 import AssistantMarkdown from './AssistantMarkdown'
 import VideoCandidatesCard from './VideoCandidatesCard'
 import PlanActionCard from './PlanActionCard'
+import { noteTitle } from '@/utils/noteTitle'
 
 const suggestions = [
   '对比我笔记里同一主题的不同做法',
@@ -433,7 +434,7 @@ export default function OrganizerPage() {
   }, [navigate])
 
   const taskTitleMap = useMemo(
-    () => new Map(tasks.map(task => [task.id, task.audioMeta?.title || ''])),
+    () => new Map(tasks.map(task => [task.id, noteTitle(task, '')])),
     [tasks],
   )
   const resolveNoteTitle = useCallback(
