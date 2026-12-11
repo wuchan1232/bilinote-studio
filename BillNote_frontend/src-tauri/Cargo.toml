@@ -29,6 +29,8 @@ tauri-plugin-shell = "2"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"
+# 自动更新：只有打包时注入了 plugins.updater 公钥配置才会注册（见 docs/studio/AUTO_UPDATE.md）。
+tauri-plugin-updater = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.60.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_Input_KeyboardAndMouse"] }

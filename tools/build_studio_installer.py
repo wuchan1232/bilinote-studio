@@ -2,6 +2,7 @@
 from __future__ import annotations
 import argparse
 import ast
+from datetime import datetime, timezone
 import hashlib
 import importlib.metadata
 import json
@@ -16,6 +17,40 @@ import build_editions as editions
 ROOT = editions.ROOT
 FRONTEND = editions.FRONTEND
 VERSION = editions.VERSION
+UPDATER_ENDPOINT = "https://github.com/wuchan1232/bilinote-studio/releases/latest/download/latest.json"
+UPDATER_DOWNLOAD_BASE = "https://github.com/wuchan1232/bilinote-studio/releases/download/v{version}"
+UPDATER_PLATFORM = "windows-x86_64"
+
+
+def read_updater_pubkey(path):
+    """Return the minisign public key text from a `tauri signer generate` .pub file."""
+    if path is None:
+        return None
+    pubkey = Path(path).read_text(encoding="utf-8").strip()
+    if not pubkey or any(char.isspace() for char in pubkey):
+        raise RuntimeError("Updater public key must be the single-line content of the .pub file")
+    return pubkey
+
+
+def apply_updater_config(config, pubkey, endpoint=UPDATER_ENDPOINT):
+    """Opt the installer into signed updater artifacts and the in-app updater."""
+    if not endpoint.startswith("https://"):
+        raise RuntimeError("Updater endpoint must use https")
+    config["bundle"]["createUpdaterArtifacts"] = True
+    config["plugins"] = {"updater": {"pubkey": pubkey, "endpoints": [endpoint],
+                                     "windows": {"installMode": "passive"}}}
+    return config
+
+
+def updater_manifest(version, signature, url, notes="", pub_date=None):
+    """Build latest.json for tauri-plugin-updater's static JSON endpoint."""
+    if not signature.strip():
+        raise RuntimeError("Updater signature is empty")
+    manifest = {"version": version, "notes": notes,
+                "platforms": {UPDATER_PLATFORM: {"signature": signature.strip(), "url": url}}}
+    if pub_date:
+        manifest["pub_date"] = pub_date
+    return manifest
 
 
 def dependency_inventory(args, work):
@@ -191,6 +226,10 @@ def desktop(args, work):
                       '  RMDir /r "$INSTDIR\\_internal"', '  RMDir /r "$INSTDIR\\licenses"',
                       '  Delete "$INSTDIR\\LICENSE.txt"', '  Delete "$INSTDIR\\USER_GUIDE.md"', '!macroend']
     hooks.write_text('\n'.join(install_lines) + '\n', encoding="utf-8")
+    updater_pubkey = read_updater_pubkey(args.updater_pubkey)
+    # The Tauri CLI signs updater artifacts with this key; fail before the long build.
+    if updater_pubkey and not os.environ.get("TAURI_SIGNING_PRIVATE_KEY"):
+        raise RuntimeError("--updater-pubkey needs TAURI_SIGNING_PRIVATE_KEY (see docs/studio/AUTO_UPDATE.md)")
     config = {
         "productName": "BiliNote Studio", "mainBinaryName": "BiliNoteStudio", "version": VERSION,
         "identifier": "com.bilinote.studio",
@@ -203,6 +242,8 @@ def desktop(args, work):
                                "nsis": {"installMode": "currentUser", "languages": ["SimpChinese", "English"], "displayLanguageSelector": False,
                                         "installerHooks": str(hooks)}}},
     }
+    if updater_pubkey:
+        apply_updater_config(config, updater_pubkey, args.updater_endpoint)
     config_path = work / "tauri-installer.json"
     config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
     command = work / "build-desktop.cmd"
@@ -219,11 +260,25 @@ def desktop(args, work):
     shutil.copy2(installers[0], destination)
     digest = hashlib.file_digest(destination.open("rb"), "sha256").hexdigest()
     destination.with_suffix(".exe.sha256").write_text(f"{digest}  {destination.name}\n", encoding="ascii")
+    updater_result = None
+    if updater_pubkey:
+        signature_source = installers[0].with_name(installers[0].name + ".sig")
+        if not signature_source.exists():
+            raise RuntimeError("Updater signature was not produced; check TAURI_SIGNING_PRIVATE_KEY")
+        signature_path = destination.with_name(destination.name + ".sig")
+        shutil.copy2(signature_source, signature_path)
+        notes = args.updater_notes.read_text(encoding="utf-8").strip() if args.updater_notes else ""
+        download_url = UPDATER_DOWNLOAD_BASE.format(version=VERSION) + "/" + destination.name
+        latest = updater_manifest(VERSION, signature_path.read_text(encoding="utf-8"), download_url, notes,
+                                  datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"))
+        (work / "latest.json").write_text(json.dumps(latest, ensure_ascii=False, indent=2), encoding="utf-8")
+        updater_result = {"signature": str(signature_path), "manifest": str(work / "latest.json"),
+                          "endpoint": args.updater_endpoint, "download_url": download_url}
     manifest = {"installer": str(destination), "bytes": destination.stat().st_size, "sha256": digest,
                 "version": VERSION, "identifier": "com.bilinote.studio", "port": 38484,
                 "data_directory": "%LOCALAPPDATA%/BiliNoteStudio", "ffmpeg": str(args.ffmpeg) if args.ffmpeg else None,
                 "ffmpeg_distribution": "external-user-install" if not args.ffmpeg else "bundled",
-                "local_whisper": False, "organizer": True,
+                "local_whisper": False, "organizer": True, "updater": updater_result,
                 "private_configuration_included": False,
                 "dependencies": str(args.dependencies), "python": sys.executable, "node": str(args.node)}
     (work / "build-result.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -240,6 +295,10 @@ def main():
     parser.add_argument("--node", type=Path, required=True)
     parser.add_argument("--ffmpeg", type=Path)
     parser.add_argument("--notices", type=Path)
+    # Opt-in in-app updater: pass the public key file; TAURI_SIGNING_PRIVATE_KEY must be set.
+    parser.add_argument("--updater-pubkey", type=Path)
+    parser.add_argument("--updater-endpoint", default=UPDATER_ENDPOINT)
+    parser.add_argument("--updater-notes", type=Path)
     args = parser.parse_args()
     args.output = args.output.resolve()
     args.cargo_target = args.cargo_target.resolve()
