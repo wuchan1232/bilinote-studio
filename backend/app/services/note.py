@@ -373,24 +373,30 @@ class NoteGenerator:
 
     @staticmethod
     def _auto_note_title(task_id, gpt, audio_meta, markdown, platform, output_language):
-        """Name the note from content already generated; returns (entry, set)."""
-        from app.services import note_naming
+        """Name the note from content already generated; returns (entry, set).
+
+        Naming is optional: any failure here leaves the name unchanged and never fails the note.
+        """
         try:
+            from app.services import note_naming
             existing = note_storage.get_task(task_id) if task_id else None
-        except Exception:
-            existing = None
-        if note_naming.is_manual((existing or {}).get("note_title")):
+            if note_naming.is_manual((existing or {}).get("note_title")):
+                return None, False
+            mode = note_naming.read_settings(note_storage.ROOT)["mode"]
+            title = note_naming.auto_title(
+                mode,
+                source_title=str(getattr(audio_meta, "title", "") or ""),
+                platform=platform or "",
+                gpt=gpt,
+                note=markdown,
+                output_language=output_language,
+            )
+            return title, True
+        except Exception as exc:
+            if getattr(exc, "cancelled", False):
+                raise
+            logger.warning("笔记自动命名跳过：%s", type(exc).__name__)
             return None, False
-        mode = note_naming.read_settings(note_storage.ROOT)["mode"]
-        title = note_naming.auto_title(
-            mode,
-            source_title=str(getattr(audio_meta, "title", "") or ""),
-            platform=platform or "",
-            gpt=gpt,
-            note=markdown,
-            output_language=output_language,
-        )
-        return title, True
 
     @staticmethod
     def delete_note(video_id: str, platform: str) -> int:

@@ -221,6 +221,14 @@ class GeneratorHookTest(unittest.TestCase):
         self.assertEqual(NoteGenerator._auto_note_title('one', gpt, meta, STRUCTURED, 'bilibili', 'zh-CN'), (None, False))
         self.assertEqual(len(completions.calls), 1)
 
+    def test_naming_failure_never_fails_the_note(self):
+        from app.services.note import NoteGenerator
+        gpt, completions = fake_gpt(content='AI 名')
+        with patch.object(notes, 'get_task', side_effect=OSError('disk')):
+            self.assertEqual(NoteGenerator._auto_note_title('one', gpt, SimpleNamespace(title='t'), STRUCTURED, '', 'zh-CN'),
+                             (None, False))
+        self.assertEqual(completions.calls, [])
+
 
 if __name__ == '__main__':
     unittest.main()
