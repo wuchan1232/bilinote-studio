@@ -10,11 +10,26 @@ import ChoiceSelect from '@/components/ChoiceSelect'
 import { formatVersionLabel } from '@/utils/versionLabel'
 import { resolveStructuredNote } from '@/types/structuredNote'
 import {
+  buildAnkiCards,
   renderAnkiTsv,
   renderEnhancedMarkdown,
   renderInteractiveHtml,
   renderObsidianMarkdown,
 } from '@/utils/structuredExport'
+import { pushAnkiCards, writeObsidianNote } from '@/services/integrations'
+import {
+  describeAnkiPush,
+  readIntegrationSettings,
+  writeIntegrationSettings,
+  type IntegrationSettings,
+} from '@/utils/integrationSettings'
+
+const INPUT_CLASS = 'w-full rounded-lg border border-[var(--surface-hairline)] bg-[var(--surface-input)] px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground/70'
+
+function errorMessage(error: unknown, fallback: string): string {
+  const msg = (error as { msg?: unknown } | null)?.msg
+  return typeof msg === 'string' && msg.trim() ? msg : fallback
+}
 
 type ExportFormat = 'markdown' | 'obsidian' | 'html' | 'anki'
 
@@ -46,11 +61,72 @@ export default function NoteExportDialog({ task, onClose }: { task: Task; onClos
   )
 
   const canExport = format === 'anki' ? ankiPreview.cardCount > 0 : hasContent
+  const filename = Array.from(title.replace(/[<>:"/\\|?*]/g, '_'), character => character.charCodeAt(0) < 32 ? '_' : character).join('') || 'note'
+
+  const [integration, setIntegration] = useState<IntegrationSettings>(() => readIntegrationSettings())
+  const [syncing, setSyncing] = useState(false)
+  const updateIntegration = (patch: Partial<IntegrationSettings>) => {
+    setIntegration(previous => {
+      const next = { ...previous, ...patch }
+      writeIntegrationSettings(next)
+      return next
+    })
+  }
+
+  const buildObsidianBody = () => renderObsidianMarkdown(structuredDoc, rawContent, {
+    title,
+    sourceUrl: task.formData?.video_url,
+    platform: task.audioMeta?.platform || task.formData?.platform,
+    videoId: task.audioMeta?.video_id,
+    modelName: selectedVersion?.model_name || task.formData?.model_name,
+    createdAt: selectedVersion?.created_at || task.createdAt,
+    tags: libraryEntry?.tags || [],
+  })
+
+  const vaultPath = integration.obsidianVaultPath.trim()
+  const canSync = format === 'obsidian'
+    ? hasContent && Boolean(vaultPath)
+    : format === 'anki'
+      ? ankiPreview.cardCount > 0
+      : false
+
+  const syncNote = async () => {
+    if (!canSync || syncing) return
+    setSyncing(true)
+    try {
+      if (format === 'obsidian') {
+        const result = await writeObsidianNote({
+          vault_path: vaultPath,
+          subfolder: integration.obsidianSubfolder,
+          filename,
+          content: buildObsidianBody(),
+          task_id: task.id,
+        })
+        const verb = result.status === 'updated' ? '已更新' : '已写入'
+        toast.success(`${verb} Obsidian：${result.relative_path}`)
+        if (!result.looks_like_vault) {
+          toast('这个文件夹里没有 .obsidian 目录，确认一下它是不是 Obsidian 库', { icon: 'ℹ️' })
+        }
+      } else if (format === 'anki') {
+        const result = await pushAnkiCards({
+          cards: buildAnkiCards(structuredDoc, title),
+          deck: integration.ankiDeck.trim() || undefined,
+        })
+        if (result.added > 0 || result.duplicates > 0) toast.success(describeAnkiPush(result))
+        else toast.error(describeAnkiPush(result))
+      }
+      onClose()
+    } catch (error) {
+      console.error('同步笔记失败', error)
+      toast.error(errorMessage(error, format === 'anki' ? '推送到 Anki 失败' : '写入 Obsidian 失败'))
+    } finally {
+      setSyncing(false)
+    }
+  }
 
   const exportNote = () => {
     if (!canExport) return
     try {
-      const filename = Array.from(title.replace(/[<>:"/\\|?*]/g, '_'), character => character.charCodeAt(0) < 32 ? '_' : character).join('') || 'note'
       let body = ''
       let mime = 'text/markdown;charset=utf-8'
       let ext = 'md'
@@ -62,15 +138,7 @@ export default function NoteExportDialog({ task, onClose }: { task: Task; onClos
         ext = 'html'
         successMsg = '已导出单文件交互 HTML'
       } else if (format === 'obsidian') {
-        body = renderObsidianMarkdown(structuredDoc, rawContent, {
-          title,
-          sourceUrl: task.formData?.video_url,
-          platform: task.audioMeta?.platform || task.formData?.platform,
-          videoId: task.audioMeta?.video_id,
-          modelName: selectedVersion?.model_name || task.formData?.model_name,
-          createdAt: selectedVersion?.created_at || task.createdAt,
-          tags: libraryEntry?.tags || [],
-        })
+        body = buildObsidianBody()
         mime = 'text/markdown;charset=utf-8'
         ext = 'md'
         successMsg = '已导出 Obsidian 增强 Markdown'
@@ -169,10 +237,64 @@ export default function NoteExportDialog({ task, onClose }: { task: Task; onClos
           </div>
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">{formatHint}</p>
+        {format === 'obsidian' && (
+          <div className="flex flex-col gap-2 text-xs">
+            <label className="flex flex-col gap-1">
+              <span>Obsidian 库文件夹（可选，填了就能直接写入）</span>
+              <input
+                className={INPUT_CLASS}
+                value={integration.obsidianVaultPath}
+                onChange={event => updateIntegration({ obsidianVaultPath: event.target.value })}
+                placeholder="例如 D:\Notes\MyVault 或 /Users/me/Obsidian/MyVault"
+                spellCheck={false}
+                aria-label="Obsidian 库文件夹"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span>库内子文件夹</span>
+              <input
+                className={INPUT_CLASS}
+                value={integration.obsidianSubfolder}
+                onChange={event => updateIntegration({ obsidianSubfolder: event.target.value })}
+                placeholder="留空则写在库的根目录"
+                spellCheck={false}
+                aria-label="库内子文件夹"
+              />
+            </label>
+            <p className="leading-relaxed text-muted-foreground">再次写入同一篇笔记会更新原文件（即使你在 Obsidian 里改过文件名），不会覆盖库里其他同名笔记。</p>
+          </div>
+        )}
+        {format === 'anki' && ankiPreview.cardCount > 0 && (
+          <div className="flex flex-col gap-2 text-xs">
+            <label className="flex flex-col gap-1">
+              <span>推送到牌组</span>
+              <input
+                className={INPUT_CLASS}
+                value={integration.ankiDeck}
+                onChange={event => updateIntegration({ ankiDeck: event.target.value })}
+                placeholder="BiliNote"
+                spellCheck={false}
+                aria-label="Anki 牌组"
+              />
+            </label>
+            <p className="leading-relaxed text-muted-foreground">直接推送需要 Anki 保持打开，并装好 AnkiConnect 插件；牌组里已有的同样卡片会自动跳过。</p>
+          </div>
+        )}
         {!hasContent && <p role="status" className="text-sm text-muted-foreground">所选版本暂无可导出的正文。</p>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>取消</Button>
-          <Button disabled={!canExport} onClick={exportNote}>{primaryLabel}</Button>
+          {format === 'obsidian' || format === 'anki' ? (
+            <>
+              <Button variant="outline" disabled={!canExport || syncing} onClick={exportNote}>
+                {format === 'anki' ? '下载 .tsv' : '下载 .md'}
+              </Button>
+              <Button disabled={!canSync || syncing} onClick={() => void syncNote()}>
+                {syncing ? '处理中…' : format === 'anki' ? `推送到 Anki（${ankiPreview.cardCount} 张）` : '写入 Obsidian 库'}
+              </Button>
+            </>
+          ) : (
+            <Button disabled={!canExport} onClick={exportNote}>{primaryLabel}</Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -33,6 +33,7 @@
     "src/pages/HomePage/components/StructuredNoteReader/**/*.tsx",
     "src/pages/HomePage/components/MiniMediaPlayer.tsx",
     "src/pages/HomePage/components/VideoBanner.tsx",
+    "src/pages/HomePage/components/NoteExportDialog.tsx",
     "src/pages/SettingPage/Storage.tsx",
     "src/pages/SettingPage/about.tsx"
   ]
