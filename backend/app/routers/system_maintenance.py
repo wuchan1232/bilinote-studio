@@ -99,3 +99,25 @@ def check_app_update(current_version: Optional[str] = None):
         return R.success(system_maintenance.check_latest_release(current_version=current_version))
     except RuntimeError as exc:
         return R.error(str(exc), code=502)
+
+
+@router.get("/system/ffmpeg")
+def get_ffmpeg_install_state():
+    from app.services.ffmpeg_installer import get_installer
+
+    state = get_installer().state()
+    if state["status"] not in {"downloading", "verifying", "extracting"}:
+        from ffmpeg_helper import check_ffmpeg_exists
+
+        state["available"] = check_ffmpeg_exists()
+    return R.success(state)
+
+
+@router.post("/system/ffmpeg/install")
+def install_ffmpeg():
+    from app.services.ffmpeg_installer import FfmpegInstallError, get_installer
+
+    try:
+        return R.success(get_installer().start(), msg="开始安装 FFmpeg")
+    except FfmpegInstallError as exc:
+        return R.error(str(exc), code=400)
