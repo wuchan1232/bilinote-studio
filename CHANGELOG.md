@@ -20,7 +20,7 @@
 
 - **类型门禁扩容与两阶段前端工程化优化**：将 `modelForm/**/*.ts(x)`、`LibrarySearch.tsx`、`NoteHistory.tsx` 及新增工具模块纳入 `tsconfig.studio.json`；移除 9 个零引用依赖与 4 个冗余图标文件，将 `NoteForm` 及低频弹窗转为 `React.lazy`，首屏直载 JS 压降至 **`792.5 KB / 1350 KB`**；书架与双语字幕接入 `@tanstack/react-virtual` 虚拟列表并将播放时钟改为瞬态订阅；`OrganizerPage` 与 `ModelSelector` 拆分记忆化与细粒度状态订阅；IndexedDB `taskStorage` 改为按任务分片持久化（兼容旧整数组自动迁移清理）；`syncNotes` 改为增量导入、单飞去重并保护同步中新增在途任务；`useTaskPolling` 等后端就绪后再启动；笔记与对话图片默认 `loading="lazy" decoding="async"`。
 - **界面交互稳定性精修**：弹窗关闭改为纯 `opacity` 渐出与保活挂载防缩放变形；复习库弹窗锁定最低高度并抽离共用生产控制器 `reviewBankState.ts`（防跨状态借卡、防答题后旧缓存复活及晚到修改覆盖）；`MarkdownHeader` 切笔记顶栏防先完整再收缩闪烁；`NoteForm` 链接框逐字输入不打乱、无 blur 按 Enter 统一规范化分享文案/裸 BV 号并防护中文 IME 组合提交，「解析合集」与清除按钮改为并排 flex 布局零遮挡。
-- **全仓版本号同步与公开包发布**：通过 `tools/sync_version.py` 将 10 处应用版本位点对齐至 `0.6.2`，完成公开 Windows x64 安装包构建、`38484` 洁净运行时审计及本机正式版热更新启动验真。
+- **全仓版本号同步与公开包发布**：通过 `tools/sync_version.py` 将 10 处应用版本位点对齐至 `0.6.2`，完成公开 Windows x64 安装包构建与 `38484` 洁净运行时审计。
 
 ## [0.6.1] — 2026-12-06
 
