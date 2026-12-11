@@ -3,6 +3,7 @@ from faster_whisper import WhisperModel
 from app.decorators.timeit import timeit
 from app.models.transcriber_model import TranscriptSegment, TranscriptResult
 from app.transcriber.base import Transcriber
+from app.transcriber.hints import current_hints
 from app.transcriber.whisper_models import (
     resolve_whisper_model,
     is_local_target,
@@ -22,6 +23,52 @@ import shutil
  Size of the model to use (tiny, tiny.en, base, base.en, small, small.en, distil-small.en, medium, medium.en, distil-medium.en, large-v1, large-v2, large-v3, large, distil-large-v2, distil-large-v3, large-v3-turbo, or turbo
 '''
 logger=get_logger(__name__)
+
+_TRUE = {"1", "true", "yes", "on"}
+_FALSE = {"0", "false", "no", "off"}
+# Whisper only reads the last ~224 tokens of initial_prompt; keep it short.
+_MAX_PROMPT_CHARS = 200
+
+
+def _env_flag(name: str, default: bool) -> bool:
+    value = os.environ.get(name, "").strip().lower()
+    if value in _TRUE:
+        return True
+    if value in _FALSE:
+        return False
+    return default
+
+
+def build_transcribe_options(title: str | None = None) -> dict:
+    """faster-whisper ``transcribe()`` keyword arguments from env settings.
+
+    - ``WHISPER_VAD_FILTER``（默认开）：用 Silero VAD 跳过静音和纯背景音，
+      减少长停顿处的幻觉文本（重复句、"谢谢观看"等），也更快。时间戳仍对应原音频。
+    - ``WHISPER_LANGUAGE``（默认空 = 自动检测）：如 ``zh``、``en``、``ja``。
+      固定语言可避免开头几秒是音乐或外语时检测错。
+    - ``WHISPER_INITIAL_PROMPT``：固定的术语、人名提示，每次都带上。
+    - ``WHISPER_PROMPT_WITH_TITLE``（默认开）：把视频标题作为提示，
+      帮助识别专有名词；中文标题还能让输出偏向简体。
+    """
+    options: dict = {}
+    if _env_flag("WHISPER_VAD_FILTER", True):
+        options["vad_filter"] = True
+        options["vad_parameters"] = {"min_silence_duration_ms": 500}
+
+    language = os.environ.get("WHISPER_LANGUAGE", "").strip()
+    if language and language.lower() != "auto":
+        options["language"] = language
+
+    parts = []
+    fixed = os.environ.get("WHISPER_INITIAL_PROMPT", "").strip()
+    if fixed:
+        parts.append(fixed)
+    if title and _env_flag("WHISPER_PROMPT_WITH_TITLE", True):
+        parts.append(title.strip())
+    prompt = "。".join(p for p in parts if p)
+    if prompt:
+        options["initial_prompt"] = prompt[-_MAX_PROMPT_CHARS:]
+    return options
 
 # 历史遗留：之前用 modelscope 下载到自定义目录然后把路径传给 WhisperModel。
 # 但 faster-whisper 1.1.1 的 download_model（utils.py:76）逻辑是：
@@ -121,9 +168,14 @@ class WhisperTranscriber(Transcriber):
 
     @timeit
     def transcript(self, file_path: str) -> TranscriptResult:
+        options = build_transcribe_options(current_hints().title)
+        logger.info(
+            "whisper 转写参数：vad=%s language=%s prompt=%s",
+            options.get("vad_filter", False), options.get("language", "auto"),
+            "有" if options.get("initial_prompt") else "无",
+        )
         try:
-
-            segments_raw, info = self.model.transcribe(file_path)
+            segments_raw, info = self.model.transcribe(file_path, **options)
 
             segments = []
             full_text = ""
@@ -146,7 +198,9 @@ class WhisperTranscriber(Transcriber):
             # self.on_finish(file_path, result)
             return result
         except Exception as e:
-            print(f"转写失败：{e}")
+            # 以前这里只 print 然后返回 None，上层只能报「未返回有效文本」，看不到真正原因。
+            logger.error(f"whisper 转写失败：{e}")
+            raise
 
 
     def on_finish(self,video_path:str,result: TranscriptResult)->None:
