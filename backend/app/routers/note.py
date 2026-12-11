@@ -252,6 +252,65 @@ def run_note_task(task_id: str, video_url: str, platform: str, quality: Download
             _active_requests.pop(task_id, None)
 
 
+def resume_note_task(task_id: str, request_id: str) -> None:
+    """按已保存的 formData 继续一篇中断/失败的笔记，供任务队列重建的 runner 调用。
+
+    与 generate_note 一样登记活跃任务，防止继续期间被重复提交、归档或删除。
+    转写与音频缓存、分段摘要检查点由 NoteGenerator 自动复用。
+    """
+    with _active_lock:
+        if task_id in _active_tasks:
+            raise RuntimeError("此笔记正在生成，不能重复继续")
+        task = note_storage.get_task(task_id)
+        if not task:
+            raise RuntimeError("笔记已不存在，无法继续")
+        if task.get("archived_at"):
+            raise RuntimeError("笔记已归档，请先恢复再继续")
+        form = dict(task.get("formData") or {})
+        if not form.get("video_url") or not form.get("model_name") or not form.get("provider_id"):
+            raise RuntimeError("缺少原始生成参数，请在笔记详情中重新生成")
+        _active_tasks.add(task_id)
+        _active_requests[task_id] = (request_id, None)
+    try:
+        form["request_id"] = request_id
+        note_storage.clear_cancellation(task_id)
+        note_diagnostics.start_run(task_id, request_id)
+        # 记录新的请求 ID，详情页的取消按钮据此匹配当前这次运行
+        note_storage.save_task({"id": task_id, "status": "PENDING", "formData": form})
+        NoteGenerator._update_status(task_id, TaskStatus.PENDING, message="已从队列继续，等待执行")
+        try:
+            quality = DownloadQuality(form.get("quality") or DownloadQuality.medium.value)
+        except ValueError:
+            quality = DownloadQuality.medium
+        options = form.get("generation_options")
+        generation_options = GenerationOptions.model_validate(options) if isinstance(options, dict) else None
+    except Exception:
+        with _active_lock:
+            _active_tasks.discard(task_id)
+            _active_requests.pop(task_id, None)
+        raise
+    run_note_task(
+        task_id=task_id,
+        video_url=form.get("video_url"),
+        platform=form.get("platform"),
+        quality=quality,
+        link=bool(form.get("link")),
+        screenshot=bool(form.get("screenshot")),
+        model_name=form.get("model_name"),
+        provider_id=form.get("provider_id"),
+        _format=form.get("format") or [],
+        style=form.get("style"),
+        extras=form.get("extras"),
+        video_understanding=bool(form.get("video_understanding")),
+        video_interval=form.get("video_interval") or 0,
+        grid_size=form.get("grid_size") or [],
+        frame_mode=form.get("frame_mode") or "dynamic",
+        generation_options=generation_options,
+        request_id=request_id,
+        output_language=form.get("output_language") or "zh-CN",
+    )
+
+
 @router.post('/delete_task')
 def delete_task(data: RecordRequest):
     return R.error(msg="旧删除入口已停用；请按任务 ID 先归档，再从归档区彻底删除", code=410)
@@ -751,6 +810,7 @@ def upgrade_note_structured(task_id: str, data: UpgradeStructuredRequest):
                     title=title,
                     model_name=data.model_name or "",
                     provider_id=data.provider_id or "",
+                    payload=data.model_dump(mode="json"),
                 )
             )
             get_job_manager().update_job(job_rec.job_id, status=JobStatus.SUMMARIZING, progress=40, stage_message="正在升级为结构化笔记")

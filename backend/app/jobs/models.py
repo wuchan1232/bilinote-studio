@@ -120,6 +120,8 @@ class JobRecord:
     updated_at: str = field(default_factory=utc_now_iso)
     error_summary: str | None = None
     retryable: bool = False
+    # 因应用重启而中断（而非执行出错），可一键继续
+    interrupted: bool = False
 
     @property
     def is_active(self) -> bool:
@@ -143,6 +145,7 @@ class JobRecord:
             "updated_at": self.updated_at,
             "error_summary": self.error_summary,
             "retryable": bool(self.retryable),
+            "interrupted": bool(self.interrupted),
         }
 
     @classmethod
@@ -174,6 +177,7 @@ class JobRecord:
             updated_at=str(data.get("updated_at") or utc_now_iso()),
             error_summary=data.get("error_summary"),
             retryable=bool(data.get("retryable", False)),
+            interrupted=bool(data.get("interrupted", False)),
         )
 
 
