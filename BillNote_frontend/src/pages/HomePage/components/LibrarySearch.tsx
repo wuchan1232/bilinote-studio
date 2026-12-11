@@ -4,6 +4,7 @@ import { searchLibrary, type LibrarySearchHit } from '@/services/librarySearch'
 import { useLibrarySearchStore } from '@/store/librarySearchStore'
 import { DEFAULT_FOLDER_ID, ALL_FOLDER_ID, useFolderStore } from '@/store/folderStore'
 import { openNoteSource } from '@/utils/openNoteSource'
+import type { NavigationSource } from '@/store/sourceNavigationStore'
 import {
   createAsyncRequestGuard,
   isImeComposing,
@@ -14,6 +15,8 @@ import {
 import toast from 'react-hot-toast'
 import ChoiceSelect from '@/components/ChoiceSelect'
 import { plainExcerpt } from '@/utils/plainExcerpt'
+import { getRelatedNotes } from '@/services/semanticSearch'
+import { relatedNoteToNavigationSource, type RelatedNote } from '@/utils/semanticSearch'
 
 function HitExcerpt({ hit }: { hit: LibrarySearchHit }) {
   const full = plainExcerpt(hit.excerpt || hit.text)
@@ -24,6 +27,35 @@ function HitExcerpt({ hit }: { hit: LibrarySearchHit }) {
   return <span className="mt-1 break-words text-[11px] leading-relaxed text-muted-foreground" style={{ display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 3, overflow: 'hidden' }}>
     {start > 0 && '…'}{index < 0 ? excerpt : <>{excerpt.slice(0, at)}<mark className="bg-primary/10 text-foreground">{hit.match_text}</mark>{excerpt.slice(at + hit.match_text.length)}</>}{start + excerpt.length < full.length && '…'}
   </span>
+}
+
+/** Notes close in meaning to the query, from the optional semantic index; hidden when it is off. */
+function RelatedNotes({ query, scope, folderId, exclude, revision, disabled, onOpen }: {
+  query: string; scope: 'all' | 'folder'; folderId: string; exclude: string; revision: number; disabled: boolean
+  onOpen: (item: RelatedNote) => void
+}) {
+  const [items, setItems] = useState<RelatedNote[]>([])
+  useEffect(() => {
+    setItems([])
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      void getRelatedNotes({ query, scope, ...(scope === 'folder' ? { folder_id: folderId } : {}), exclude, limit: 5 }, controller.signal)
+        .then(result => { if (!controller.signal.aborted) setItems(result.enabled ? result.results : []) })
+        .catch(() => undefined)
+    }, 150)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [query, scope, folderId, exclude, revision])
+  if (!items.length) return null
+  return <section aria-label="意思相近的笔记" data-related-notes className="mt-2 border-t border-border/60 pt-2">
+    <h3 className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">意思相近的笔记</h3>
+    {items.map(item => <button key={item.source_id} type="button" disabled={disabled} data-related-note={item.note_id}
+      onClick={() => onOpen(item)}
+      className="mb-1 block w-full rounded-md px-2 py-2 text-left hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+      <span className="block truncate text-xs font-medium">{item.title}</span>
+      <span className="mt-1 block truncate text-[11px] text-muted-foreground">{item.folder_name}{item.archived ? ' · 已归档' : ''}{item.section_title ? ` · ${item.section_title}` : ''}</span>
+      <span className="mt-1 break-words text-[11px] leading-relaxed text-muted-foreground" style={{ display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden' }}>{plainExcerpt(item.excerpt)}</span>
+    </button>)}
+  </section>
 }
 
 export default function LibrarySearch({ onSelect, trailing }: { onSelect: (id: string) => void; trailing?: ReactNode }) {
@@ -42,6 +74,7 @@ export default function LibrarySearch({ onSelect, trailing }: { onSelect: (id: s
   const scopeName = folders.find(folder => folder.id === state.folderId)?.name || '默认文件夹'
   const hits = state.page?.results ?? []
   const hitIds = useMemo(() => hits.map(hit => hit.source_id), [hits])
+  const hitNoteIds = [...new Set(hits.map(hit => hit.note_id))].join(',')
   const resolvedActiveId = useMemo(
     () => resolveActiveItemId(hitIds, activeSourceId),
     [hitIds, activeSourceId],
@@ -82,16 +115,17 @@ export default function LibrarySearch({ onSelect, trailing }: { onSelect: (id: s
     if (viewport.current) viewport.current.scrollTop = useLibrarySearchStore.getState().scrollTop
   }, [state.page])
 
-  const open = async (hit: LibrarySearchHit) => {
+  const open = (hit: LibrarySearchHit) => openSource(hit.source_id, hit.note_id, libraryHitToNavigationSource(hit), true)
+  const openSource = async (sourceId: string, noteId: string, source: NavigationSource, fromList: boolean) => {
     if (opening) return
     const openToken = openGuardRef.current.next()
     const revision = useLibrarySearchStore.getState().revision
-    setOpening(hit.source_id)
-    setActiveSourceId(hit.source_id)
+    setOpening(sourceId)
+    if (fromList) setActiveSourceId(sourceId)
     const valid = () => openGuardRef.current.isLatest(openToken) && useLibrarySearchStore.getState().revision === revision
     try {
-      const opened = await openNoteSource(libraryHitToNavigationSource(hit), valid)
-      if (opened) { useLibrarySearchStore.setState({ selectedId: hit.note_id }); onSelect(hit.note_id) }
+      const opened = await openNoteSource(source, valid)
+      if (opened) { useLibrarySearchStore.setState({ selectedId: noteId }); onSelect(noteId) }
     } catch (error) {
       const item = error as { msg?: string; message?: string }
       if (valid()) toast.error(item.msg || item.message || '来源已删除或不可读取，请重新查找')
@@ -186,6 +220,9 @@ export default function LibrarySearch({ onSelect, trailing }: { onSelect: (id: s
             <HitExcerpt hit={hit} />
           </button>
         })}
+        {state.page && !state.offset && !state.loading && <RelatedNotes query={query} scope={state.scope} folderId={state.folderId}
+          exclude={hitNoteIds} revision={state.revision} disabled={Boolean(opening)}
+          onOpen={item => void openSource(item.source_id, item.note_id, relatedNoteToNavigationSource(item), false)} />}
       </div>
       {state.page && (state.offset > 0 || state.page.has_more) && <div className="flex shrink-0 items-center justify-between text-xs">
         <button type="button" disabled={!state.offset} aria-label="上一页查找结果" onClick={() => state.change({ offset: Math.max(0, state.offset - 20) })}><ChevronLeft size={16} /></button>
