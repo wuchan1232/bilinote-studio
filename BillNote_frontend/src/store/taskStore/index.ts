@@ -1,7 +1,7 @@
 import type { StructuredNoteDocument } from '@/types/structuredNote'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { archiveNote, deleteNote, generateNote, getNote, importNotes, listNotes, restoreNote, type GenerateNotePayload } from '@/services/note.ts'
+import { archiveNote, deleteNote, generateNote, getNote, importNotes, listNotes, renameNote, resetNoteName, restoreNote, type GenerateNotePayload } from '@/services/note.ts'
 import { useChatStore } from '@/store/chatStore'
 import { useReadingAssistantStore, permanentSessionKey, temporarySessionKey } from '@/store/readingAssistantStore'
 import { v4 as uuidv4 } from 'uuid'
@@ -47,6 +47,12 @@ export interface Markdown {
   resource_base?: string
 }
 
+export interface NoteTitle {
+  text: string
+  source: 'ai' | 'clean' | 'manual'
+  updated_at?: string
+}
+
 export interface Task {
   id: string
   markdown: string|Markdown [] //为了兼容之前的笔记
@@ -65,6 +71,8 @@ export interface Task {
   submissionError?: string
   submissionInFlight?: boolean
   audioMeta: AudioMeta
+  /** Name shown in the library; audioMeta.title keeps the source title. */
+  note_title?: NoteTitle | null
   createdAt: string
   archived_at?: string | null
   resource_base?: string
@@ -93,6 +101,8 @@ interface TaskStore {
   updateTaskContent: (id: string, data: Partial<Omit<Task, 'id' | 'createdAt'>>) => void
   archiveTask: (id: string) => Promise<void>
   restoreTask: (id: string) => Promise<void>
+  renameTask: (id: string, name: string) => Promise<void>
+  resetTaskName: (id: string) => Promise<void>
   removeTask: (id: string) => Promise<void>
   syncNotes: () => Promise<void>
   loadTask: (id: string) => Promise<void>
@@ -371,6 +381,14 @@ export const useTaskStore = create<TaskStore>()(
       },
       restoreTask: async id => {
         const updated = await restoreNote(id)
+        set(state => ({ tasks: state.tasks.map(t => t.id === id ? mergeTaskSnapshot(t, updated) : t) }))
+      },
+      renameTask: async (id, name) => {
+        const updated = await renameNote(id, name)
+        set(state => ({ tasks: state.tasks.map(t => t.id === id ? mergeTaskSnapshot(t, updated) : t) }))
+      },
+      resetTaskName: async id => {
+        const updated = await resetNoteName(id)
         set(state => ({ tasks: state.tasks.map(t => t.id === id ? mergeTaskSnapshot(t, updated) : t) }))
       },
       removeTask: async id => {

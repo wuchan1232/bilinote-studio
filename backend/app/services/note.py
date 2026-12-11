@@ -325,6 +325,10 @@ class NoteGenerator:
 
             markdown = prepend_source_link(markdown, str(video_url))
 
+            check_cancel()
+            note_title, note_title_set = self._auto_note_title(
+                task_id, gpt, audio_meta, markdown, platform, output_language)
+
             # 5. 保存记录到数据库
             check_cancel()
             self._update_status(task_id, TaskStatus.SAVING)
@@ -347,7 +351,8 @@ class NoteGenerator:
                             if screenshot_evidence and screenshot_evidence.is_file() else [])
             if recorder and owns_recorder:
                 recorder.finish('succeeded')
-            return NoteResult(markdown=markdown, transcript=transcript, audio_meta=audio_meta, evidence=evidence)
+            return NoteResult(markdown=markdown, transcript=transcript, audio_meta=audio_meta, evidence=evidence,
+                              note_title=note_title, note_title_set=note_title_set)
 
         except Exception as exc:
             if getattr(exc, 'cancelled', False):
@@ -365,6 +370,33 @@ class NoteGenerator:
                 note_diagnostics.record_event(task_id, 'status_write_failed', error_type=type(status_exc).__name__)
                 logger.warning('失败状态写入失败：%s', type(status_exc).__name__)
             return None
+
+    @staticmethod
+    def _auto_note_title(task_id, gpt, audio_meta, markdown, platform, output_language):
+        """Name the note from content already generated; returns (entry, set).
+
+        Naming is optional: any failure here leaves the name unchanged and never fails the note.
+        """
+        try:
+            from app.services import note_naming
+            existing = note_storage.get_task(task_id) if task_id else None
+            if note_naming.is_manual((existing or {}).get("note_title")):
+                return None, False
+            mode = note_naming.read_settings(note_storage.ROOT)["mode"]
+            title = note_naming.auto_title(
+                mode,
+                source_title=str(getattr(audio_meta, "title", "") or ""),
+                platform=platform or "",
+                gpt=gpt,
+                note=markdown,
+                output_language=output_language,
+            )
+            return title, True
+        except Exception as exc:
+            if getattr(exc, "cancelled", False):
+                raise
+            logger.warning("笔记自动命名跳过：%s", type(exc).__name__)
+            return None, False
 
     @staticmethod
     def delete_note(video_id: str, platform: str) -> int:

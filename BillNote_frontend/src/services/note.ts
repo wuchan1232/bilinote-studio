@@ -27,6 +27,15 @@ export const importNotes = (tasks: Task[]) => request.post('/notes/import', { ta
 export const archiveNote = (id: string) => request.post(`/notes/${encodeURIComponent(id)}/archive`) as unknown as Promise<Task>
 export const restoreNote = (id: string) => request.post(`/notes/${encodeURIComponent(id)}/restore`) as unknown as Promise<Task>
 export const deleteNote = (id: string) => request.delete(`/notes/${encodeURIComponent(id)}`)
+export const renameNote = (id: string, name: string) =>
+  request.put(`/notes/${encodeURIComponent(id)}/name`, { name }) as unknown as Promise<Task>
+export const resetNoteName = (id: string) =>
+  request.post(`/notes/${encodeURIComponent(id)}/name/auto`, undefined, { timeout: 60000 }) as unknown as Promise<Task>
+export type NoteNamingMode = 'ai' | 'clean' | 'original'
+export const getNoteNamingSettings = () =>
+  request.get('/note_naming/settings', { suppressToast: true }) as unknown as Promise<{ mode: NoteNamingMode }>
+export const updateNoteNamingSettings = (mode: NoteNamingMode) =>
+  request.put('/note_naming/settings', { mode }, { suppressToast: true }) as unknown as Promise<{ mode: NoteNamingMode }>
 export const cancelGeneration = (id: string, requestId?: string) =>
   request.post(`/notes/${encodeURIComponent(id)}/cancel`, { request_id: requestId }) as unknown as Promise<{ cancel_requested?: boolean }>
 
