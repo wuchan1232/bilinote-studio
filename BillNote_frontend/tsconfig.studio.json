@@ -27,6 +27,7 @@
     "src/components/CommandPalette.tsx",
     "src/components/ReviewBankDialog.tsx",
     "src/components/TopicQuizDialog.tsx",
+    "src/components/SemanticSearchSettings.tsx",
     "src/pages/HomePage/components/LibrarySearch.tsx",
     "src/pages/HomePage/components/NoteHistory.tsx",
     "src/pages/HomePage/components/StructuredNoteReader/**/*.ts",

@@ -9,6 +9,7 @@ import { useOrganizerStore } from '@/store/organizerStore'
 import { isQuickEdition } from '@/utils/edition'
 import { getPlaybackCachePolicy, updatePlaybackCachePolicy, type PlaybackCachePolicy } from '@/services/system'
 import { isTauriDesktop } from '@/hooks/useQuickCapture'
+import SemanticSearchSettings from '@/components/SemanticSearchSettings'
 import toast from 'react-hot-toast'
 export default function General() {
   const preferences = useInterfaceStore()
@@ -77,6 +78,7 @@ export default function General() {
       {!isQuickEdition && <div className="settings-row"><div><h2>知识助手会话保留数量</h2><p>超出上限清理前需确认，运行中与已中断会话受保护{savedLimit !== null ? `（当前 ${savedLimit} 个）` : ''}</p></div><div className="settings-row-group organizer-retention-setting"><ChoiceSelect label="常用知识助手会话保留数量" value={['5', '10', '20', '50', '100'].includes(limit) ? limit : 'custom'} disabled={retentionBusy || savedLimit === null} onChange={value => { if (value !== 'custom') setLimit(value); else requestAnimationFrame(() => { limitInput.current?.focus(); limitInput.current?.select() }) }} options={[...['5', '10', '20', '50', '100'].map(value => ({ value, label: `${value} 个` })), { value: 'custom', label: '自定义' }]} /><input ref={limitInput} type="number" min={1} max={100} step={1} aria-label="知识助手会话保留数量" value={limit} disabled={retentionBusy || savedLimit === null} onChange={event => setLimit(event.target.value)} /><button type="button" disabled={retentionBusy || savedLimit === null || Number(limit) === savedLimit} onClick={() => void saveLimit()}>保存</button></div></div>}
       {retentionError && !preview && <p className="organizer-error" role="alert">{retentionError}</p>}
       </section>
+    <h2 className="settings-section-title">知识检索</h2><section className="settings-card"><SemanticSearchSettings /></section>
     <OrganizerRetentionDialog preview={preview} busy={retentionBusy} error={retentionError} onCancel={() => { setPreview(null); setRetentionError(null); if (savedLimit !== null) setLimit(String(savedLimit)) }} onConfirm={() => void saveLimit(true)} />
   </article>
 }

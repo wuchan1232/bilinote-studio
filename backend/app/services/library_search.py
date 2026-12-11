@@ -5,6 +5,7 @@ Only application IDs enter this service; filesystem locations never leave it.
 """
 import hashlib
 import json
+import logging
 import math
 import re
 import stat
@@ -13,7 +14,9 @@ import unicodedata
 from collections import OrderedDict
 from urllib.parse import urlsplit, urlunsplit
 
-from app.services import note_folders, note_library, note_storage
+from app.services import note_folders, note_library, note_storage, semantic_search
+
+logger = logging.getLogger(__name__)
 
 TEXT_BUDGET = 12000
 CHUNK_SIZE = 2400
@@ -420,7 +423,8 @@ def search_library(query, filters=None, limit=8, offset=0):
                    and ('archived' not in filters or note['archived'] == filters['archived'])]
         return {**_page(results, offset, limit, warnings), 'matching_note_count': len(results), 'metadata_only': True}
     terms = _query_terms(query)
-    if not terms:
+    semantic_on = _semantic_enabled()
+    if not terms and not semantic_on:
         return _page([], offset, limit, warnings)
 
     def _field_score(token, title_norm, tag_norms, heading_norm, takeaways_norm, body_norm):
@@ -441,11 +445,14 @@ def search_library(query, filters=None, limit=8, offset=0):
             score += WEIGHT_BODY * _tf(body_hits)
         return score
 
-    results = []
-    for note in notes:
+    def _allowed(note):
         if ids is not None and note['id'] not in ids or folder_id is not None and note['folder_id'] != folder_id:
-            continue
-        if 'archived' in filters and note['archived'] != filters['archived']:
+            return False
+        return 'archived' not in filters or note['archived'] == filters['archived']
+
+    results = []
+    for note in notes if terms else ():
+        if not _allowed(note):
             continue
         title_norm = _normalize(note['title'])
         tag_norms = [_normalize(t) for t in (note['tags'] or []) if isinstance(t, str) and t.strip()]
@@ -510,7 +517,55 @@ def search_library(query, filters=None, limit=8, offset=0):
                 for score, item in results
             ]
     results.sort(key=lambda item: (-item[0], item[1]['source_id']))
-    return _page([r for _, r in results], offset, limit, warnings)
+    ordered = [r for _, r in results]
+    if semantic_on:
+        ordered = _fuse_semantic(query, notes, ordered, _allowed)
+    return _page(ordered, offset, limit, warnings)
+
+
+def _semantic_enabled():
+    try:
+        return semantic_search.is_enabled()
+    except Exception:
+        logger.warning('Cannot read semantic search settings', exc_info=True)
+        return False
+
+
+def _fuse_semantic(query, notes, keyword_items, allowed):
+    """Merge semantic hits into keyword results by reciprocal rank fusion.
+
+    Any provider or index failure keeps the keyword results exactly as they were.
+    """
+    by_id = {note['id']: note for note in notes}
+    try:
+        semantic_search.schedule_refresh(notes)
+        hits = semantic_search.query_sections(
+            query, allowed=lambda note_id: note_id in by_id and allowed(by_id[note_id]))
+    except Exception:
+        logger.warning('Semantic search failed; using keyword results only', exc_info=True)
+        return keyword_items
+    items = {(item['note_id'], item['section_id']): item for item in keyword_items}
+    semantic_keys = []
+    for hit in hits:
+        note = by_id.get(hit['note_id'])
+        if note is None:
+            continue
+        version_id = next(iter(note['versions']), 'legacy')
+        if version_id != hit['version_id']:
+            continue  # stale vector; the background sync will refresh it
+        key = (hit['note_id'], hit['section_id'])
+        if key not in items:
+            section = next((s for s in note['versions'].get(version_id) or []
+                            if s['section_id'] == hit['section_id']), None)
+            if section is None:
+                continue
+            items[key] = _source(note, version_id, section)
+        semantic_keys.append(key)
+    if not semantic_keys:
+        return keyword_items
+    keyword_keys = [(item['note_id'], item['section_id']) for item in keyword_items]
+    fused = semantic_search.reciprocal_rank_fusion(keyword_keys, semantic_keys)
+    return [{**items[key], 'retrieval': origin} for key, _score, origin in fused]
 
 
 def list_library_overview(folder_id=None, limit=80):
@@ -910,3 +965,50 @@ def lookup_note_transcript(note_id, keyword='', start_time=None, end_time=None, 
         except (ValueError, TypeError, KeyError):
             warnings.append({'note_id': note_id, 'code': 'unreadable_segment', 'message': '一条转录片段不可读取，已跳过'})
     return _page(results, offset, limit, warnings)
+
+
+def semantic_related(query, scope='all', folder_id=None, exclude=(), limit=5):
+    """Notes close in meaning to a desktop search, shown beside the literal matches."""
+    if not isinstance(query, str) or not query.strip() or len(query) > 500:
+        raise ValueError('检索词须为1至500字')
+    if scope not in ('all', 'folder') or (scope == 'folder' and not folder_id):
+        raise ValueError('请选择有效的查找范围')
+    if folder_id is not None:
+        note_storage.valid_id(folder_id)
+    if type(limit) is not int or not 1 <= limit <= 10:
+        raise ValueError('limit须为1至10的整数')
+    excluded = {note_storage.valid_id(note_id) for note_id in exclude}
+    if not _semantic_enabled():
+        return {'enabled': False, 'results': []}
+    notes, folders, _ = _catalog()
+    by_id = {note['id']: note for note in notes}
+    folder_names = {folder['id']: folder['name'] for folder in folders['folders']}
+
+    def allowed(note_id):
+        note = by_id.get(note_id)
+        return (note is not None and note_id not in excluded
+                and (scope == 'all' or note['folder_id'] == folder_id))
+    try:
+        semantic_search.schedule_refresh(notes)
+        hits = semantic_search.query_sections(query.strip(), top_k=limit * 4, allowed=allowed)
+    except Exception:
+        logger.warning('Semantic related search failed', exc_info=True)
+        return {'enabled': True, 'results': [], 'error': '语义检索暂时不可用，请稍后重试'}
+    results, seen = [], set()
+    for hit in hits:
+        note = by_id[hit['note_id']]
+        version_id = next(iter(note['versions']), 'legacy')
+        if hit['note_id'] in seen or version_id != hit['version_id']:
+            continue
+        section = next((s for s in note['versions'].get(version_id) or []
+                        if s['section_id'] == hit['section_id']), None)
+        if section is None:
+            continue
+        seen.add(hit['note_id'])
+        item = _source(note, version_id, section)
+        item.update(folder_name=folder_names.get(note['folder_id'], '默认文件夹'),
+                    excerpt=str(section.get('text') or '')[:EXCERPT_SIZE], score=hit['score'])
+        results.append(item)
+        if len(results) >= limit:
+            break
+    return {'enabled': True, 'results': results}
