@@ -4,7 +4,8 @@
 1. 管理有并发上限的任务执行（默认并发 2，支持环境变量 BILINOTE_JOB_CONCURRENCY）；
 2. 支持排队取消、运行中协作取消与失败/取消后单项重试；
 3. 支持外部既有任务（如 generate_note / upgrade-structured）桥接追踪，实时推送 SSE；
-4. 轻量持久化近期状态至 data/jobs_state.json，不改动既有 bili_note.db 表结构。
+4. 轻量持久化近期状态至 data/jobs_state.json，不改动既有 bili_note.db 表结构；
+5. 重启后把中断任务标记为可继续，并通过 app.jobs.recovery 从落盘数据重建执行函数。
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from typing import Any, Callable
 
 from app.core.runtime import get_runtime
 from app.jobs.events import JobEventBus
+from app.jobs.recovery import RecoveryUnavailable, build_recovery, has_recovery
 from app.jobs.models import (
     ACTIVE_JOB_STATUSES,
     STAGE_DEFAULT_PROGRESS,
@@ -112,19 +114,29 @@ class JobManager:
         if not isinstance(items, list):
             return
         changed = False
-        for item in items[-_MAX_RECENT_JOBS:]:
+        records: list[tuple[JobRecord, dict[str, Any]]] = []
+        for item in items:
             if not isinstance(item, dict) or not item.get("job_id"):
                 continue
-            record = JobRecord.from_dict(item)
+            records.append((JobRecord.from_dict(item), item))
+        # 中断的任务一个都不能丢（批量导入可能一次几十条）；普通历史只保留最近若干条。
+        keep = [pair for pair in records if pair[0].is_active or pair[0].interrupted]
+        history = [pair for pair in records if not (pair[0].is_active or pair[0].interrupted)]
+        history.sort(key=lambda pair: pair[0].finished_at or pair[0].updated_at, reverse=True)
+        if len(history) > _MAX_RECENT_JOBS:
+            changed = True
+        for record, item in keep + history[:_MAX_RECENT_JOBS]:
             if record.status in ACTIVE_JOB_STATUSES:
-                # 进程重启后，上次遗留的活跃任务自动收敛为可重试失败态
+                # 进程重启后，上次遗留的活跃任务收敛为“已中断”，等待用户继续
                 record.status = JobStatus.FAILED
                 record.progress = 100
-                record.stage_message = "上次运行已中断，可重试"
-                record.error_summary = record.error_summary or "服务重启导致任务中断"
+                record.stage_message = "上次运行已中断，可继续"
+                record.error_summary = "应用重启导致任务中断"
                 record.finished_at = record.finished_at or utc_now_iso()
                 record.updated_at = utc_now_iso()
+                record.interrupted = True
                 changed = True
+            payload = item.get("payload")
             spec = JobSpec(
                 task_id=record.task_id,
                 kind=record.kind,
@@ -132,7 +144,10 @@ class JobManager:
                 model_name=record.model_name,
                 provider_id=record.provider_id,
                 batch_id=record.batch_id,
+                payload=dict(payload) if isinstance(payload, dict) else {},
             )
+            if record.status in (JobStatus.FAILED, JobStatus.CANCELLED) and has_recovery(record.kind):
+                record.retryable = True
             self._entries[record.job_id] = _QueuedEntry(record, spec, None, CancellationToken())
         if changed:
             self._persist_state_locked()
@@ -141,9 +156,17 @@ class JobManager:
         try:
             self._state_file.parent.mkdir(parents=True, exist_ok=True)
             records = self._ordered_records_locked()
-            active = [r.to_public_dict() for r in records if r.is_active]
-            recent = [r.to_public_dict() for r in records if not r.is_active][:_MAX_RECENT_JOBS]
-            payload = {"schema_version": 1, "jobs": active + recent}
+            kept = [r for r in records if r.is_active or r.interrupted]
+            recent = [r for r in records if not (r.is_active or r.interrupted)][:_MAX_RECENT_JOBS]
+            jobs: list[dict[str, Any]] = []
+            for rec in kept + recent:
+                item = rec.to_public_dict()
+                entry = self._entries.get(rec.job_id)
+                # payload 只落盘供重启后重建任务，不进入 SSE / 列表接口
+                if entry is not None and entry.spec.payload:
+                    item["payload"] = entry.spec.payload
+                jobs.append(item)
+            payload = {"schema_version": 1, "jobs": jobs}
             tmp = self._state_file.with_suffix(".tmp")
             tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
             tmp.replace(self._state_file)
@@ -164,7 +187,7 @@ class JobManager:
         terminals = [
             entry.record
             for entry in self._entries.values()
-            if not entry.record.is_active
+            if not entry.record.is_active and not entry.record.interrupted
         ]
         if len(terminals) <= _MAX_RECENT_JOBS:
             return
@@ -230,7 +253,7 @@ class JobManager:
             model_name=spec.model_name,
             provider_id=spec.provider_id,
             batch_id=spec.batch_id,
-            retryable=callable(retry_runner),
+            retryable=callable(retry_runner) or has_recovery(spec.kind),
         )
         entry = _QueuedEntry(record, spec, retry_runner, CancellationToken(), on_cancel=on_cancel)
         with self._lock:
@@ -508,13 +531,58 @@ class JobManager:
                 raise KeyError("未找到指定任务")
             if entry.record.is_active:
                 raise ValueError("任务正在运行，无需重复重试")
-            if entry.runner is None:
-                raise ValueError("该历史任务不支持队列直接重试，请在笔记详情中重新生成")
             spec = entry.spec
+            active_jid = self._task_to_active_job.get(spec.task_id)
+            active_entry = self._entries.get(active_jid) if active_jid else None
+            if active_entry is not None and active_entry.record.is_active:
+                raise ValueError("该笔记已在队列中")
             runner = entry.runner
             on_cancel = entry.on_cancel
+            superseded = entry.record.interrupted
+        if runner is None:
+            # 重启后或外部桥接任务没有内存中的 runner，从落盘数据重建
+            try:
+                plan = build_recovery(spec)
+            except RecoveryUnavailable:
+                raise
+            except Exception as exc:
+                logger.warning("重建任务失败 job_id=%s: %s", job_id, exc)
+                raise RecoveryUnavailable("无法恢复该任务，请在笔记详情中重新生成") from exc
+            runner = plan.runner
+            on_cancel = plan.on_cancel
         self._reset_note_storage_for_retry(spec.task_id)
-        return self.enqueue(spec, runner, on_cancel=on_cancel)
+        new_record = self.enqueue(spec, runner, on_cancel=on_cancel)
+        if superseded:
+            # 已被新任务接续的中断记录不再保留，避免列表里同一篇出现两条
+            with self._lock:
+                self._entries.pop(job_id, None)
+                self._persist_state_locked()
+                snap = self.list_jobs().to_dict()
+            self.event_bus.publish("snapshot", snap)
+        return new_record
+
+    def resume_interrupted(self) -> dict[str, Any]:
+        """继续所有因重启中断的任务，按原入队顺序重新排队。"""
+        with self._lock:
+            candidates = sorted(
+                (e.record for e in self._entries.values() if e.record.interrupted and not e.record.is_active),
+                key=lambda r: r.created_at,
+            )
+            targets = [(r.job_id, r.task_id, r.title) for r in candidates]
+        resumed: list[dict[str, Any]] = []
+        failed: list[dict[str, Any]] = []
+        for job_id, task_id, title in targets:
+            try:
+                new_record = self.retry(job_id)
+            except (KeyError, ValueError) as exc:
+                failed.append({"job_id": job_id, "task_id": task_id, "title": title, "reason": str(exc)})
+                continue
+            resumed.append(new_record.to_public_dict())
+        return {"resumed": resumed, "failed": failed}
+
+    def interrupted_count(self) -> int:
+        with self._lock:
+            return sum(1 for e in self._entries.values() if e.record.interrupted and not e.record.is_active)
 
     def clear_finished(self) -> int:
         with self._lock:

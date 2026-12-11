@@ -53,6 +53,15 @@ export async function retryJob(jobId: string): Promise<DistillJobRecord> {
   return await request.post(`/jobs/${encodeURIComponent(jobId)}/retry`, undefined, { suppressToast: true })
 }
 
+export interface ResumeInterruptedResult {
+  resumed: DistillJobRecord[]
+  failed: Array<{ job_id: string; task_id: string; title: string; reason: string }>
+}
+
+export async function resumeInterruptedJobs(): Promise<ResumeInterruptedResult> {
+  return await request.post('/jobs/resume-interrupted', undefined, { suppressToast: true })
+}
+
 export async function clearFinishedJobs(): Promise<{ cleared: number }> {
   return await request.post('/jobs/clear-finished', undefined, { suppressToast: true })
 }
