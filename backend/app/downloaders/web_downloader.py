@@ -12,7 +12,7 @@ from typing import Any, Optional, Union
 from urllib.parse import urlsplit
 
 from app.downloaders.base import Downloader
-from app.enmus.note_enums import DownloadQuality
+from app.enums.note_enums import DownloadQuality
 from app.models.audio_model import AudioDownloadResult
 from app.models.transcriber_model import TranscriptResult, TranscriptSegment
 from app.services.web_page import read_article_page

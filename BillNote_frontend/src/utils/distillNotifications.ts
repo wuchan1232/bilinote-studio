@@ -228,7 +228,7 @@ function applyTerminalJob(
   remainingActiveCount: number,
   notifications: DistillNotificationItem[],
 ): NotificationTrackerState {
-  let next: NotificationTrackerState = {
+  const next: NotificationTrackerState = {
     ...state,
     trackedActiveIds: { ...state.trackedActiveIds },
   }

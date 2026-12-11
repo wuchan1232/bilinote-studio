@@ -27,6 +27,7 @@ jobs:
           VITE_API_BASE_URL: http://127.0.0.1:38484/api
           VITE_BILINOTE_DISTRIBUTION: installer
           VITE_BILINOTE_LOCAL_WHISPER: "0"
+      - run: pnpm lint
       - run: pnpm test:release
   runtime-isolation:
     runs-on: windows-latest

@@ -239,7 +239,7 @@ export default function MarkmapEditor({
     event.stopPropagation()
     let id = href.slice(1)
     try { id = decodeURIComponent(id) } catch { /* Match malformed ids as text. */ }
-    const normalize = (text: string) => text.replace(/[-：:\s*\[\]]/g, '').toLowerCase()
+    const normalize = (text: string) => text.replace(/[-：:\s*[\]]/g, '').toLowerCase()
     const target = normalize(id)
     const label = normalize(anchor?.textContent || '')
     const node = chapters.find(chapter => {
@@ -467,7 +467,7 @@ export default function MarkmapEditor({
       const stripHtml = (html: string): string => {
         if (!html) return html;
         // 先解码HTML实体
-        let text = decodeHtmlEntities(html);
+        const text = decodeHtmlEntities(html);
         // 移除HTML标签
         const div = document.createElement('div');
         div.innerHTML = text;
