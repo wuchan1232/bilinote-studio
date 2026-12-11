@@ -27,6 +27,7 @@ from app.models.transcriber_model import TranscriptResult, TranscriptSegment
 from app.services.constant import SUPPORT_PLATFORM_MAP
 from app.services.provider import ProviderService
 from app.transcriber.base import Transcriber
+from app.transcriber.hints import transcription_hints
 from app.utils.note_helper import replace_content_markers, prepend_source_link
 from app.utils.screenshot_marker import extract_screenshot_timestamps
 from app.utils.status_code import StatusCode
@@ -262,14 +263,16 @@ class NoteGenerator:
                         encoding="utf-8",
                     )
                 else:
-                    transcript = self._get_transcript(
-                        downloader=downloader,
-                        video_url=video_url,
-                        audio_file=audio_meta.file_path,
-                        transcript_cache_file=transcript_cache_file,
-                        status_phase=TaskStatus.TRANSCRIBING,
-                        task_id=task_id,
-                    )
+                    # 标题作为本地 Whisper 的提示词，帮助识别专有名词
+                    with transcription_hints(title=audio_meta.title):
+                        transcript = self._get_transcript(
+                            downloader=downloader,
+                            video_url=video_url,
+                            audio_file=audio_meta.file_path,
+                            transcript_cache_file=transcript_cache_file,
+                            status_phase=TaskStatus.TRANSCRIBING,
+                            task_id=task_id,
+                        )
 
             check_cancel()
             # Select only after transcription, so operation cues are available.
