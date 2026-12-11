@@ -22,6 +22,13 @@ export interface AnkiExportResult {
   cardCount: number
 }
 
+export interface AnkiCard {
+  /** 已转义的 HTML，换行为 <br> */
+  front: string
+  back: string
+  tags: string[]
+}
+
 const KIND_LABELS: Record<AnnotationKind, string> = {
   why: '底层原理',
   case: '原片实测案例',
@@ -285,16 +292,17 @@ export function renderObsidianMarkdown(
   return lines.join('\n').trim() + '\n'
 }
 
-export function renderAnkiTsv(
+/** 从自测题与高频避坑生成闪卡；TSV 导出与 AnkiConnect 推送共用。 */
+export function buildAnkiCards(
   doc: StructuredNoteDocument | null,
   titleFallback: string,
-): AnkiExportResult {
+): AnkiCard[] {
   if (!doc || !Array.isArray(doc.sections) || doc.sections.length === 0) {
-    return { content: '', cardCount: 0 }
+    return []
   }
 
   const deckTag = `BiliNote::${sanitizeAnkiTag(doc.title || titleFallback)}`
-  const rows: string[] = []
+  const cards: AnkiCard[] = []
 
   for (const section of doc.sections) {
     const secTitle = (section.title || '未命名章节').trim()
@@ -307,13 +315,11 @@ export function renderAnkiTsv(
         ? `[${secTitle}]\n${section.quiz.full_question}\n\n${optLines}`
         : `[${secTitle}]\n${section.quiz.full_question}`
       const backRaw = `正确答案：${section.quiz.correct_key}\n${section.quiz.explanation || ''}`
-      rows.push(
-        [
-          sanitizeAnkiField(frontRaw),
-          sanitizeAnkiField(backRaw),
-          `${deckTag} BiliNote::Quiz`,
-        ].join('\t'),
-      )
+      cards.push({
+        front: sanitizeAnkiField(frontRaw),
+        back: sanitizeAnkiField(backRaw),
+        tags: [deckTag, 'BiliNote::Quiz'],
+      })
     }
 
     for (const anno of section.annotations || []) {
@@ -324,20 +330,26 @@ export function renderAnkiTsv(
       const frontRaw = `[避坑 · ${secTitle}]\n${hint || detail}`
       const tsNote = anno.timestamp_label ? `\n原片时间点：${anno.timestamp_label}` : ''
       const backRaw = `${detail || hint}${tsNote}`
-      rows.push(
-        [
-          sanitizeAnkiField(frontRaw),
-          sanitizeAnkiField(backRaw),
-          `${deckTag} BiliNote::Pit`,
-        ].join('\t'),
-      )
+      cards.push({
+        front: sanitizeAnkiField(frontRaw),
+        back: sanitizeAnkiField(backRaw),
+        tags: [deckTag, 'BiliNote::Pit'],
+      })
     }
   }
 
-  if (rows.length === 0) {
+  return cards
+}
+
+export function renderAnkiTsv(
+  doc: StructuredNoteDocument | null,
+  titleFallback: string,
+): AnkiExportResult {
+  const cards = buildAnkiCards(doc, titleFallback)
+  if (cards.length === 0) {
     return { content: '', cardCount: 0 }
   }
-
+  const rows = cards.map(card => [card.front, card.back, card.tags.join(' ')].join('\t'))
   return {
     content: `\uFEFF${rows.join('\n')}\n`,
     cardCount: rows.length,
