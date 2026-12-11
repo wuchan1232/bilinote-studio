@@ -50,6 +50,9 @@ jobs:
         run: python tools/run_tests_isolated.py -j 4
   runtime-isolation:
     runs-on: windows-latest
+    env:
+      # The Windows runner's stdout is cp1252; the version check prints Chinese labels.
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
