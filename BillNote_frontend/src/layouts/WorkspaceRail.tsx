@@ -1,6 +1,7 @@
 import { AnimatedCreateNoteIcon, AnimatedNotebookIcon } from '@/components/AnimatedRailIcons'
 import { BackendRailStatusButton } from '@/components/BackendHealth/BackendStatusButton'
 import DistillQueuePanel from '@/components/DistillQueue/DistillQueuePanel'
+import ReviewRailButton from '@/components/ReviewRailButton'
 import { useDistillQueueStore } from '@/store/distillQueueStore'
 import { isQuickEdition } from '@/utils/edition'
 import { BotMessageSquare, Monitor, Moon, Settings2, Sun } from 'lucide-react'
@@ -433,6 +434,7 @@ export default function WorkspaceRail({
       </div>
 
       <div className="flex-1" />
+      <ReviewRailButton />
       <BackendRailStatusButton />
 
       <div
