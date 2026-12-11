@@ -16,6 +16,7 @@ from app.services.transcriber_config_manager import TranscriberConfigManager
 from app.transcriber.base import Transcriber
 from app.utils.logger import get_logger
 from app.utils.openai_client import build_openai_client
+from app.utils.rate_limit import RateLimitExhausted, groq_limiter
 
 
 logger = get_logger(__name__)
@@ -23,6 +24,8 @@ MAX_UPLOAD_BYTES = 20_000_000
 TARGET_CHUNK_BYTES = 18_000_000
 OVERLAP_SECONDS = 1.0
 CACHE_VERSION = 1
+# Groq bills every request as at least 10 seconds of audio.
+MIN_BILLED_SECONDS = 10.0
 
 
 def _binary(name):
@@ -133,7 +136,7 @@ def _merge(chunks, responses):
 
 class GroqTranscriber(Transcriber, ABC):
     @timeit
-    def transcript(self, file_path: str, *, cancel_check=None) -> TranscriptResult:
+    def transcript(self, file_path: str, *, cancel_check=None, on_rate_wait=None) -> TranscriptResult:
         check = cancel_check or (lambda: None)
         check()
         provider = ProviderService.get_provider_by_id("groq")
@@ -148,10 +151,16 @@ class GroqTranscriber(Transcriber, ABC):
         )
         if callable(getattr(client, 'with_options', None)):
             client = client.with_options(max_retries=0)
+        # Shared by every job: free-tier audio limits are per account and model.
+        limiter = groq_limiter("audio", model)
         source = Path(file_path)
         workdir = None
         if source.stat().st_size <= MAX_UPLOAD_BYTES:
-            chunks = [(source, 0.0, None)]
+            try:
+                single_duration, _ = _probe(source)
+            except Exception:
+                single_duration = None  # budgeting only; the 429 wait still applies
+            chunks = [(source, 0.0, single_duration)]
         else:
             workdir = tempfile.TemporaryDirectory(prefix="bilinote-groq-")
             try:
@@ -183,12 +192,24 @@ class GroqTranscriber(Transcriber, ABC):
                     response = None
                 if response is None:
                     logger.info("Groq 转写第 %s/%s 段 (bytes=%s)", index + 1, len(chunks), size)
-                    try:
+
+                    def upload(path=path):
                         with path.open("rb") as stream:
-                            result = client.audio.transcriptions.create(
+                            return client.audio.transcriptions.create(
                                 file=(path.name, stream), model=model, response_format="verbose_json",
                             )
+
+                    seconds = (_end - _start) if _end is not None else 0.0
+                    try:
+                        result = limiter.call(
+                            upload, audio_seconds=max(MIN_BILLED_SECONDS, seconds) if seconds else 0.0,
+                            cancel_check=check, notify=on_rate_wait,
+                        )
+                    except RateLimitExhausted as exc:
+                        raise RuntimeError(f"Groq 转写第 {index + 1}/{len(chunks)} 段暂停：{exc}") from exc
                     except Exception as exc:
+                        if getattr(exc, "cancelled", False):
+                            raise
                         logger.exception("Groq 转写失败 (chunk=%s/%s, bytes=%s)", index + 1, len(chunks), size)
                         raise RuntimeError(f"Groq 转写第 {index + 1}/{len(chunks)} 段失败: {exc}") from exc
                     check()
