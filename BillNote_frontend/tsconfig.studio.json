@@ -23,6 +23,8 @@
     "src/components/Form/modelForm/**/*.ts",
     "src/components/Form/modelForm/**/*.tsx",
     "src/components/DesktopChrome.tsx",
+    "src/components/ReviewRailButton.tsx",
+    "src/components/ReviewReminderSettingsRow.tsx",
     "src/components/BackendInitDialog.tsx",
     "src/components/CommandPalette.tsx",
     "src/components/ReviewBankDialog.tsx",

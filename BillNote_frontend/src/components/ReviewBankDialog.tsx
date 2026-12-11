@@ -1,4 +1,4 @@
-import { lazy, Suspense, type CSSProperties, type KeyboardEvent, useEffect, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, type CSSProperties, type KeyboardEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   AlertTriangle,
   BookMarked,
@@ -26,6 +26,8 @@ import {
   createReviewBankController,
   type ReviewFilterKind,
 } from '@/utils/reviewBankState'
+import { notifyReviewChanged } from '@/utils/reviewReminder'
+import ReviewReminderSettingsRow from '@/components/ReviewReminderSettingsRow'
 import { useNavigate } from 'react-router-dom'
 
 const TopicQuizDialog = lazy(() => import('@/components/TopicQuizDialog'))
@@ -67,6 +69,11 @@ export default function ReviewBankDialog({
   onStatsChanged?: () => void
 }) {
   const navigate = useNavigate()
+  // 复习状态变化时通知左侧栏和顶栏刷新到期数量
+  const handleStatsChanged = useCallback(() => {
+    notifyReviewChanged()
+    onStatsChanged?.()
+  }, [onStatsChanged])
   const [topicQuizOpen, setTopicQuizOpen] = useState(false)
   const [topicQuizMounted, setTopicQuizMounted] = useState(false)
   const [controller] = useState(() => createReviewBankController({
@@ -75,19 +82,22 @@ export default function ReviewBankDialog({
     updateReviewPitStatus,
     onToastSuccess: message => toast.success(message),
     onToastError: message => toast.error(message),
-    onStatsChanged,
+    onStatsChanged: handleStatsChanged,
   }))
 
   useEffect(() => {
     controller.updateCallbacks({
       onToastSuccess: message => toast.success(message),
       onToastError: message => toast.error(message),
-      onStatsChanged,
+      onStatsChanged: handleStatsChanged,
     })
-  }, [controller, onStatsChanged])
+  }, [controller, handleStatsChanged])
 
+  const wasOpenRef = useRef(open)
   useEffect(() => {
     controller.setOpen(open)
+    if (wasOpenRef.current && !open) notifyReviewChanged()
+    wasOpenRef.current = open
   }, [controller, open])
 
   const state = useSyncExternalStore(controller.subscribe, controller.getState, controller.getState)
@@ -437,6 +447,7 @@ export default function ReviewBankDialog({
             </div>
           )}
         </div>
+        <ReviewReminderSettingsRow />
       </DialogContent>
       {topicQuizMounted && (
         <Suspense fallback={null}>
