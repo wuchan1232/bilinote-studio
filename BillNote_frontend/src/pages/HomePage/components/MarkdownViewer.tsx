@@ -28,6 +28,7 @@ import 'github-markdown-css/github-markdown-light.css'
 import { useTaskStore } from '@/store/taskStore'
 import { noteStyles } from '@/constant/note.ts'
 import { noteStyleLabel } from '@/utils/noteGeneration'
+import { isCollectionOverview } from '@/utils/collectionOverview'
 import { MarkdownHeader } from '@/pages/HomePage/components/MarkdownHeader.tsx'
 import { scrollMotion } from '@/utils/motion'
 import { freezeReaderWidth } from '@/utils/freezeReaderWidth'
@@ -733,7 +734,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                   styleLabel={styleLabel}
                   createdAt={createTime}
                 />
-                {!structuredNote && !currentTask.archived_at && (
+                {!structuredNote && !currentTask.archived_at && !isCollectionOverview(currentTask) && (
                   <div className="legacy-upgrade-bar">
                     <span>当前版本为旧版纯文本笔记，可基于已有缓存字幕免重跑升级。</span>
                     <button

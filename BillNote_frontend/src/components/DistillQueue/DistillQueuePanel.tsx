@@ -25,6 +25,7 @@ const KIND_LABELS: Record<JobKind, string> = {
   regenerate: '重生成',
   upgrade_structured: '结构化升级',
   batch_item: '批量',
+  collection_overview: '课程总览',
 }
 
 function formatElapsed(job: DistillJobRecord, nowMs: number): string {

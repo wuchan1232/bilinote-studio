@@ -26,6 +26,7 @@
     "src/components/BackendInitDialog.tsx",
     "src/components/CommandPalette.tsx",
     "src/components/ReviewBankDialog.tsx",
+    "src/components/CollectionOverviewDialog.tsx",
     "src/components/TopicQuizDialog.tsx",
     "src/pages/HomePage/components/LibrarySearch.tsx",
     "src/pages/HomePage/components/NoteHistory.tsx",

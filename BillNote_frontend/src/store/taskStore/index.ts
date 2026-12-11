@@ -78,6 +78,10 @@ export interface Task {
     model_name: string
     provider_id: string
     style?: string
+    /** 'collection_overview' for a course overview note built from other notes. */
+    kind?: string
+    source_note_ids?: string[]
+    collection_title?: string
   }
 }
 

@@ -13,6 +13,8 @@ import { renderedNoteMarkdown } from '@/utils/searchLocation'
 import { scrollMotion } from '@/utils/motion'
 import { rehypeNoteOutline, resolveChapter, scrollToChapter } from '@/utils/noteOutline'
 import { appendStudioToken } from '@/utils/studioAuth'
+import { noteLinkTarget } from '@/utils/collectionOverview'
+import { openNoteSource } from '@/utils/openNoteSource'
 import { rehypeReadingBlocks } from './ReadingSelection'
 
 const remarkPlugins = [gfm, remarkMath]
@@ -102,6 +104,26 @@ function createMarkdownComponents(baseURL: string, resourceBase?: string) {
               <span>原片（{timeText}）</span>
             </a>
           </span>
+        )
+      }
+
+      // 课程总览里指向其他笔记的链接（#note/<id>）
+      const linkedNoteId = noteLinkTarget(href)
+      if (linkedNoteId) {
+        const handleNoteClick = (e: React.MouseEvent) => {
+          e.preventDefault()
+          openNoteSource({ source_type: 'note', note_id: linkedNoteId, metadata_only: true })
+            .catch(error => toast.error(error instanceof Error ? error.message : '无法打开这篇笔记'))
+        }
+        return (
+          <a
+            href={href}
+            onClick={handleNoteClick}
+            className="text-primary hover:text-primary/80 inline-flex items-center gap-0.5 font-medium underline underline-offset-4"
+            {...props}
+          >
+            {children}
+          </a>
         )
       }
 

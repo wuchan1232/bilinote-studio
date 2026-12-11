@@ -19,12 +19,15 @@ import { batchUpgradeStructured } from '@/services/note'
 import { useModelStore } from '@/store/modelStore'
 import { usePurposeModelStore } from '@/store/purposeModelStore'
 import { modelDisplayName } from '@/utils/modelDisplay'
+import { defaultOverviewTitle, overviewSelectionProblem, overviewSourceNotes } from '@/utils/collectionOverview'
+import { BookOpenCheck } from 'lucide-react'
 import NoteActionsPopover from './NoteActionsPopover'
 import LibrarySearch from './LibrarySearch'
 import { useLibrarySearchStore } from '@/store/librarySearchStore'
 import { useDistillQueueStore } from '@/store/distillQueueStore'
 import ChoiceSelect from '@/components/ChoiceSelect'
 
+const CollectionOverviewDialog = lazy(() => import('@/components/CollectionOverviewDialog'))
 const MoveNotesDialog = lazy(() => import('./MoveNotesDialog'))
 const LibraryMetadataDialog = lazy(() => import('./LibraryMetadataDialog'))
 const NoteExportDialog = lazy(() => import('./NoteExportDialog'))
@@ -63,6 +66,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
   const [upgradeDialogOpen, setUpgradeDialogOpen] = useState(false)
   const [upgradeBusy, setUpgradeBusy] = useState(false)
   const [upgradeModelKey, setUpgradeModelKey] = useState('')
+  const [overviewOpen, setOverviewOpen] = useState(false)
   const upgradeDialogRef = useRef<HTMLDialogElement | null>(null)
   const listScrollRef = useRef<HTMLDivElement | null>(null)
   const upgradeDialogTitleId = useId()
@@ -113,6 +117,10 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
       })
       .map(task => task.id)
   }, [filteredTasks, selectedIds])
+  const overviewSources = useMemo(() => overviewSourceNotes(filteredTasks, selectedIds), [filteredTasks, selectedIds])
+  const overviewProblem = overviewSelectionProblem(overviewSources.length)
+  const overviewFolderId = overviewSources[0] ? (assignments[overviewSources[0].id] || DEFAULT_FOLDER_ID) : DEFAULT_FOLDER_ID
+  const overviewTitle = defaultOverviewTitle(folders.find(folder => folder.id === overviewFolderId)?.name, overviewFolderId === DEFAULT_FOLDER_ID)
   const selectedUpgradeSkippedCount = Math.max(0, selectedIds.length - selectedUpgradeableIds.length)
 
   useEffect(() => {
@@ -261,6 +269,11 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
             <Sparkles className="h-3 w-3" />升级结构化
           </Button>
         )}
+        {!archived && (
+          <Button type="button" size="sm" className="h-6 px-2 text-xs" variant="outline" disabled={Boolean(overviewProblem)} title={overviewProblem || `用 ${overviewSources.length} 篇笔记生成一篇课程总览`} onClick={() => setOverviewOpen(true)}>
+            <BookOpenCheck className="h-3 w-3" />课程总览
+          </Button>
+        )}
         <ChoiceSelect label="批量阅读状态" className="choice-compact" menuClassName="choice-menu-compact" title={selectedReadableIds.length ? '仅更新选中且有正文的笔记' : '选中的任务暂无正文，不能设置阅读状态'} disabled={!libraryReady || !selectedReadableIds.length} value="" displayValue="阅读状态" onChange={value => { if (value && selectedReadableIds.length) void updateMetadata(selectedReadableIds, { learning_status: value as LearningStatus }, '阅读状态已更新') }} options={[{ value: 'unread', label: readingLabels.unread }, { value: 'learning', label: readingLabels.learning }, { value: 'done', label: readingLabels.done }]} />
         {selectedReadableIds.length !== selectedIds.length && <span className="w-full">{selectedReadableIds.length ? `阅读状态仅应用于 ${selectedReadableIds.length} 篇有正文笔记` : '选中的任务暂无正文，不能设置阅读状态'}</span>}
       </>}
@@ -321,6 +334,11 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
     {moveOpen && (
       <Suspense fallback={null}>
         <MoveNotesDialog open={moveOpen} folders={folders} count={selectedIds.length} busy={moveBusy} onOpenChange={open => { if (!moveBusy) setMoveOpen(open) }} onMove={target => void moveSelected(target)} />
+      </Suspense>
+    )}
+    {overviewOpen && (
+      <Suspense fallback={null}>
+        <CollectionOverviewDialog open={overviewOpen} noteIds={overviewSources.map(task => task.id)} defaultTitle={overviewTitle} onOpenChange={setOverviewOpen} onSubmitted={() => { setOverviewOpen(false); setSelectedIds([]) }} />
       </Suspense>
     )}
     {exportTask && (

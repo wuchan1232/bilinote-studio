@@ -22,6 +22,7 @@ const platformLabel: Record<string, string> = {
   douyin: '抖音',
   xiaohongshu: '小红书',
   local: '本地文件',
+  overview: '课程总览',
 }
 
 export default function VideoBanner({ audioMeta, videoUrl, modelName, styleLabel, createdAt }: VideoBannerProps) {
