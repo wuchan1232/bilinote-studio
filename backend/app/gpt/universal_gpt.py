@@ -22,6 +22,15 @@ class IncompleteOutputError(ValueError):
     """A length-limited response is never a usable partial note."""
 
 
+def report_stage_progress(fraction, message=None, *, force=False):
+    """任务队列里的阶段内进度（第 x/N 段）。只是显示用，导入或上报失败都忽略。"""
+    try:
+        from app.jobs.progress import report_stage_progress as report
+    except Exception:
+        return False
+    return report(fraction, message, force=force)
+
+
 class UniversalGPT(GPT):
     def __init__(self, client, model: str, temperature: float = 0.7, backend_identity: str = ""):
         self.client = client
@@ -943,6 +952,9 @@ class UniversalGPT(GPT):
 
         for chunk_index, chunk in enumerate(chunks[len(partials):], len(partials)):
             self._chunk_index = chunk_index
+            if len(chunks) > 1:
+                report_stage_progress(chunk_index / len(chunks), f"正在生成第 {chunk_index + 1}/{len(chunks)} 段",
+                                      force=True)
             def save_progress():
                 if checkpoint_key and source_signature:
                     self._save_checkpoint(checkpoint_key, source_signature, partials, 'summarize', chunk_progress)
@@ -967,6 +979,7 @@ class UniversalGPT(GPT):
                 self._clear_checkpoint(checkpoint_key)
             return json.dumps(doc, ensure_ascii=False)
 
+        report_stage_progress(1.0, f"正在合并 {len(partials)} 段", force=True)
         if is_knowledge_multi:
             result = self._consolidate_knowledge_cards(partials, chunks, source, checkpoint_key, source_signature)
         else:
@@ -1031,6 +1044,9 @@ class UniversalGPT(GPT):
 
         for chunk_index, chunk in enumerate(chunks[len(partials):], len(partials)):
             self._chunk_index = chunk_index
+            if len(chunks) > 1:
+                report_stage_progress(chunk_index / len(chunks), f"正在生成第 {chunk_index + 1}/{len(chunks)} 段",
+                                      force=True)
             def save_progress():
                 if checkpoint_key and source_signature:
                     self._save_checkpoint(checkpoint_key, source_signature, partials, 'summarize', chunk_progress)
@@ -1051,6 +1067,7 @@ class UniversalGPT(GPT):
             if checkpoint_key:
                 self._clear_checkpoint(checkpoint_key)
             return partials[0]
+        report_stage_progress(1.0, f"正在合并 {len(partials)} 段", force=True)
         merged = self._merge_partials(partials, checkpoint_key, source_signature)
         if checkpoint_key:
             self._clear_checkpoint(checkpoint_key)

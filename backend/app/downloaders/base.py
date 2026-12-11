@@ -13,6 +13,15 @@ QUALITY_MAP = {
     "slow": "128"
 }
 
+def ydl_progress_hook(info):
+    """yt-dlp 下载进度 -> 任务队列。只是显示用，导入或上报失败都忽略。"""
+    try:
+        from app.jobs.progress import ydl_progress_hook as hook
+        hook(info)
+    except Exception:
+        pass
+
+
 # yt-dlp 的 `retries` 默认值(10)是命令行参数解析器给的，Python API 不套用它：
 # 不显式设置时 HttpFD 拿到的是 `self.params.get('retries')` == None，而
 # `RetryManager.__init__` 做的是 `self.retries = _retries or 0`——也就是
@@ -24,6 +33,8 @@ YDL_RETRY_OPTS = {
     "retries": 3,
     "fragment_retries": 3,
     "socket_timeout": 30,
+    # 下载百分比显示在任务队列里（只在下载时触发，读元数据不会调用）
+    "progress_hooks": [ydl_progress_hook],
 }
 
 

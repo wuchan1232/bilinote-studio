@@ -463,6 +463,11 @@ class NoteGenerator:
             status_text = status.value if isinstance(status, TaskStatus) else status
             note_storage.write_status(task_id, status_text, message)
             try:
+                from app.jobs.progress import set_current_stage
+                set_current_stage(task_id, status_text)
+            except Exception:
+                pass
+            try:
                 from app.jobs.manager import get_job_manager
                 get_job_manager().sync_task_status(task_id, status_text, stage_message=message)
             except Exception:
