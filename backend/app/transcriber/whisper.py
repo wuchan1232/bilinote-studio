@@ -11,6 +11,7 @@ from app.transcriber.whisper_models import (
 from app.utils.env_checker import is_cuda_available, is_torch_installed
 from app.utils.logger import get_logger
 from app.utils.path_helper import get_model_dir
+from app.jobs.progress import format_clock, report_stage_progress
 
 from events import transcription_finished
 from pathlib import Path
@@ -127,8 +128,15 @@ class WhisperTranscriber(Transcriber):
 
             segments = []
             full_text = ""
+            duration = float(getattr(info, "duration", 0) or 0)
 
             for seg in segments_raw:
+                if duration > 0:
+                    report_stage_progress(
+                        seg.end / duration,
+                        f"本地转写 {min(100, int(seg.end / duration * 100))}%"
+                        f"（{format_clock(seg.end)} / {format_clock(duration)}）",
+                    )
                 text = seg.text.strip()
                 full_text += text + " "
                 segments.append(TranscriptSegment(
