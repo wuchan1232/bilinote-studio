@@ -22,12 +22,30 @@ jobs:
           cache: pnpm
           cache-dependency-path: BillNote_frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck:studio
       - run: pnpm exec vite build --mode tauri
         env:
           VITE_API_BASE_URL: http://127.0.0.1:38484/api
           VITE_BILINOTE_DISTRIBUTION: installer
           VITE_BILINOTE_LOCAL_WHISPER: "0"
       - run: pnpm test:release
+  backend-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-agent.txt
+      - run: python -m pip install -r requirements.txt -r requirements-agent.txt pytest==9.2.0
+      - name: Run each test file in its own process
+        run: python tools/run_tests_isolated.py -j 4
   runtime-isolation:
     runs-on: windows-latest
     steps:
