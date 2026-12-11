@@ -24,6 +24,7 @@
     "src/components/Form/modelForm/**/*.tsx",
     "src/components/DesktopChrome.tsx",
     "src/components/BackendInitDialog.tsx",
+    "src/components/FfmpegInstallPanel.tsx",
     "src/components/CommandPalette.tsx",
     "src/components/ReviewBankDialog.tsx",
     "src/components/TopicQuizDialog.tsx",
