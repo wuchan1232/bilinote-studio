@@ -5,7 +5,7 @@
 //! 继续用原来的“前往发布页”下载。打包与密钥说明见 docs/studio/AUTO_UPDATE.md。
 
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -17,18 +17,44 @@ const PROGRESS_STEP_BYTES: u64 = 512 * 1024;
 pub struct AppUpdaterState {
     enabled: bool,
     pending: Mutex<Option<Update>>,
+    check_seq: AtomicU64,
     installing: AtomicBool,
 }
 
 impl AppUpdaterState {
     pub fn new(enabled: bool) -> Self {
-        Self { enabled, pending: Mutex::new(None), installing: AtomicBool::new(false) }
+        Self {
+            enabled,
+            pending: Mutex::new(None),
+            check_seq: AtomicU64::new(0),
+            installing: AtomicBool::new(false),
+        }
     }
 }
 
-/// 配置里有 `plugins.updater` 对象时才注册插件；缺少它时插件初始化会直接失败。
+/// 仅当 `plugins.updater` 含非空 `pubkey` 且至少配置一个 `https://` 端点时才启用应用内更新。
 pub fn is_configured(config: &tauri::Config) -> bool {
-    config.plugins.0.get("updater").map(|value| value.is_object()).unwrap_or(false)
+    let Some(updater) = config.plugins.0.get("updater").and_then(|value| value.as_object()) else {
+        return false;
+    };
+    let pubkey_ok = updater
+        .get("pubkey")
+        .and_then(|value| value.as_str())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    let endpoints_ok = updater
+        .get("endpoints")
+        .and_then(|value| value.as_array())
+        .map(|arr| {
+            !arr.is_empty()
+                && arr.iter().all(|item| {
+                    item.as_str()
+                        .map(|url| url.trim().starts_with("https://"))
+                        .unwrap_or(false)
+                })
+        })
+        .unwrap_or(false);
+    pubkey_ok && endpoints_ok
 }
 
 #[derive(Serialize)]
@@ -58,17 +84,38 @@ pub async fn check_app_update(app: AppHandle, state: State<'_, AppUpdaterState>)
     if !state.enabled {
         return Err("这个版本没有启用应用内更新，请到发布页下载新版安装包。".into());
     }
+    let seq = state.check_seq.fetch_add(1, Ordering::SeqCst) + 1;
     let handle = app.clone();
     // 安装程序运行前必须先停掉后端，否则它占着文件和端口，安装会失败。
-    let updater = app
+    let updater = match app
         .updater_builder()
         .on_before_exit(move || {
             super::desktop::stop_quick_capture_hotkey();
             super::kill_backend_sidecar(&handle);
         })
         .build()
-        .map_err(|error| format!("初始化更新组件失败：{error}"))?;
-    let update = updater.check().await.map_err(|error| format!("检查更新失败：{error}"))?;
+    {
+        Ok(updater) => updater,
+        Err(error) => {
+            if state.check_seq.load(Ordering::SeqCst) == seq {
+                if let Ok(mut guard) = state.pending.lock() {
+                    *guard = None;
+                }
+            }
+            return Err(format!("初始化更新组件失败：{error}"));
+        }
+    };
+    let update = match updater.check().await {
+        Ok(update) => update,
+        Err(error) => {
+            if state.check_seq.load(Ordering::SeqCst) == seq {
+                if let Ok(mut guard) = state.pending.lock() {
+                    *guard = None;
+                }
+            }
+            return Err(format!("检查更新失败：{error}"));
+        }
+    };
     let current_version = app.package_info().version.to_string();
     let info = match &update {
         Some(update) => AppUpdateInfo {
@@ -79,7 +126,9 @@ pub async fn check_app_update(app: AppHandle, state: State<'_, AppUpdaterState>)
         },
         None => AppUpdateInfo { available: false, current_version, version: None, notes: None },
     };
-    *state.pending.lock().map_err(|_| "更新状态不可用".to_string())? = update;
+    if state.check_seq.load(Ordering::SeqCst) == seq {
+        *state.pending.lock().map_err(|_| "更新状态不可用".to_string())? = update;
+    }
     Ok(info)
 }
 
@@ -140,6 +189,14 @@ mod tests {
     #[test]
     fn updater_is_off_without_plugin_config() {
         assert!(!is_configured(&config(serde_json::json!({ "identifier": "com.example.app" }))));
+        assert!(!is_configured(&config(serde_json::json!({
+            "identifier": "com.example.app",
+            "plugins": { "updater": { "pubkey": " ", "endpoints": ["https://example.com/latest.json"] } }
+        }))));
+        assert!(!is_configured(&config(serde_json::json!({
+            "identifier": "com.example.app",
+            "plugins": { "updater": { "pubkey": "abc", "endpoints": ["http://example.com/latest.json"] } }
+        }))));
     }
 
     #[test]
