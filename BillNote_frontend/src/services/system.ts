@@ -151,3 +151,25 @@ export const checkAppUpdate = async (currentVersion?: string): Promise<UpdateChe
   })
 }
 
+
+export interface FfmpegInstallState {
+  status: 'idle' | 'downloading' | 'verifying' | 'extracting' | 'done' | 'error'
+  downloaded: number
+  total: number
+  message: string
+  platform: 'windows' | 'macos' | 'linux'
+  installable: boolean
+  install_dir: string
+  source: string
+  guide: string
+  /** 安装进行中时不检测 */
+  available?: boolean
+}
+
+export const getFfmpegInstallState = async (): Promise<FfmpegInstallState> => {
+  return await request.get('/system/ffmpeg', { suppressToast: true })
+}
+
+export const startFfmpegInstall = async (): Promise<FfmpegInstallState> => {
+  return await request.post('/system/ffmpeg/install', {}, { suppressToast: true })
+}
