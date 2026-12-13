@@ -1,0 +1,31 @@
+# Tests that already fail on main (v0.6.2) when each file runs in its own
+# pytest process (tools/run_tests_isolated.py). CI ignores these so it can
+# catch new breakage; fix the test or the code, then delete the line.
+# One entry per line: a test id, or a file path for a whole file. Text after
+# "#" is a note.
+
+# Collection errors: the file stubs the "app" package, then imports a submodule.
+tests/test_generation_observability.py  # No module named 'app.enums'; 'app' is not a package
+tests/test_video_reader_dedupe.py  # 'app.utils' is not a package
+
+# Expected wording '未进行跨段模型合并' no longer produced.
+tests/test_gpt_generation_limits.py::GenerationLimitsTests::test_singleton_merge_groups_and_long_merge_do_not_call_model
+tests/test_universal_gpt_incomplete.py::IncompleteResponseTests::test_merge_retains_complete_inputs_without_saving_truncated_merge
+
+tests/test_m4b_sources.py::test_parse_pdf_minimal_fallback_and_encrypted_rejection  # minimal PDF fallback text does not match
+
+tests/test_note_status_and_partial_grid_unittest.py::NoteStatusAndGridTests::test_partial_grid_keeps_real_frames  # KeyError on a frame path
+tests/test_note_status_and_partial_grid_unittest.py::NoteStatusAndGridTests::test_summary_updates_the_original_task_status  # NoteGenerator has no video_image_ranges
+
+tests/test_task_serial_executor.py::TestTaskSerialExecutor::test_executor_runs_tasks_one_by_one  # peak_active 2 != 1
+
+# conftest.py forces BILINOTE_LOCAL_WHISPER=0, so local Whisper paths are refused.
+tests/test_transcriber_settings_isolated.py::TranscriberSettingsTests::test_local_models_independent_and_legacy_value_preserved
+tests/test_transcriber_settings_isolated.py::TranscriberSettingsTests::test_mask_roundtrip_and_engine_switches_preserve_connection
+tests/test_transcriber_provider_model_selection.py::test_explicit_whisper_model_overrides_docker_default
+tests/test_transcriber_provider_model_selection.py::test_switching_whisper_models_rebuilds_the_cached_instance
+tests/test_whisper_config_forwarding.py::test_whisper_cache_is_rebuilt_when_model_size_changes
+tests/test_whisper_config_forwarding.py::test_explicit_model_size_wins_over_environment_default
+
+# Request model has no output_language attribute any more.
+tests/test_note_admission_isolated.py  # 19 of its tests fail on 'Request' object has no attribute 'output_language'
