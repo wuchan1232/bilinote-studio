@@ -46,6 +46,7 @@ def load_pipeline():
         '_prepare_video_evidence',
         '_prepare_local_image_evidence',
         '_summarize_text',
+        '_rate_wait_notifier',
     }
     selected = [ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0)]
     for node in tree.body:

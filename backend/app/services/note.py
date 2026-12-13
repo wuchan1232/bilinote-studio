@@ -175,6 +175,7 @@ class NoteGenerator:
             downloader = self._get_downloader(platform)
             gpt = self._get_gpt(model_name, provider_id)
             gpt.generation_cancel_check = check_cancel
+            gpt.rate_limit_notifier = self._rate_wait_notifier(task_id, TaskStatus.SUMMARIZING)
             if generation_options is not None and callable(getattr(gpt, 'configure_generation', None)):
                 gpt.configure_generation(generation_options, recorder)
 
@@ -443,6 +444,21 @@ class NoteGenerator:
 
         logger.info(f"使用下载器：{downloader_cls.__class__}")
         return instance
+
+    @staticmethod
+    def _rate_wait_notifier(task_id: Optional[str], status: Union[str, TaskStatus]):
+        """Show a provider rate-limit wait in the queue without recording a new stage."""
+        def notify(seconds: float, reason: str):
+            if not task_id:
+                return
+            from app.utils.rate_limit import wait_message
+            try:
+                from app.jobs.manager import get_job_manager
+                status_text = status.value if isinstance(status, TaskStatus) else status
+                get_job_manager().sync_task_status(task_id, status_text, stage_message=wait_message(seconds, reason))
+            except Exception:
+                logger.debug("限流等待状态同步失败 task_id=%s", task_id, exc_info=True)
+        return notify
 
     @staticmethod
     def _update_status(task_id: Optional[str], status: Union[str, TaskStatus], message: Optional[str] = None):
@@ -772,7 +788,8 @@ class NoteGenerator:
                 self.transcriber = self._init_transcriber()
             if getattr(self, 'transcriber_type', None) == 'groq':
                 transcript = self.transcriber.transcript(file_path=audio_file,
-                    cancel_check=getattr(self, 'generation_cancel_check', None))
+                    cancel_check=getattr(self, 'generation_cancel_check', None),
+                    on_rate_wait=self._rate_wait_notifier(task_id, status_phase))
             else:
                 transcript = self.transcriber.transcript(file_path=audio_file)
             if not transcript or not transcript.segments or not transcript.full_text.strip():
