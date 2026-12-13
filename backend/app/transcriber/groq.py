@@ -200,9 +200,10 @@ class GroqTranscriber(Transcriber, ABC):
                             )
 
                     seconds = (_end - _start) if _end is not None else 0.0
+                    billed_seconds = max(MIN_BILLED_SECONDS, seconds) if seconds > 0 else MIN_BILLED_SECONDS
                     try:
                         result = limiter.call(
-                            upload, audio_seconds=max(MIN_BILLED_SECONDS, seconds) if seconds else 0.0,
+                            upload, audio_seconds=billed_seconds,
                             cancel_check=check, notify=on_rate_wait,
                         )
                     except RateLimitExhausted as exc:

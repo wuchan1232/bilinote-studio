@@ -10,6 +10,7 @@ Dependency-free on purpose: isolated tests load it without the desktop runtime.
 """
 
 import logging
+import math
 import os
 import re
 import threading
@@ -83,9 +84,14 @@ def _env_number(name: str, default):
     try:
         value = float(raw)
     except ValueError:
-        logger.warning("忽略无效的 %s=%r", name, raw)
+        logger.warning("忽略无效的 %s=%r，回退默认值 %s", name, raw, default)
         return default
-    return value if value > 0 else None
+    if not math.isfinite(value):
+        logger.warning("忽略非有限数值 %s=%r，回退默认值 %s", name, raw, default)
+        return default
+    if value <= 0:
+        return None
+    return value
 
 
 def groq_policy(kind: str) -> RateLimitPolicy:
@@ -100,8 +106,8 @@ def groq_policy(kind: str) -> RateLimitPolicy:
     ash = _env_number("GROQ_ASH", base.get("audio_seconds_per_hour")) if kind == "audio" else None
     return RateLimitPolicy(
         name=f"groq-{kind}-free",
-        requests_per_minute=int(rpm) if rpm else None,
-        tokens_per_minute=int(tpm) if tpm else None,
+        requests_per_minute=max(1, int(rpm)) if rpm is not None else None,
+        tokens_per_minute=max(1, int(tpm)) if tpm is not None else None,
         audio_seconds_per_hour=ash,
         concurrency=1,
     )

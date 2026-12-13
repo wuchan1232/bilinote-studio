@@ -59,15 +59,19 @@ def build_transcribe_options(title: str | None = None) -> dict:
     if language and language.lower() != "auto":
         options["language"] = language
 
-    parts = []
     fixed = os.environ.get("WHISPER_INITIAL_PROMPT", "").strip()
-    if fixed:
-        parts.append(fixed)
-    if title and _env_flag("WHISPER_PROMPT_WITH_TITLE", True):
-        parts.append(title.strip())
-    prompt = "。".join(p for p in parts if p)
+    title_part = title.strip() if title and _env_flag("WHISPER_PROMPT_WITH_TITLE", True) else ""
+    if fixed and title_part:
+        if len(fixed) >= _MAX_PROMPT_CHARS:
+            prompt = fixed[-_MAX_PROMPT_CHARS:]
+        else:
+            sep = "。"
+            remaining = _MAX_PROMPT_CHARS - len(fixed) - len(sep)
+            prompt = f"{fixed}{sep}{title_part[-remaining:]}" if remaining > 0 else fixed
+    else:
+        prompt = (fixed or title_part)[- _MAX_PROMPT_CHARS:]
     if prompt:
-        options["initial_prompt"] = prompt[-_MAX_PROMPT_CHARS:]
+        options["initial_prompt"] = prompt
     return options
 
 # 历史遗留：之前用 modelscope 下载到自定义目录然后把路径传给 WhisperModel。

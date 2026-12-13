@@ -35,7 +35,14 @@ def test_fixed_prompt_is_joined_with_title_and_trimmed(monkeypatch):
     long_title = "标" * 300
     prompt = build_transcribe_options(long_title)["initial_prompt"]
     assert len(prompt) == 200
-    assert prompt == long_title[-200:]
+    assert prompt.startswith("PyTorch，Transformer。")
+    assert prompt.endswith(long_title[-(200 - len("PyTorch，Transformer。")):])
+
+    very_long_fixed = "固" * 250
+    monkeypatch.setenv("WHISPER_INITIAL_PROMPT", very_long_fixed)
+    fixed_only = build_transcribe_options("短标题")["initial_prompt"]
+    assert len(fixed_only) == 200
+    assert fixed_only == very_long_fixed[-200:]
 
 
 @pytest.mark.parametrize("value, expected", [("zh", "zh"), (" en ", "en"), ("auto", None), ("", None)])
