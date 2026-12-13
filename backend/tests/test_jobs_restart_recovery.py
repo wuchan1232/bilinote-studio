@@ -233,9 +233,54 @@ def test_unknown_kind_reports_clear_message(tmp_path: Path, monkeypatch):
     _write_state(state, [_job("x", "t", "QUEUED", created_at="2026-12-10T10:00:00+00:00")])
     manager = JobManager(max_concurrency=1, state_file=state)
     try:
+        assert manager.interrupted_count() == 0
+        assert manager.list_jobs().recent[0]["retryable"] is False
         with pytest.raises(ValueError, match="暂不支持从队列继续"):
             manager.retry("x")
     finally:
+        manager.shutdown()
+
+
+def test_concurrent_retry_allows_only_one_winner_without_double_reset(tmp_path: Path, monkeypatch):
+    from app.jobs import recovery
+    from app.jobs.manager import JobManager
+    from app.jobs.models import JobKind
+
+    entered = threading.Event()
+    release = threading.Event()
+    resets: list[str] = []
+
+    def slow_factory(spec):
+        entered.set()
+        release.wait(3)
+        return recovery.RecoveryPlan(runner=lambda r, t, u: None)
+
+    monkeypatch.setitem(recovery._FACTORIES, JobKind.GENERATE, slow_factory)
+    state = tmp_path / "jobs_state.json"
+    _write_state(state, [_job("j1", "t-dup", "QUEUED", created_at="2026-12-10T10:00:00+00:00")])
+    manager = JobManager(max_concurrency=1, state_file=state)
+    monkeypatch.setattr(manager, "_reset_note_storage_for_retry", lambda tid: resets.append(tid))
+    outcomes: list[str] = []
+    try:
+        def worker():
+            try:
+                manager.retry("j1")
+                outcomes.append("ok")
+            except ValueError:
+                outcomes.append("rejected")
+
+        t1 = threading.Thread(target=worker)
+        t2 = threading.Thread(target=worker)
+        t1.start()
+        assert entered.wait(2)
+        t2.start()
+        t2.join(timeout=2)
+        release.set()
+        t1.join(timeout=2)
+        assert sorted(outcomes) == ["ok", "rejected"]
+        assert resets == ["t-dup"]
+    finally:
+        release.set()
         manager.shutdown()
 
 

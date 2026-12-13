@@ -97,6 +97,7 @@ class JobManager:
         self._task_to_active_job: dict[str, str] = {}
         self._pending_queue: deque[str] = deque()
         self._running_ids: set[str] = set()
+        self._resuming_tasks: set[str] = set()
         self._pool = ThreadPoolExecutor(max_workers=self._max_concurrency, thread_name_prefix="bilinote-job")
         self.event_bus = JobEventBus()
         self._load_state()
@@ -534,44 +535,52 @@ class JobManager:
             spec = entry.spec
             active_jid = self._task_to_active_job.get(spec.task_id)
             active_entry = self._entries.get(active_jid) if active_jid else None
-            if active_entry is not None and active_entry.record.is_active:
+            if (active_entry is not None and active_entry.record.is_active) or spec.task_id in self._resuming_tasks:
                 raise ValueError("该笔记已在队列中")
+            self._resuming_tasks.add(spec.task_id)
             runner = entry.runner
             on_cancel = entry.on_cancel
             superseded = entry.record.interrupted
-        if runner is None:
-            # 重启后或外部桥接任务没有内存中的 runner，从落盘数据重建
-            try:
-                plan = build_recovery(spec)
-            except RecoveryUnavailable:
-                raise
-            except Exception as exc:
-                logger.warning("重建任务失败 job_id=%s: %s", job_id, exc)
-                raise RecoveryUnavailable("无法恢复该任务，请在笔记详情中重新生成") from exc
-            runner = plan.runner
-            on_cancel = plan.on_cancel
-        self._reset_note_storage_for_retry(spec.task_id)
-        new_record = self.enqueue(spec, runner, on_cancel=on_cancel)
-        if superseded:
-            # 已被新任务接续的中断记录不再保留，避免列表里同一篇出现两条
+        try:
+            if runner is None:
+                # 重启后或外部桥接任务没有内存中的 runner，从落盘数据重建
+                try:
+                    plan = build_recovery(spec)
+                except RecoveryUnavailable:
+                    raise
+                except Exception as exc:
+                    logger.warning("重建任务失败 job_id=%s: %s", job_id, exc)
+                    raise RecoveryUnavailable("无法恢复该任务，请在笔记详情中重新生成") from exc
+                runner = plan.runner
+                on_cancel = plan.on_cancel
+            self._reset_note_storage_for_retry(spec.task_id)
+            new_record = self.enqueue(spec, runner, on_cancel=on_cancel)
+            if superseded:
+                # 已被新任务接续的中断记录不再保留，避免列表里同一篇出现两条
+                with self._lock:
+                    self._entries.pop(job_id, None)
+                    self._persist_state_locked()
+                    snap = self.list_jobs().to_dict()
+                self.event_bus.publish("snapshot", snap)
+            return new_record
+        finally:
             with self._lock:
-                self._entries.pop(job_id, None)
-                self._persist_state_locked()
-                snap = self.list_jobs().to_dict()
-            self.event_bus.publish("snapshot", snap)
-        return new_record
+                self._resuming_tasks.discard(spec.task_id)
 
     def resume_interrupted(self) -> dict[str, Any]:
-        """继续所有因重启中断的任务，按原入队顺序重新排队。"""
+        """继续所有因重启中断且支持恢复的任务，按原入队顺序重新排队。"""
         with self._lock:
             candidates = sorted(
-                (e.record for e in self._entries.values() if e.record.interrupted and not e.record.is_active),
-                key=lambda r: r.created_at,
+                (e for e in self._entries.values() if e.record.interrupted and not e.record.is_active),
+                key=lambda e: e.record.created_at,
             )
-            targets = [(r.job_id, r.task_id, r.title) for r in candidates]
+            targets = [(e.record.job_id, e.record.task_id, e.record.title, e.runner is not None or has_recovery(e.spec.kind)) for e in candidates]
         resumed: list[dict[str, Any]] = []
         failed: list[dict[str, Any]] = []
-        for job_id, task_id, title in targets:
+        for job_id, task_id, title, recoverable in targets:
+            if not recoverable:
+                failed.append({"job_id": job_id, "task_id": task_id, "title": title, "reason": "该任务类型暂不支持从队列继续，请在笔记详情中重新生成"})
+                continue
             try:
                 new_record = self.retry(job_id)
             except (KeyError, ValueError) as exc:
@@ -582,7 +591,10 @@ class JobManager:
 
     def interrupted_count(self) -> int:
         with self._lock:
-            return sum(1 for e in self._entries.values() if e.record.interrupted and not e.record.is_active)
+            return sum(
+                1 for e in self._entries.values()
+                if e.record.interrupted and not e.record.is_active and (e.runner is not None or has_recovery(e.spec.kind))
+            )
 
     def clear_finished(self) -> int:
         with self._lock:
