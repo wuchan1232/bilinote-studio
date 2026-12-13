@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchReviewBank } from '@/services/note'
 import { REVIEW_CHANGED_EVENT } from '@/utils/reviewReminder'
 
@@ -20,10 +20,25 @@ interface UseReviewDueOptions {
 /** 今日到期复习数量。复习状态变化时由 notifyReviewChanged() 触发所有调用方刷新。 */
 export function useReviewDue({ refreshKey, watchFocus = false }: UseReviewDueOptions = {}) {
   const [dueCount, setDueCount] = useState(0)
+  const requestSeqRef = useRef(0)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      requestSeqRef.current += 1
+    }
+  }, [])
 
   const refresh = useCallback(() => {
+    const seq = ++requestSeqRef.current
     void fetchDueReviewCount()
-      .then(setDueCount)
+      .then(count => {
+        if (mountedRef.current && seq === requestSeqRef.current) {
+          setDueCount(count)
+        }
+      })
       .catch(() => undefined)
   }, [])
 
