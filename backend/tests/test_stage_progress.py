@@ -97,6 +97,18 @@ def test_stale_stage_does_not_touch_the_job(clock, manager):
     progress.set_current_stage("task-1", "TRANSCRIBING")
     assert progress.report_stage_progress(0.9, "late") is False
     assert manager.get_job(record.job_id).progress == before
+    assert "task-1" not in progress._last_sent
+
+    # After switching to the expected stage, the same value is not suppressed by the failed update.
+    manager.update_job(record.job_id, status=JobStatus.TRANSCRIBING)
+    assert progress.report_stage_progress(0.9, "late") is True
+
+
+def test_non_finite_fraction_is_ignored(clock, manager):
+    _job(manager)
+    progress.set_current_stage("task-1", "TRANSCRIBING")
+    assert progress.report_stage_progress(float("nan"), "bad") is False
+    assert progress.report_stage_progress(float("inf"), "bad") is False
 
 
 def test_terminal_status_clears_the_stage(clock, manager):

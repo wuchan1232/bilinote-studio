@@ -12,6 +12,7 @@ every update rewrites the job state file and goes out over SSE.
 """
 from __future__ import annotations
 
+import math
 import threading
 import time
 from contextvars import ContextVar
@@ -68,9 +69,12 @@ def report_stage_progress(fraction: float, message: Optional[str] = None, *, for
         return False
     task_id, status = stage
     try:
-        fraction = min(1.0, max(0.0, float(fraction)))
+        raw_fraction = float(fraction)
     except (TypeError, ValueError):
         return False
+    if not math.isfinite(raw_fraction):
+        return False
+    fraction = min(1.0, max(0.0, raw_fraction))
     low, high = stage_band(status)
     value = low + int(round((high - low) * fraction))
     text = message or ""
@@ -84,7 +88,6 @@ def report_stage_progress(fraction: float, message: Optional[str] = None, *, for
             value = max(value, last_value)
             if not force and ((value, text) == (last_value, last_text) or now - last_time < MIN_INTERVAL_SECONDS):
                 return False
-        _last_sent[task_id] = (now, value, text, status)
     try:
         from app.jobs.manager import get_job_manager
 
@@ -93,7 +96,12 @@ def report_stage_progress(fraction: float, message: Optional[str] = None, *, for
         # Only move a job that is still in the stage we were told about.
         if record is None or record.status != status:
             return False
-        return manager.update_job(record.job_id, progress=value, stage_message=message) is not None
+        updated = manager.update_job(record.job_id, progress=value, stage_message=message)
+        if updated is None:
+            return False
+        with _last_lock:
+            _last_sent[task_id] = (now, value, text, status)
+        return True
     except Exception:
         return False
 
