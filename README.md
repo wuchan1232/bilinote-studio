@@ -4,7 +4,7 @@
 
 BiliNote Studio 是基于 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote) v2.4.5 独立维护的非官方二次开发桌面版。在保留视频转写、AI 总结、截图、思维导图与导出链路的基础上，全面聚焦**高信噪比结构化阅读、单实体悬浮音视频回看、后台无感蒸馏队列、主动回忆自测复习、课程级批量生产与计划式资料库整理**。
 
-> **版本状态（最新公开 Release `v0.6.2`）**：`0.6.2` Windows x64 安装包已完成 DPAPI 密钥恢复闭环、全库搜索三档排序与双入口统一导航、书架/长字幕虚拟列表优化、交互精修及公开发布，请前往 [GitHub Releases (`v0.6.2`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.6.2) 下载，详见 [0.6.2 发布说明](docs/releases/0.6.2.md)、[0.6.2 验收记录](docs/releases/0.6.2-validation.md) 与 [CHANGELOG.md](CHANGELOG.md)。
+> **版本状态（最新公开 Release `v0.7.0`）**：`0.7.0` Windows x64 安装包已正式公开发布，聚焦中断任务恢复、Groq 免费版限流排队、Whisper VAD/语言与提示词选项、细粒度进度、自动/手动改名、今日复习提醒、Obsidian/Anki 同步、可选混合检索、合集课程总览及运行状态页一键安装 FFmpeg，请前往 [GitHub Releases (`v0.7.0`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.7.0) 下载，详见 [0.7.0 发布说明](docs/releases/0.7.0.md)、[0.7.0 验收记录](docs/releases/0.7.0-validation.md) 与 [CHANGELOG.md](CHANGELOG.md)。
 
 https://github.com/user-attachments/assets/5f5a369b-2f97-4815-a358-70b21a0d5be5
 
@@ -94,10 +94,10 @@ https://github.com/user-attachments/assets/5f5a369b-2f97-4815-a358-70b21a0d5be5
 
 ### 1. Windows 安装（推荐）
 
-前往 [GitHub Releases (`v0.6.2`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.6.2) 下载单一 Windows x64 安装包（`BiliNote-Studio-0.6.2-windows-x64-setup.exe`，`79,598,491` 字节，SHA-256 `698d1fb45993977496ef02d503150c8a1d61c075a399f3fdc01433e68e2e4cf8`）及校验文件 `SHA256SUMS.txt`，核对 SHA-256 后运行安装。
+前往 [GitHub Releases (`v0.7.0`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.7.0) 下载单一 Windows x64 安装包（`BiliNote-Studio-0.7.0-windows-x64-setup.exe`，`84,287,308` 字节，SHA-256 `22a19f6d68aeef4c73d69937a3a6c38540d9af9c9e5b1838b2c7ecce6e6bbaf7`）及校验文件 `SHA256SUMS.txt`，核对 SHA-256 后运行安装。
 
 - **独立身份与数据分离**：公开安装版应用标识 `com.bilinote.studio`，后端端口 `38484`（受桌面会话随机 `X-Studio-Token` 鉴权与严格 CORS 保护），用户数据位于 `%LOCALAPPDATA%\BiliNoteStudio`，不覆盖原版 BiliNote，也不会自动导入旧数据库；Studio `0.2.0 / 0.3.0 / 0.4.x / 0.5.0 / 0.6.x` 覆盖安装自动保留数据。
-- **外部依赖说明**：首次使用视频生成功能需本机已安装 FFmpeg 并配置转写与大模型服务；仅阅读、管理资料或导入 `.srt/.vtt` 字幕及本地文档不需要 FFmpeg。
+- **外部依赖说明**：首次使用视频生成功能需本机已安装 FFmpeg（可在「设置 → 运行状态」按需一键安装或自行配置）并配置转写与大模型服务；仅阅读、管理资料或导入 `.srt/.vtt` 字幕及本地文档不需要 FFmpeg。
 - **公开包裁剪范围**：保留全部阅读/自测/整理与 4 格式导出功能（内置纯 Python BSD `pypdf 7.1.1` 解析本地 PDF）；不内置 FFmpeg、PDF 导出（PyMuPDF）、本地 Whisper 或抖音链接下载。详细说明见 [用户指南](docs/studio/USER_GUIDE.md)。
 
 ### 2. 零配置体验独立 UI 预览
@@ -122,7 +122,7 @@ pnpm dev:warm
 
 - **本地优先与外发透明**：笔记与学习状态均保存在本机；调用外部转写、大模型或联网检索时，仅按对应功能将必要正文、转录或检索词发送给所选服务商，模型不具备任意本地文件访问权限。
 - **归档与删除分离**：归档笔记可随时阅读与恢复；永久删除仅支持针对归档笔记手动触发且限于其专属目录。
-- **旧版边界**：Studio 采用独立安装目录与新存储结构（`records-v2`），不承诺与旧版原版 BiliNote 共享数据库或通用无损迁移；Studio 自身 `0.2.0 → 0.6.2` 保持 100% 存储与凭据兼容。
+- **旧版边界**：Studio 采用独立安装目录与新存储结构（`records-v2`），不承诺与旧版原版 BiliNote 共享数据库或通用无损迁移；Studio 自身 `0.2.0 → 0.7.0` 保持 100% 存储与凭据兼容。
 - **当前限制**：
   - 当前主要交付与实机验收围绕 Windows x64，尚未完成干净 Windows 虚拟机首次 WebView2 联网安装及跨平台验证。
   - 不同模型网关的协议与思考/联网参数存在差异，请以能力检测与实际测试为准。
@@ -132,6 +132,7 @@ pnpm dev:warm
 
 ## 文档与上游致谢
 
+- [0.7.0 发布说明](docs/releases/0.7.0.md) 与 [0.7.0 验收记录](docs/releases/0.7.0-validation.md)
 - [0.6.2 发布说明](docs/releases/0.6.2.md) 与 [0.6.2 验收记录](docs/releases/0.6.2-validation.md)
 - [0.6.1 发布说明](docs/releases/0.6.1.md) 与 [0.6.1 验收记录](docs/releases/0.6.1-validation.md)
 - [0.6.0 发布说明](docs/releases/0.6.0.md) 与 [0.6.0 验收记录](docs/releases/0.6.0-validation.md)
