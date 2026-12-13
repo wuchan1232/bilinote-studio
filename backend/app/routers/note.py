@@ -343,6 +343,106 @@ def import_notes(data: ImportNotes):
         return R.error(str(exc), code=400)
 
 
+class UpdateNoteContentRequest(BaseModel):
+    structured: Optional[dict] = None
+    markdown: Optional[str] = None
+    expected_version_id: Optional[str] = None
+    expected_updated_at: Optional[str] = None
+
+
+class RevertNoteAiRequest(BaseModel):
+    expected_version_id: Optional[str] = None
+
+
+def _lookup_identity(url):
+    normalized = normalize_video_url(url) or ""
+    platform = detect_video_platform(normalized) if normalized else None
+    video_id = None
+    if platform:
+        try:
+            try:
+                video_id = extract_video_id(normalized, platform)
+            except TypeError:
+                video_id = extract_video_id(normalized)
+        except (ValueError, IndexError, KeyError):
+            pass
+    if isinstance(video_id, (tuple, list)):
+        video_id = next((part for part in video_id if part and part != platform), None)
+    return normalized, platform, str(video_id) if video_id else None
+
+
+@router.get('/notes/lookup-by-url')
+def lookup_note_by_url(url: str):
+    try:
+        normalized, platform, video_id = _lookup_identity(url)
+    except ValueError:
+        return R.error("视频链接格式错误", code=400)
+    match = None
+    for task in note_storage.list_tasks():
+        if task.get("archived_at"):
+            continue
+        audio, form = task.get("audioMeta") or {}, task.get("formData") or {}
+        source = form.get("video_url") or audio.get("video_url") or ""
+        item_platform = audio.get("platform") or form.get("platform")
+        item_id = audio.get("video_id") or form.get("video_id")
+        try:
+            canonical = normalize_video_url(source) if source else ""
+        except ValueError:
+            canonical = ""
+        exact = bool(platform and video_id and item_platform == platform and str(item_id) == video_id)
+        if not exact and (match or not normalized or normalized != canonical):
+            continue
+        name = task.get("note_title") or {}
+        title = (name.get("value") or name.get("title") or name.get("text")) if isinstance(name, dict) else name
+        match = {"id": task["id"], "title": title or audio.get("title") or task["id"],
+                 "status": task.get("status"), "updated_at": task.get("updated_at"),
+                 "platform": item_platform or platform, "video_id": str(item_id) if item_id else video_id,
+                 "url": canonical or normalized}
+        if exact:
+            break
+    return R.success({"found": match is not None, "normalized_url": normalized,
+                      "platform": platform, "video_id": video_id, "note": match})
+
+
+def _refresh_after_edit():
+    try:
+        from app.services import library_search, semantic_search
+        if semantic_search.is_enabled():
+            notes, _, _ = library_search._catalog()
+            semantic_search.schedule_refresh(notes)
+    except Exception:
+        logger.debug("编辑后语义索引刷新未完成")
+
+
+def _apply_content_change(task_id, operation, data, background_tasks):
+    try:
+        with _active_lock:
+            if task_id in _active_tasks:
+                return R.error("正在生成，暂不能编辑", code=409)
+            updated = operation(task_id, **data.model_dump())
+    except note_storage.NoteEditConflictError as exc:
+        return R.error(str(exc), code=409)
+    except FileNotFoundError:
+        return R.error("笔记不存在", code=404)
+    except ValueError as exc:
+        return R.error(str(exc), code=400)
+    try:
+        background_tasks.add_task(_refresh_after_edit)
+    except Exception:
+        logger.debug("编辑后语义索引刷新未调度")
+    return R.success(updated)
+
+
+@router.put('/notes/{task_id}/content')
+def update_note_content(task_id: str, data: UpdateNoteContentRequest, background_tasks: BackgroundTasks):
+    return _apply_content_change(task_id, note_storage.save_user_edit, data, background_tasks)
+
+
+@router.post('/notes/{task_id}/revert-ai')
+def revert_note_ai(task_id: str, data: RevertNoteAiRequest, background_tasks: BackgroundTasks):
+    return _apply_content_change(task_id, note_storage.revert_user_edit, data, background_tasks)
+
+
 @router.get('/notes/{task_id}')
 def read_note(task_id: str):
     try:

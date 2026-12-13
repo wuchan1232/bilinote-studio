@@ -2,6 +2,7 @@ export interface VersionInfo {
   ver_id: string
   model_name?: string
   created_at?: string
+  source?: string
 }
 
 export function formatNoteTime(value?: string | Date) {
@@ -16,6 +17,8 @@ export function formatNoteTime(value?: string | Date) {
 // versions are newest first (index 0 is the latest saved version).
 export function formatVersionLabel(version: VersionInfo, index: number, total: number) {
   const time = formatNoteTime(version.created_at)
-  const name = index === 0 ? '最新' : `版本 ${total - index}`
+  const name = version.source === 'user_edit'
+    ? '已编辑'
+    : index === 0 ? '最新' : `版本 ${total - index}`
   return time ? `${name} · ${time}` : name
 }

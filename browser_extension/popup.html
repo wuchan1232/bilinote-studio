@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>BiliNote Studio</title>
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+  <header><strong>BiliNote Studio</strong><span id="jobs">未连接</span></header>
+  <section>
+    <h1 id="title">读取当前视频…</h1>
+    <p id="parts"></p><p id="lookup"></p>
+    <label><input type="checkbox" id="sub" disabled> <span id="caption">未预取字幕</span></label>
+    <button id="submit" disabled>加入生成队列</button>
+  </section>
+  <p role="status" id="notice"></p>
+  <details id="settings">
+    <summary>本机配对</summary>
+    <code id="ext"></code><button id="copy">复制扩展 ID</button>
+    <form id="pair">
+      <label>Studio 地址<input id="base" type="url" placeholder="http://127.0.0.1:端口" required></label>
+      <label>配对令牌<input id="token" type="password" autocomplete="off" placeholder="bne_…" required></label>
+      <button>验证并保存</button>
+    </form>
+    <button id="clear">清除本机配对</button>
+  </details>
+</body>
+</html>

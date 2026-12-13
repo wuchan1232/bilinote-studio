@@ -9,6 +9,8 @@ def create_app(lifespan) -> FastAPI:
     app = FastAPI(title="BiliNote Studio",lifespan=lifespan)
     from .services.media_io import UploadBodyLimit
     app.add_middleware(UploadBodyLimit)
+    from .routers import extension
+    app.include_router(extension.router, prefix="/api")
     from .routers import ingestion
     app.include_router(ingestion.router, prefix="/api")
     app.include_router(note.router, prefix="/api")

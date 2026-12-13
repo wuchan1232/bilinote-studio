@@ -3,7 +3,7 @@ import { useSourceNavigationStore } from '@/store/sourceNavigationStore'
 import { usePlaybackClockStore } from '@/store/playbackClockStore'
 import { resolveQuoteTargets } from '@/utils/quoteSource'
 import { resolveSearchTarget, scrollToSearchMatch } from '@/utils/searchLocation'
-import { Play, Sparkles, Loader2 } from 'lucide-react'
+import { Play, Sparkles, Loader2, Pencil, RotateCcw, Eye, Check } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import {
   createUserAnnotation,
@@ -11,7 +11,9 @@ import {
   getNoteLearningState,
   getNoteMediaInfo,
   noteMediaStreamUrl,
+  revertNoteToAi,
   translateNoteCaptions,
+  updateNoteContent,
   updateNoteLearningState,
   updateUserAnnotation,
   upgradeNoteStructured,
@@ -38,7 +40,8 @@ import { scrollToChapter } from '@/utils/noteOutline'
 import ReadingSelection, { type SelectionAnnotationDraft } from './ReadingSelection'
 import type { AssistantAnnotationDraft } from './ChatPanel'
 import { useReadingAssistantStore, permanentSessionKey, type ReadingAttachment } from '@/store/readingAssistantStore'
-import { resolveStructuredNote, structuredNoteToMindmapMarkdown } from '@/types/structuredNote'
+import { resolveStructuredNote, structuredNoteToMindmapMarkdown, type StructuredNoteDocument } from '@/types/structuredNote'
+import { isUserEditedVersion } from '@/utils/structuredNoteEdit'
 import { findPreferredReadableVersion, hasReadableContent, hasReadableTranscript, isReadableVersion } from '@/utils/readingStatus'
 import { useWorkspaceTopbar } from '@/layouts/WorkspaceTopbarContext'
 import StructuredNoteReader, { type StructuredFocusAnchor } from './StructuredNoteReader/StructuredNoteReader'
@@ -134,6 +137,10 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const [mediaSeekCommand, setMediaSeekCommand] = useState<MediaSeekCommand | null>(null)
   const [structuredAnchor, setStructuredAnchor] = useState<StructuredFocusAnchor | null>(null)
   const [upgradingStructured, setUpgradingStructured] = useState(false)
+  const [markdownEditMode, setMarkdownEditMode] = useState(false)
+  const [markdownDraft, setMarkdownDraft] = useState('')
+  const [savingNoteEdit, setSavingNoteEdit] = useState(false)
+  const [revertingAi, setRevertingAi] = useState(false)
   const [quizAnswers, setQuizAnswers] = useState<Record<string, string>>({})
   const [userAnnotations, setUserAnnotations] = useState<UserAnnotationRecord[]>([])
   const [annoDraft, setAnnoDraft] = useState<SelectionAnnotationDraft | null>(null)
@@ -657,6 +664,99 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     setRefinement({ taskId: currentTaskId, versionId: activeVersionId, texts: [], sectionIds: [sectionId] })
   }, [activeVersionId, currentTaskId])
 
+  useEffect(() => {
+    setMarkdownEditMode(false)
+    setMarkdownDraft('')
+  }, [currentTaskId, activeVersionId])
+
+  const isLatestEditableVersion = Boolean(
+    currentTask
+    && !currentTask.archived_at
+    && currentTask.status === 'SUCCESS'
+    && (!Array.isArray(currentTask.markdown) || currentTask.markdown[0]?.ver_id === activeVersionId),
+  )
+
+  const canRevertToAi = Boolean(
+    isLatestEditableVersion
+    && isUserEditedVersion(selectedVersion)
+    && Array.isArray(currentTask?.markdown)
+    && currentTask.markdown.length > 1,
+  )
+
+  const applySavedTask = useCallback((updated: Awaited<ReturnType<typeof updateNoteContent>>) => {
+    if (!updated?.id) return
+    useTaskStore.getState().updateTaskContent(updated.id, updated)
+    if (Array.isArray(updated.markdown) && updated.markdown[0]?.ver_id) {
+      setCurrentVerId(updated.markdown[0].ver_id)
+    }
+  }, [setCurrentVerId])
+
+  const handleSaveStructuredDocument = useCallback(async (nextDoc: StructuredNoteDocument) => {
+    if (!currentTask || !isLatestEditableVersion) return
+    setSavingNoteEdit(true)
+    try {
+      const updated = await updateNoteContent(currentTask.id, {
+        structured: nextDoc as unknown as Record<string, unknown>,
+        expected_version_id: activeVersionId || undefined,
+        expected_updated_at: currentTask.updated_at || undefined,
+      })
+      applySavedTask(updated)
+      toast.success('已保存修改')
+    } catch (error) {
+      const err = error as { code?: number; msg?: string; message?: string }
+      if (err?.code === 409) {
+        toast.error(err.msg || '笔记已被更新，正在刷新最新内容')
+        void useTaskStore.getState().loadTask(currentTask.id)
+      } else {
+        toast.error(err?.msg || err?.message || '保存修改失败')
+      }
+      throw error
+    } finally {
+      setSavingNoteEdit(false)
+    }
+  }, [activeVersionId, applySavedTask, currentTask, isLatestEditableVersion])
+
+  const handleSaveLegacyMarkdown = useCallback(async () => {
+    if (!currentTask || !isLatestEditableVersion || savingNoteEdit) return
+    setSavingNoteEdit(true)
+    try {
+      const updated = await updateNoteContent(currentTask.id, {
+        markdown: markdownDraft,
+        expected_version_id: activeVersionId || undefined,
+        expected_updated_at: currentTask.updated_at || undefined,
+      })
+      applySavedTask(updated)
+      setMarkdownEditMode(false)
+      toast.success('已保存 Markdown 修改')
+    } catch (error) {
+      const err = error as { code?: number; msg?: string; message?: string }
+      if (err?.code === 409) {
+        toast.error(err.msg || '笔记已被更新，正在刷新最新内容')
+        void useTaskStore.getState().loadTask(currentTask.id)
+      } else {
+        toast.error(err?.msg || err?.message || '保存失败')
+      }
+    } finally {
+      setSavingNoteEdit(false)
+    }
+  }, [activeVersionId, applySavedTask, currentTask, isLatestEditableVersion, markdownDraft, savingNoteEdit])
+
+  const handleRevertToAi = useCallback(async () => {
+    if (!currentTask || !canRevertToAi || revertingAi) return
+    setRevertingAi(true)
+    try {
+      const restored = await revertNoteToAi(currentTask.id, activeVersionId || undefined)
+      applySavedTask(restored)
+      setMarkdownEditMode(false)
+      toast.success('已恢复至 AI 原版')
+    } catch (error) {
+      const err = error as { code?: number; msg?: string; message?: string }
+      toast.error(err?.msg || err?.message || '恢复 AI 原版失败')
+    } finally {
+      setRevertingAi(false)
+    }
+  }, [activeVersionId, applySavedTask, canRevertToAi, currentTask, revertingAi])
+
   const handleTranscriptSeekTime = useCallback((sec: number) => {
     if (playerAvailable) {
       seekLocalMedia(sec, true)
@@ -749,6 +849,60 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                     </button>
                   </div>
                 )}
+                {(canRevertToAi || (!structuredNote && isLatestEditableVersion)) && (
+                  <div className="note-edit-status-bar">
+                    <span>{canRevertToAi ? '当前显示手动编辑版，AI 原版已完整保留。' : '普通 Markdown 笔记支持直接编辑保存。'}</span>
+                    <div className="note-edit-status-actions">
+                      {!structuredNote && isLatestEditableVersion && (
+                        markdownEditMode ? (
+                          <>
+                            <button
+                              type="button"
+                              className="note-edit-action-btn"
+                              disabled={savingNoteEdit}
+                              onClick={() => setMarkdownEditMode(false)}
+                            >
+                              <Eye size={13} strokeWidth={1.75} aria-hidden="true" />
+                              <span>预览</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="note-edit-action-btn is-primary"
+                              disabled={savingNoteEdit}
+                              onClick={() => void handleSaveLegacyMarkdown()}
+                            >
+                              <Check size={13} strokeWidth={1.9} aria-hidden="true" />
+                              <span>{savingNoteEdit ? '保存中…' : '保存'}</span>
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="note-edit-action-btn"
+                            onClick={() => {
+                              setMarkdownDraft(selectedContent)
+                              setMarkdownEditMode(true)
+                            }}
+                          >
+                            <Pencil size={13} strokeWidth={1.75} aria-hidden="true" />
+                            <span>编辑正文</span>
+                          </button>
+                        )
+                      )}
+                      {canRevertToAi && (
+                        <button
+                          type="button"
+                          className="note-edit-action-btn"
+                          disabled={revertingAi || savingNoteEdit}
+                          onClick={() => void handleRevertToAi()}
+                        >
+                          <RotateCcw size={13} strokeWidth={1.75} aria-hidden="true" />
+                          <span>{revertingAi ? '恢复中…' : '恢复 AI 原版'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
                 <NoteImageChatContext.Provider value={imageChatTarget}>
                 <ReadingSelection
                   key={`${currentTask.id}:${activeVersionId}`}
@@ -778,12 +932,32 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                       onEditUserAnnotation={!currentTask.archived_at ? handleEditUserAnnotation : undefined}
                       onDeleteUserAnnotation={!currentTask.archived_at ? handleDeleteUserAnnotation : undefined}
                       onRefineSection={!currentTask.archived_at ? handleRefineSection : undefined}
+                      onSaveDocument={isLatestEditableVersion ? handleSaveStructuredDocument : undefined}
                     />
                   ) : (
                     <>
-                      <Suspense fallback={<div className="py-6 text-xs text-muted-foreground">正在加载正文…</div>}>
-                        <LegacyMarkdownBody content={selectedContent} baseURL={baseURL} resourceBase={resourceBase} />
-                      </Suspense>
+                      {markdownEditMode ? (
+                        <textarea
+                          className="legacy-markdown-editor"
+                          aria-label="编辑 Markdown 笔记正文"
+                          value={markdownDraft}
+                          disabled={savingNoteEdit}
+                          onChange={e => setMarkdownDraft(e.target.value)}
+                          onKeyDown={e => {
+                            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                              e.preventDefault()
+                              void handleSaveLegacyMarkdown()
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault()
+                              setMarkdownEditMode(false)
+                            }
+                          }}
+                        />
+                      ) : (
+                        <Suspense fallback={<div className="py-6 text-xs text-muted-foreground">正在加载正文…</div>}>
+                          <LegacyMarkdownBody content={selectedContent} baseURL={baseURL} resourceBase={resourceBase} />
+                        </Suspense>
+                      )}
                       {userAnnotations.length > 0 && (
                         <section className="related-notes-strip" aria-label="个人批注">
                           <h4 className="related-notes-heading">个人批注 ({userAnnotations.length})</h4>

@@ -32,6 +32,7 @@
     "src/components/CollectionOverviewDialog.tsx",
     "src/components/TopicQuizDialog.tsx",
     "src/components/SemanticSearchSettings.tsx",
+    "src/components/ExtensionPairingSettings.tsx",
     "src/pages/HomePage/components/LibrarySearch.tsx",
     "src/pages/HomePage/components/NoteHistory.tsx",
     "src/pages/HomePage/components/RenameNoteDialog.tsx",

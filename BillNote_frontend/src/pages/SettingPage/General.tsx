@@ -10,6 +10,7 @@ import { isQuickEdition } from '@/utils/edition'
 import { getPlaybackCachePolicy, updatePlaybackCachePolicy, type PlaybackCachePolicy } from '@/services/system'
 import { isTauriDesktop } from '@/hooks/useQuickCapture'
 import SemanticSearchSettings from '@/components/SemanticSearchSettings'
+import ExtensionPairingSettings from '@/components/ExtensionPairingSettings'
 import toast from 'react-hot-toast'
 import { getNoteNamingSettings, updateNoteNamingSettings, type NoteNamingMode } from '@/services/note'
 export default function General() {
@@ -97,6 +98,7 @@ export default function General() {
       {retentionError && !preview && <p className="organizer-error" role="alert">{retentionError}</p>}
       </section>
     <h2 className="settings-section-title">知识检索</h2><section className="settings-card"><SemanticSearchSettings /></section>
+    <h2 className="settings-section-title">浏览器扩展</h2><section className="settings-card"><ExtensionPairingSettings /></section>
     <OrganizerRetentionDialog preview={preview} busy={retentionBusy} error={retentionError} onCancel={() => { setPreview(null); setRetentionError(null); if (savedLimit !== null) setLimit(String(savedLimit)) }} onConfirm={() => void saveLimit(true)} />
   </article>
 }

@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
-from starlette.middleware.cors import CORSMiddleware
+from app.core.studio_auth import StudioCORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.staticfiles import StaticFiles
 from runtime_env import load_dotenv
@@ -87,13 +87,7 @@ CORS_ORIGIN_REGEX = resolve_cors_origin_regex()
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(StudioAuthMiddleware)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origin_regex=CORS_ORIGIN_REGEX,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+app.add_middleware(StudioCORSMiddleware, allow_origin_regex=CORS_ORIGIN_REGEX)
 register_exception_handlers(app)
 app.mount(
     runtime.static_url_path,

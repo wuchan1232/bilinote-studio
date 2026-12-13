@@ -57,6 +57,8 @@ def backend(args, work):
         "PIL.ImageFilter",
         "PIL.ImageFont",
         "app.core.studio_auth",
+        "app.routers.extension",
+        "app.services.extension_pairing",
         "app.utils.dynamic_frames",
         "app.utils.video_reader",
         "app.domains.ingestion.collection",

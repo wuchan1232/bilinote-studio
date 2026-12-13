@@ -176,8 +176,10 @@ def _manifest(task_id):
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
-def _public(task):
+def _public(task, updated_at=None):
     task = dict(task)
+    if updated_at is not None:
+        task["updated_at"] = updated_at
     task_id = task["id"]
     # Older manifests did not retain errors. Read the task-owned status snapshot
     # as well so detail/list reloads do not erase a failure already shown by polling.
@@ -212,7 +214,7 @@ def _public(task):
 def get_task(task_id):
     with LOCK:
         manifest = _manifest(task_id)
-        return _public(manifest["task"]) if manifest else None
+        return _public(manifest["task"], updated_at=manifest.get("updated_at")) if manifest else None
 
 
 def list_tasks():
@@ -327,7 +329,7 @@ def save_task(task, staging=None, import_legacy=False, recoverable=False):
             raise ValueError("This note was permanently deleted")
         existing = _manifest(task_id)
         if existing and import_legacy:
-            return _public(existing["task"])
+            return _public(existing["task"], updated_at=existing.get("updated_at"))
         title = (task.get("audioMeta") or {}).get("title") or task_id
         folder = _note_dir(task_id, create=not bool(existing), title=title)
         if existing and title != task_id and folder.name in (f"{task_id}__{task_id}", f"正在解析视频标题__{task_id}"):
@@ -445,7 +447,177 @@ def save_task(task, staging=None, import_legacy=False, recoverable=False):
         _atomic_json(meta / "manifest.json", manifest)
         if recoverable:
             _diagnostic(task_id, 'index_saved', target='index')
-        return _public(data)
+        return _public(data, updated_at=manifest.get("updated_at"))
+
+
+class NoteEditConflictError(ValueError):
+    pass
+
+
+def _editable_note(task_id, expected_version_id, expected_updated_at=None):
+    folder = _note_dir(valid_id(task_id))
+    root = ROOT.resolve()
+    path = None
+    if folder:
+        if folder.parent != root or not folder.name.endswith("__" + task_id):
+            raise ValueError("笔记目录需要检查")
+        path = folder / "_meta" / "manifest.json"
+        for target in (folder / "versions", folder / "_meta", path):
+            if target.is_symlink() or target.resolve() != target:
+                raise ValueError("笔记目录需要检查")
+    pending = path is None or not path.is_file()
+    if pending:
+        path = root / "_pending_deletions" / f"{task_id}.json"
+        if path.parent.is_symlink() or path.is_symlink() or path.resolve() != path:
+            raise ValueError("笔记目录需要检查")
+    if not path.is_file():
+        raise FileNotFoundError("笔记不存在")
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if not manifest:
+        raise FileNotFoundError("笔记不存在")
+    if manifest.get("deletion_pending"):
+        raise ValueError("笔记正在删除，请刷新后重试")
+    if pending:
+        raise FileNotFoundError("笔记不存在")
+    task = manifest["task"]
+    if task.get("id") != task_id:
+        raise ValueError("笔记标识不匹配")
+    if task.get("archived_at"):
+        raise ValueError("已归档笔记请先恢复后再编辑")
+    raw = task.get("markdown")
+    if isinstance(raw, str):
+        raw = [{"content": raw}]
+    if raw is None:
+        raw = []
+    if not isinstance(raw, list) or not all(isinstance(v, dict) for v in raw):
+        raise ValueError("笔记版本格式错误")
+    versions = list(raw)
+    current = versions[0].get("ver_id") if versions else None
+    if ((expected_version_id and expected_version_id != current)
+            or (expected_updated_at and expected_updated_at != manifest.get("updated_at"))):
+        raise NoteEditConflictError("笔记版本已变化，请刷新后再编辑")
+    task["markdown"] = versions
+    return folder, manifest, versions
+
+
+def _clean_edit(folder, removed_id, versions):
+    if not isinstance(removed_id, str) or not removed_id.startswith("edit-") or not TASK_ID.fullmatch(removed_id):
+        return
+    if any(str(v.get("ver_id")).casefold() == removed_id.casefold() for v in versions):
+        return
+    for suffix in (".md", ".json"):
+        path = folder / "versions" / (removed_id + suffix)
+        try:
+            if path.parent.resolve() == path.parent and not path.is_symlink():
+                path.unlink(missing_ok=True)
+        except (OSError, RuntimeError):
+            # Publication already committed; cleanup failure must not invite a retry.
+            continue
+
+
+def _publish_edit(folder, manifest, now, removed_id, *, create):
+    task = manifest["task"]
+    versions = task["markdown"]
+    head = versions[0]
+    content = head.get("content")
+    if not isinstance(content, str):
+        raise ValueError("笔记正文格式错误")
+    manifest["updated_at"] = now
+    public = _public(task, updated_at=now)
+    meta = folder / "_meta"
+    result = {"markdown": content, "transcript": task.get("transcript") or {},
+              "audio_meta": task.get("audioMeta") or {}}
+    writes = []
+    if create:
+        base = folder / "versions" / head["ver_id"]
+        if any(os.path.lexists(base.with_suffix(ext)) for ext in (".md", ".json")):
+            raise NoteEditConflictError("笔记版本已变化，请刷新后再编辑")
+        writes.append((base.with_suffix(".md"), _atomic_text, content))
+        if "structured" in head:
+            writes.append((base.with_suffix(".json"), _atomic_json, head["structured"]))
+    writes.extend([(folder / "笔记.md", _atomic_text, content.replace("../images/", "images/")),
+                   (meta / "result.json", _atomic_json, result)])
+    # Keep exact prior bytes, including platform-specific newlines. Manifest is the commit point.
+    undo = []
+    try:
+        for path, writer, value in writes:
+            if path.is_symlink():
+                raise ValueError("笔记文件需要检查")
+            before = path.read_bytes() if path.exists() else None
+            writer(path, value)
+            undo.append((path, before))
+        _atomic_json(meta / "manifest.json", manifest)
+    except Exception:
+        failed = False
+        for path, before in reversed(undo):
+            try:
+                if before is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    fd, temp = tempfile.mkstemp(prefix=".rollback-", dir=path.parent)
+                    try:
+                        with os.fdopen(fd, "wb") as backup:
+                            backup.write(before)
+                            backup.flush()
+                            os.fsync(backup.fileno())
+                        _replace_note_file(temp, path)
+                    finally:
+                        Path(temp).unlink(missing_ok=True)
+            except OSError:
+                failed = True
+        if failed:
+            raise OSError("保存失败，笔记文件需要检查")
+        raise
+    _clean_edit(folder, removed_id, versions)
+    return public
+
+
+def save_user_edit(task_id, *, structured=None, markdown=None, expected_version_id=None, expected_updated_at=None):
+    with LOCK:
+        folder, manifest, versions = _editable_note(task_id, expected_version_id, expected_updated_at)
+        if ((structured is None and markdown is None)
+                or (structured is not None and not isinstance(structured, dict))
+                or (markdown is not None and not isinstance(markdown, str))):
+            raise ValueError("请提供结构化笔记或 Markdown 正文")
+        task = manifest["task"]
+        form = task.get("formData") or {}
+        audio = task.get("audioMeta") or {}
+        head = versions[0] if versions else {}
+        replacing = head.get("source") == "user_edit"
+        now = datetime.now(timezone.utc).isoformat()
+        version = {key: head.get(key, form.get(key)) for key in ("style", "model_name", "provider_id")}
+        version.update(source="user_edit", ver_id=f"edit-{uuid.uuid4().hex[:12]}",
+                       base_ver_id=head.get("base_ver_id" if replacing else "ver_id"),
+                       created_at=now, updated_at=now)
+        if structured is not None:
+            helper = _structured_module()
+            if not helper:
+                raise ValueError("结构化笔记功能不可用")
+            normalized = helper.normalize_structured_note(
+                structured, fallback_title=audio.get("title") or task_id,
+                default_style=version["style"] or "tutorial", source_url=str(form.get("video_url") or ""),
+                platform=str(audio.get("platform") or form.get("platform") or ""),
+                video_id=str(audio.get("video_id") or ""),
+            )
+            if not isinstance(normalized, dict):
+                raise ValueError("结构化笔记格式错误")
+            version["structured"] = normalized
+            version["content"] = helper.serialize_structured_note_to_markdown(normalized)
+        else:
+            version["content"] = str(markdown)
+        removed_id = versions.pop(0).get("ver_id") if replacing else None
+        versions.insert(0, version)
+        return _publish_edit(folder, manifest, now, removed_id, create=True)
+
+
+def revert_user_edit(task_id, *, expected_version_id=None):
+    with LOCK:
+        folder, manifest, versions = _editable_note(task_id, expected_version_id)
+        if len(versions) < 2 or versions[0].get("source") != "user_edit":
+            raise ValueError("当前已是 AI 原版，无需恢复")
+        removed = versions.pop(0)
+        return _publish_edit(folder, manifest, datetime.now(timezone.utc).isoformat(),
+                             removed.get("ver_id"), create=False)
 
 
 def save_result(task_id, note, staging=None):

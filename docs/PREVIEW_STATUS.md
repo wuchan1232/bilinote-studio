@@ -6,6 +6,8 @@
 
 ## 已停止历史预览
 
+- **`127.0.0.1:39484`**（`v0.8.0` 隔离端到端验收后端，临时数据目录 `tempfile` 自动清理，启用 `BILINOTE_INSTALLER=1`、随机 `STUDIO_IPC_TOKEN` 与 `BILINOTE_CORS_MODE=desktop`）：完成结构化笔记编辑/单槽位覆写/409 乐观锁/全文检索命中/AI 原版恢复及浏览器扩展动态热生效 CORS、最小接口白名单、URL 查重与令牌轮换全链路实测后，已于 2026-12-13 精确停止并确认 `39484` 端口监听归零且临时目录已清理，不再可访问。
+
 - **`127.0.0.1:21494/`**（`task-154`，PID `39364`，隔离前端，直连 `http://127.0.0.1:19494/api`，`VITE_APP_VERSION=0.6.2`、`VITE_BILINOTE_EDITION=full`、`VITE_BILINOTE_DISTRIBUTION=installer`）与 **`127.0.0.1:19494`**（`task-179`，PID `38416`，隔离后端，临时数据目录 `.BiliNote-dev\fe-perf-preview`）：两阶段前端工程化优化、5 项 UI/交互修复与 `dot` 3 轮交叉审查签收（`bilinote-studio-dot-review-20261208072912-ee3d`）完成后，已于 2026-12-08 核实无在途任务并按任务 ID 精确停止，确认 `19494`/`21494` 端口释放且临时目录 `.BiliNote-dev\fe-perf-preview` 已清理，不再可访问。
 
 - **`127.0.0.1:21493/`**（`task-730`，PID `37280`，隔离前端，直连 `http://127.0.0.1:19493/api`，`VITE_APP_VERSION=0.6.2`）与 **`127.0.0.1:19493`**（`task-729`，PID `39812`，隔离后端，临时数据目录 `.BiliNote-dev\v062-user-preview`）：`0.6.2` 用户体验预览结束后，已于 2026-12-07 精确停止并确认 `19493`/`21493` 监听端口释放及临时目录清理，不再可访问。
