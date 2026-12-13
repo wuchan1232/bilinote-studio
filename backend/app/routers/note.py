@@ -19,8 +19,8 @@ from dataclasses import asdict
 from datetime import datetime
 
 from app.db.video_task_dao import get_task_by_video
-from app.enmus.exception import NoteErrorEnum
-from app.enmus.note_enums import DownloadQuality
+from app.enums.exception import NoteErrorEnum
+from app.enums.note_enums import DownloadQuality
 from app.exceptions.note import NoteError
 from app.services.note import NoteGenerator, logger, _read_transcript_cache
 from app.services import note_storage
@@ -31,7 +31,7 @@ from app.utils.url_parser import detect_video_platform, extract_video_id, normal
 from app.validators.video_url_validator import is_supported_video_url
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import StreamingResponse
-from app.enmus.task_status_enums import TaskStatus
+from app.enums.task_status_enums import TaskStatus
 from app.services.media_io import save_upload, fetch_cover
 
 # from app.services.downloader import download_raw_audio

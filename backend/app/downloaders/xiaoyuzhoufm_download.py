@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 from app.core.runtime import get_runtime
 from app.downloaders.base import Downloader
-from app.enmus.note_enums import DownloadQuality
+from app.enums.note_enums import DownloadQuality
 from app.models.audio_model import AudioDownloadResult
 from app.services.proxy_config_manager import ProxyConfigManager
 from app.utils.logger import get_logger

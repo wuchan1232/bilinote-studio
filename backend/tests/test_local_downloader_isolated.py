@@ -15,8 +15,8 @@ from unittest.mock import patch
 
 def load_downloader():
     modules = {name: types.ModuleType(name) for name in (
-        'app', 'app.downloaders', 'app.downloaders.base', 'app.enmus',
-        'app.enmus.note_enums', 'app.models', 'app.models.audio_model',
+        'app', 'app.downloaders', 'app.downloaders.base', 'app.enums',
+        'app.enums.note_enums', 'app.models', 'app.models.audio_model',
         'app.utils', 'app.utils.video_helper', 'ffmpeg_helper',
     )}
 
@@ -32,7 +32,7 @@ def load_downloader():
         video_path: str
 
     modules['app.downloaders.base'].Downloader = object
-    modules['app.enmus.note_enums'].DownloadQuality = str
+    modules['app.enums.note_enums'].DownloadQuality = str
     modules['app.models.audio_model'].AudioDownloadResult = Result
     modules['app.utils.video_helper'].save_cover_to_static = lambda path: '/static/cover/' + Path(path).name
     modules['ffmpeg_helper'].find_ffmpeg_binary = lambda name: name

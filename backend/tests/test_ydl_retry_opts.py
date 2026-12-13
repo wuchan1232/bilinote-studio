@@ -33,9 +33,9 @@ def _load_base():
     """Load app/downloaders/base.py with its app-level imports stubbed out."""
     for name, attrs in {
         "app": {},
-        "app.enmus": {},
+        "app.enums": {},
         "app.models": {},
-        "app.enmus.note_enums": {"DownloadQuality": str},
+        "app.enums.note_enums": {"DownloadQuality": str},
         "app.models.notes_model": {"AudioDownloadResult": object},
         "app.models.transcriber_model": {"TranscriptResult": object},
     }.items():

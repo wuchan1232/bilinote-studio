@@ -9,7 +9,7 @@ import subprocess
 from typing import Optional
 
 from app.downloaders.base import Downloader
-from app.enmus.note_enums import DownloadQuality
+from app.enums.note_enums import DownloadQuality
 from app.models.audio_model import AudioDownloadResult
 from app.utils.video_helper import save_cover_to_static
 from ffmpeg_helper import find_ffmpeg_binary
