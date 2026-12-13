@@ -182,11 +182,32 @@ class InstallerRunTests(unittest.TestCase):
         self.assertEqual(state["status"], "error")
         self.assertIn("连不上 GitHub", state["message"])
 
-    def test_binary_that_does_not_run_is_reported(self):
+    def test_binary_that_does_not_run_is_reported_and_preserves_existing(self):
+        self.target.mkdir(parents=True, exist_ok=True)
+        (self.target / "ffmpeg.exe").write_bytes(b"OLD_FFMPEG")
+        (self.target / "ffprobe.exe").write_bytes(b"OLD_FFPROBE")
         installer, _ = self.installer(self.good_routes(), checker=lambda: False)
         installer.start()
         installer.wait(10)
+        self.assertEqual(installer.state()["status"], "error")
         self.assertIn("无法运行", installer.state()["message"])
+        self.assertEqual((self.target / "ffmpeg.exe").read_bytes(), b"OLD_FFMPEG")
+        self.assertEqual((self.target / "ffprobe.exe").read_bytes(), b"OLD_FFPROBE")
+
+    def test_non_https_base_and_bad_content_length_are_handled(self):
+        with patch.dict(os.environ, {"FFMPEG_DOWNLOAD_BASE": "http://insecure.example/ffmpeg"}):
+            installer, _ = self.installer(self.good_routes())
+            installer.start()
+            installer.wait(10)
+        self.assertEqual(installer.state()["status"], "error")
+        self.assertIn("HTTPS", installer.state()["message"])
+
+        routes = self.good_routes()
+        routes[f"{BASE}/{ASSET}"].headers["Content-Length"] = "not-a-number"
+        installer, _ = self.installer(routes)
+        installer.start()
+        installer.wait(10)
+        self.assertEqual(installer.state()["status"], "done")
 
     def test_custom_download_base(self):
         mirror = "https://mirror.example/ffmpeg"

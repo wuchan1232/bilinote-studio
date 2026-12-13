@@ -41,12 +41,22 @@ export default function FfmpegInstallPanel({ onInstalled }: { onInstalled?: () =
 
   if (!state) return error ? <p role="alert" className="runtime-error">{error}</p> : null
 
+  const sourceDesc = state.installable
+    ? (() => {
+        try {
+          return `从 ${new URL(state.source).host} 下载约 200 MB，校验后放进`
+        } catch {
+          return '从配置下载源下载约 200 MB，校验后放进'
+        }
+      })()
+    : ''
+
   return (
     <div className="settings-row">
       <div>
         <h2>安装 FFmpeg</h2>
         {state.installable ? (
-          <p>从 ffmpeg.org 列出的 BtbN 构建（GitHub）下载约 200 MB，校验后放进 <code>{state.install_dir}</code>。</p>
+          <p>{sourceDesc} <code>{state.install_dir}</code>。</p>
         ) : (
           <p>{state.guide}</p>
         )}

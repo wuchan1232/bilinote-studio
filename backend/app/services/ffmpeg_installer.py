@@ -21,6 +21,8 @@ import requests
 DEFAULT_DOWNLOAD_BASE = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest"
 SOURCE_PAGE = "https://github.com/BtbN/FFmpeg-Builds/releases"
 MAX_ARCHIVE_BYTES = 400 * 1024 * 1024
+MAX_CHECKSUMS_BYTES = 2 * 1024 * 1024
+MAX_EXTRACTED_BINARY_BYTES = 250 * 1024 * 1024
 EXECUTABLES = ("ffmpeg.exe", "ffprobe.exe")
 _CHUNK = 1024 * 256
 
@@ -42,7 +44,10 @@ def platform_key() -> str:
 
 
 def download_base() -> str:
-    return (os.getenv("FFMPEG_DOWNLOAD_BASE") or DEFAULT_DOWNLOAD_BASE).strip().rstrip("/")
+    base = (os.getenv("FFMPEG_DOWNLOAD_BASE") or DEFAULT_DOWNLOAD_BASE).strip().rstrip("/")
+    if not base.lower().startswith("https://"):
+        raise FfmpegInstallError("FFmpeg 下载源仅支持 HTTPS 地址")
+    return base
 
 
 def install_dir() -> Path:
@@ -81,33 +86,119 @@ def choose_asset(checksums_text: str, arch: str = "win64") -> tuple[str, str]:
     raise FfmpegInstallError("下载源里没有找到适合本机的 FFmpeg 安装包")
 
 
-def _extract_executables(archive: Path, target: Path) -> list[str]:
-    target.mkdir(parents=True, exist_ok=True)
-    written = []
+def _stage_executables(archive: Path, target: Path, tmp_root: Path) -> dict[str, Path]:
+    staged_dir = tmp_root / "staged"
+    staged_dir.mkdir(parents=True, exist_ok=True)
+    staged: dict[str, Path] = {}
     with zipfile.ZipFile(archive) as bundle:
         members = {}
         for info in bundle.infolist():
-            parts = info.filename.replace("\\", "/").split("/")
-            if len(parts) >= 2 and parts[-2] == "bin" and parts[-1] in EXECUTABLES and not info.is_dir():
+            if info.is_dir():
+                continue
+            normalized = info.filename.replace("\\", "/")
+            parts = [part for part in normalized.split("/") if part]
+            if ".." in parts:
+                continue
+            if len(parts) >= 2 and parts[-2] == "bin" and parts[-1] in EXECUTABLES:
+                if info.file_size > MAX_EXTRACTED_BINARY_BYTES:
+                    raise FfmpegInstallError("压缩包内二进制文件大小异常，已停止解压")
                 members.setdefault(parts[-1], info)
         missing = [name for name in EXECUTABLES if name not in members]
         if missing:
             raise FfmpegInstallError(f"压缩包里缺少 {', '.join(missing)}")
         for name in EXECUTABLES:
-            fd, tmp = tempfile.mkstemp(prefix=f".{name}-", dir=str(target))
+            dest = staged_dir / name
+            written = 0
+            with bundle.open(members[name]) as src, dest.open("wb") as out:
+                while True:
+                    chunk = src.read(_CHUNK)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > MAX_EXTRACTED_BINARY_BYTES:
+                        raise FfmpegInstallError("解压出的二进制文件过大，已停止安装")
+                    out.write(chunk)
+            os.chmod(dest, 0o755)
+            staged[name] = dest
+    return staged
+
+
+def _commit_staged_executables(staged: dict[str, Path], target: Path) -> None:
+    target.mkdir(parents=True, exist_ok=True)
+    backups: dict[Path, Path] = {}
+    placed: list[Path] = []
+    stage_names: list[Path] = []
+    try:
+        for name in EXECUTABLES:
+            dest = target / name
+            fd, stage_tmp = tempfile.mkstemp(prefix=f".{name}-stage-", dir=str(target))
+            os.close(fd)
+            stage_path = Path(stage_tmp)
+            stage_names.append(stage_path)
+            shutil.copyfile(staged[name], stage_path)
+            os.chmod(stage_path, 0o755)
+
+        for name, stage_path in zip(EXECUTABLES, stage_names):
+            dest = target / name
+            if dest.exists():
+                fd, bak_tmp = tempfile.mkstemp(prefix=f".{name}-bak-", dir=str(target))
+                os.close(fd)
+                bak_path = Path(bak_tmp)
+                os.replace(dest, bak_path)
+                backups[dest] = bak_path
+            os.replace(stage_path, dest)
+            placed.append(dest)
+    except BaseException:
+        for dest in placed:
             try:
-                with os.fdopen(fd, "wb") as out, bundle.open(members[name]) as src:
-                    shutil.copyfileobj(src, out, _CHUNK)
-                os.chmod(tmp, 0o755)
-                os.replace(tmp, target / name)
-            except BaseException:
-                try:
-                    os.unlink(tmp)
-                except OSError:
-                    pass
-                raise
-            written.append(name)
-    return written
+                if dest.exists():
+                    dest.unlink()
+            except OSError:
+                pass
+        for dest, bak_path in backups.items():
+            try:
+                if bak_path.exists():
+                    os.replace(bak_path, dest)
+            except OSError:
+                pass
+        for tmp_path in stage_names:
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except OSError:
+                pass
+        raise
+    else:
+        for bak_path in backups.values():
+            try:
+                if bak_path.exists():
+                    bak_path.unlink()
+            except OSError:
+                pass
+
+
+def _verify_staged_pair(staged: dict[str, Path]) -> bool:
+    """Verify staged binaries directly by absolute path before touching target/PATH."""
+    import subprocess
+
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    for name in EXECUTABLES:
+        exe = staged.get(name)
+        if not exe or not exe.is_file():
+            return False
+        try:
+            proc = subprocess.run(
+                [str(exe), "-version"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+                creationflags=creationflags,
+            )
+            if proc.returncode != 0:
+                return False
+        except OSError:
+            return False
+    return True
 
 
 def _activate(target: Path) -> None:
@@ -180,6 +271,8 @@ class FfmpegInstaller:
             self._set(status="error", message="下载失败：连不上 GitHub，请检查网络或代理后重试")
         except (OSError, zipfile.BadZipFile) as exc:
             self._set(status="error", message=f"安装失败：{exc}")
+        except Exception as exc:
+            self._set(status="error", message=f"安装失败：{type(exc).__name__}")
 
     def run(self) -> None:
         base = download_base()
@@ -188,16 +281,30 @@ class FfmpegInstaller:
         try:
             response = session.get(f"{base}/checksums.sha256", timeout=30)
             response.raise_for_status()
-            name, expected = choose_asset(response.text, _arch_token())
+            resp_url = getattr(response, "url", None)
+            if isinstance(resp_url, str) and resp_url and not resp_url.lower().startswith("https://"):
+                raise FfmpegInstallError("FFmpeg 下载源跳转到了非 HTTPS 地址，已中止")
+            checksum_text = response.text
+            if len(checksum_text.encode("utf-8", errors="ignore")) > MAX_CHECKSUMS_BYTES:
+                raise FfmpegInstallError("校验清单文件过大，已停止解析")
+            name, expected = choose_asset(checksum_text, _arch_token())
 
             self._set(status="downloading", message=f"正在下载 {name}")
             with tempfile.TemporaryDirectory(prefix="bilinote-ffmpeg-") as tmpdir:
-                archive = Path(tmpdir) / name
+                tmp_root = Path(tmpdir)
+                archive = tmp_root / name
                 digest = hashlib.sha256()
                 with session.get(f"{base}/{name}", stream=True, timeout=60) as download:
                     download.raise_for_status()
-                    total = int(download.headers.get("Content-Length") or 0)
-                    if total > MAX_ARCHIVE_BYTES:
+                    dl_url = getattr(download, "url", None)
+                    if isinstance(dl_url, str) and dl_url and not dl_url.lower().startswith("https://"):
+                        raise FfmpegInstallError("FFmpeg 安装包跳转到了非 HTTPS 地址，已中止")
+                    raw_length = str(download.headers.get("Content-Length") or "").strip()
+                    try:
+                        total = int(raw_length) if raw_length else 0
+                    except ValueError:
+                        total = 0
+                    if total < 0 or total > MAX_ARCHIVE_BYTES:
                         raise FfmpegInstallError("安装包大小异常，已停止下载")
                     self._set(total=total)
                     received = 0
@@ -216,14 +323,18 @@ class FfmpegInstaller:
                 if digest.hexdigest() != expected:
                     raise FfmpegInstallError("下载的文件校验不通过，已丢弃，请重试")
 
-                self._set(status="extracting", message="正在解压")
-                _extract_executables(archive, target)
+                self._set(status="extracting", message="正在解压并验证")
+                staged = _stage_executables(archive, target, tmp_root)
+                verified = self._checker() if self._checker else _verify_staged_pair(staged)
+                if not verified:
+                    raise FfmpegInstallError("已解压，但 FFmpeg 无法运行，请检查安全软件是否拦截")
+                _commit_staged_executables(staged, target)
         finally:
             session.close()
 
         _activate(target)
         if not self._check():
-            raise FfmpegInstallError("已解压，但 FFmpeg 无法运行，请检查安全软件是否拦截")
+            raise FfmpegInstallError("已安装，但 FFmpeg 无法在目标目录运行，请检查安全软件是否拦截")
         self._set(status="done", message="FFmpeg 已安装")
 
 
