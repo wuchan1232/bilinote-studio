@@ -249,8 +249,16 @@ class AnkiConnectTests(unittest.TestCase):
     def test_url_from_environment(self):
         with patch.dict(os.environ, {"ANKICONNECT_URL": "http://127.0.0.1:9999"}):
             self.assertEqual(integrations.ankiconnect_url(), "http://127.0.0.1:9999")
+        with patch.dict(os.environ, {"ANKICONNECT_URL": "http://localhost:8765"}):
+            self.assertEqual(integrations.ankiconnect_url(), "http://localhost:8765")
         with patch.dict(os.environ, {"ANKICONNECT_URL": ""}):
             self.assertEqual(integrations.ankiconnect_url(), "http://127.0.0.1:8765")
+        with patch.dict(os.environ, {"ANKICONNECT_URL": "http://example.com:8765"}):
+            with self.assertRaises(IntegrationError):
+                integrations.ankiconnect_url()
+        with patch.dict(os.environ, {"ANKICONNECT_URL": "file:///etc/passwd"}):
+            with self.assertRaises(IntegrationError):
+                integrations.ankiconnect_url()
 
 
 class IntegrationRouterTests(unittest.TestCase):

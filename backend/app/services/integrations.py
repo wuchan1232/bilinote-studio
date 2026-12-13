@@ -9,6 +9,7 @@ import re
 import tempfile
 from pathlib import Path
 from typing import Any, Iterable, Optional
+from urllib.parse import urlsplit
 
 import requests
 
@@ -174,8 +175,16 @@ def write_obsidian_note(
 # AnkiConnect
 # ---------------------------------------------------------------------------
 
+_ANKICONNECT_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
 def ankiconnect_url() -> str:
-    return (os.getenv("ANKICONNECT_URL") or DEFAULT_ANKICONNECT_URL).strip()
+    url = (os.getenv("ANKICONNECT_URL") or DEFAULT_ANKICONNECT_URL).strip()
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or host not in _ANKICONNECT_LOOPBACK_HOSTS:
+        raise IntegrationError("AnkiConnect 地址仅支持本机回环服务（127.0.0.1 / localhost）")
+    return url
 
 
 def _invoke(action: str, session: Optional[requests.Session] = None, **params: Any) -> Any:

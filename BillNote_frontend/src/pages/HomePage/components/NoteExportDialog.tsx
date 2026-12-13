@@ -112,8 +112,19 @@ export default function NoteExportDialog({ task, onClose }: { task: Task; onClos
           cards: buildAnkiCards(structuredDoc, title),
           deck: integration.ankiDeck.trim() || undefined,
         })
+        if (result.failed > 0 && result.added === 0 && result.duplicates === 0) {
+          toast.error(describeAnkiPush(result))
+          return
+        }
+        if (result.failed > 0) {
+          toast(describeAnkiPush(result), { icon: '⚠️' })
+          return
+        }
         if (result.added > 0 || result.duplicates > 0) toast.success(describeAnkiPush(result))
-        else toast.error(describeAnkiPush(result))
+        else {
+          toast.error(describeAnkiPush(result))
+          return
+        }
       }
       onClose()
     } catch (error) {
