@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { FolderPlus, Layers, Loader2, Sparkles, X } from 'lucide-react'
+import { BookOpenCheck, FolderPlus, Layers, Loader2, Sparkles, X } from 'lucide-react'
 import type { CollectionItem, CollectionResolution } from '@/services/note'
 
 interface CollectionImportPanelProps {
@@ -12,6 +12,7 @@ interface CollectionImportPanelProps {
     selectedItems: CollectionItem[]
     createFolder: boolean
     folderName: string
+    createOverview: boolean
   }) => Promise<void>
 }
 
@@ -38,6 +39,7 @@ export default function CollectionImportPanel({
   )
   const [createFolder, setCreateFolder] = useState(true)
   const [folderName, setFolderName] = useState(resolution.collection_title || '课程合集')
+  const [createOverview, setCreateOverview] = useState(true)
 
   const selectedSet = useMemo(() => new Set(selectedIndexes), [selectedIndexes])
   const selectedItems = useMemo(
@@ -48,6 +50,8 @@ export default function CollectionImportPanel({
     () => resolution.items.filter(item => item.already_exists).length,
     [resolution.items],
   )
+
+  const overviewEnabled = createOverview && selectedItems.length >= 2
 
   const toggleIndex = (idx: number) => {
     setSelectedIndexes(prev => (prev.includes(idx) ? prev.filter(i => i !== idx) : [...prev, idx]))
@@ -164,11 +168,27 @@ export default function CollectionImportPanel({
         )}
       </div>
 
+      <div className="collection-import-folder-row">
+        <label className="collection-folder-toggle" title="最后一集结束后，再用同一个模型写一篇总览：各集要点、知识点先后关系、跨集重复内容和推荐复习顺序">
+          <input
+            type="checkbox"
+            className="collection-checkbox"
+            checked={overviewEnabled}
+            disabled={submitting || selectedItems.length < 2}
+            onChange={event => setCreateOverview(event.target.checked)}
+          />
+          <span className="collection-checkbox-label">
+            <BookOpenCheck size={13} strokeWidth={1.7} aria-hidden="true" />
+            <span>全部完成后生成课程总览</span>
+          </span>
+        </label>
+      </div>
+
       <div className="collection-import-foot">
         <p className="collection-cost-note">
           <Sparkles size={12} strokeWidth={1.7} aria-hidden="true" />
           <span>
-            已选 <strong>{selectedItems.length}</strong> 集，将使用「{modelLabel}」依次发起 {selectedItems.length} 次模型调用（按模型实际用量计费）。
+            已选 <strong>{selectedItems.length}</strong> 集，将使用「{modelLabel}」依次发起 {selectedItems.length} 次模型调用{overviewEnabled ? '，全部完成后再调用 1 次生成课程总览' : ''}（按模型实际用量计费）。
           </span>
         </p>
         <button
@@ -180,6 +200,7 @@ export default function CollectionImportPanel({
               selectedItems,
               createFolder,
               folderName: folderName.trim() || resolution.collection_title || '课程合集',
+              createOverview: overviewEnabled,
             })
           }
         >

@@ -13,7 +13,7 @@ from app.enums.note_enums import DownloadQuality
 from app.jobs.manager import get_job_manager
 from app.jobs.models import JobKind, JobSpec, JobStatus
 from app.models.generation_options import GenerationOptions
-from app.services import note_storage, note_upgrade
+from app.services import collection_overview, note_storage, note_upgrade
 from app.utils.logger import get_logger
 from app.utils.response import ResponseWrapper as R
 
@@ -51,6 +51,16 @@ class EnqueueBatchRequest(BaseModel):
     create_folder: bool = False
     folder_name: Optional[str] = None
     folder_id: Optional[str] = None
+    create_overview: bool = False
+    collection_title: Optional[str] = Field(default=None, max_length=200)
+
+
+class CollectionOverviewRequest(BaseModel):
+    note_ids: list[str] = Field(min_length=2, max_length=200)
+    collection_title: str = Field(default="", max_length=200)
+    provider_id: str = Field(min_length=1, max_length=100)
+    model_name: str = Field(min_length=1, max_length=200)
+    output_language: Literal["zh-CN", "source"] = "zh-CN"
 
 
 class BatchUpgradeStructuredRequest(BaseModel):
@@ -125,6 +135,8 @@ def enqueue_batch_endpoint(data: EnqueueBatchRequest):
             create_folder=data.create_folder,
             folder_name=data.folder_name,
             folder_id=data.folder_id,
+            create_overview=data.create_overview,
+            collection_title=data.collection_title,
         )
         return R.success(result)
     except ValueError as exc:
@@ -132,6 +144,23 @@ def enqueue_batch_endpoint(data: EnqueueBatchRequest):
     except Exception as exc:
         logger.exception("批量入队失败: %s", exc)
         return R.error(f"批量入队失败：{exc}", code=500)
+
+
+@router.post("/collections/overview")
+def collection_overview_endpoint(data: CollectionOverviewRequest):
+    try:
+        return R.success(collection_overview.enqueue_overview(
+            note_ids=data.note_ids,
+            collection_title=data.collection_title,
+            provider_id=data.provider_id,
+            model_name=data.model_name,
+            output_language=data.output_language,
+        ))
+    except ValueError as exc:
+        return R.error(str(exc), code=400)
+    except Exception as exc:
+        logger.exception("课程总览入队失败: %s", exc)
+        return R.error(f"课程总览入队失败：{exc}", code=500)
 
 
 @router.post("/notes/batch-upgrade-structured")

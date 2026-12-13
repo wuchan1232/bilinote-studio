@@ -15,7 +15,7 @@ export type JobStatus =
   | 'FAILED'
   | 'CANCELLED'
 
-export type JobKind = 'generate' | 'regenerate' | 'upgrade_structured' | 'batch_item'
+export type JobKind = 'generate' | 'regenerate' | 'upgrade_structured' | 'batch_item' | 'collection_overview'
 
 export interface DistillJobRecord {
   job_id: string
