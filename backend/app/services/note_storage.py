@@ -883,6 +883,6 @@ def recover_interrupted_runs():
             if task.get("status") in ("SUCCESS", "FAILED"):
                 continue
             task_id = task["id"]
-            write_status(task_id, "FAILED", "上次生成中断，请检查后重试")
+            write_status(task_id, "FAILED", "上次生成中断，可在蒸馏队列中继续")
             recovered.append(task_id)
     return recovered

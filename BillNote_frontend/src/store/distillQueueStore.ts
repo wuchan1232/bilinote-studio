@@ -4,6 +4,7 @@ import {
   cancelJob,
   clearFinishedJobs,
   listJobs,
+  resumeInterruptedJobs,
   retryJob,
   subscribeJobEvents,
   type JobConnectionState,
@@ -38,6 +39,7 @@ interface DistillQueueState {
   panelOpen: boolean
   busyJobIds: Record<string, boolean>
   clearingFinished: boolean
+  resumingInterrupted: boolean
   setNotificationMode: (mode: DistillNotificationMode) => void
   setPanelOpen: (open: boolean) => void
   togglePanel: () => void
@@ -48,6 +50,7 @@ interface DistillQueueState {
   refresh: () => Promise<void>
   cancel: (jobId: string) => Promise<void>
   retry: (jobId: string) => Promise<void>
+  resumeInterrupted: () => Promise<void>
   clearFinished: () => Promise<void>
   hasActiveJobForTask: (taskId: string) => DistillJobRecord | undefined
 }
@@ -95,6 +98,28 @@ function scheduleNoteSync(taskId?: string): void {
       void taskStore.loadTask(taskId).catch(() => undefined)
     }
   }, 180)
+}
+
+function markTaskRequeued(taskId: string) {
+  const taskStore = useTaskStore.getState()
+  const existing = taskStore.tasks.find(item => item.id === taskId)
+  if (existing) {
+    taskStore.updateTaskContent(taskId, {
+      status: 'PENDING',
+      cancelled: false,
+      last_active_status: 'PENDING',
+      started_at: undefined,
+      finished_at: undefined,
+      status_updated_at: undefined,
+      statusMessage: '',
+      pollingError: undefined,
+      submissionError: undefined,
+      lastStatusAt: undefined,
+      attemptStartedAt: Date.now(),
+      phaseStartedAt: Date.now(),
+    })
+  }
+  scheduleNoteSync(taskId)
 }
 
 function createDistillQueueStore() {
@@ -174,6 +199,7 @@ function createDistillQueueStore() {
     panelOpen: false,
     busyJobIds: {},
     clearingFinished: false,
+    resumingInterrupted: false,
 
     setNotificationMode: (mode) => {
       const normalized = normalizeNotificationMode(mode)
@@ -257,25 +283,7 @@ function createDistillQueueStore() {
           || get().recentJobs.find(item => item.job_id === jobId)?.task_id
           || get().activeJobs.find(item => item.job_id === jobId)?.task_id
         if (targetTaskId) {
-          const taskStore = useTaskStore.getState()
-          const existing = taskStore.tasks.find(item => item.id === targetTaskId)
-          if (existing) {
-            taskStore.updateTaskContent(targetTaskId, {
-              status: 'PENDING',
-              cancelled: false,
-              last_active_status: 'PENDING',
-              started_at: undefined,
-              finished_at: undefined,
-              status_updated_at: undefined,
-              statusMessage: '',
-              pollingError: undefined,
-              submissionError: undefined,
-              lastStatusAt: undefined,
-              attemptStartedAt: Date.now(),
-              phaseStartedAt: Date.now(),
-            })
-          }
-          scheduleNoteSync(targetTaskId)
+          markTaskRequeued(targetTaskId)
         }
         toast.success('已重新加入蒸馏队列')
       } catch (error) {
@@ -287,6 +295,28 @@ function createDistillQueueStore() {
           delete next[jobId]
           return { busyJobIds: next }
         })
+      }
+    },
+
+    resumeInterrupted: async () => {
+      if (get().resumingInterrupted) return
+      set({ resumingInterrupted: true })
+      try {
+        const result = await resumeInterruptedJobs()
+        result.resumed.forEach(job => markTaskRequeued(job.task_id))
+        if (result.resumed.length && !result.failed.length) {
+          toast.success(`已继续 ${result.resumed.length} 个任务`)
+        } else if (result.resumed.length) {
+          toast(`已继续 ${result.resumed.length} 个，${result.failed.length} 个需在详情中重新生成`)
+        } else if (result.failed.length) {
+          toast.error(result.failed[0].reason || '中断任务无法继续，请在详情中重新生成')
+        }
+        await get().refresh()
+      } catch (error) {
+        const msg = (error as { msg?: string; message?: string })?.msg || '继续中断任务失败'
+        toast.error(msg)
+      } finally {
+        set({ resumingInterrupted: false })
       }
     },
 

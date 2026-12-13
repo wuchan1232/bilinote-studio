@@ -194,6 +194,18 @@ def batch_upgrade_structured_endpoint(data: BatchUpgradeStructuredRequest):
                 model_name=data.model_name,
                 provider_id=data.provider_id,
                 batch_id=batch_id,
+                payload={
+                    "provider_id": data.provider_id,
+                    "model_name": data.model_name,
+                    "protocol": data.protocol,
+                    "style": data.style,
+                    "extras": data.extras,
+                    "generation_options": (
+                        data.generation_options.model_dump(mode="json")
+                        if hasattr(data.generation_options, "model_dump")
+                        else data.generation_options
+                    ),
+                },
             ),
             _make_upgrade_runner(),
         )

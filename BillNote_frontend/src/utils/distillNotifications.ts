@@ -34,6 +34,8 @@ export interface DistillJobRecord {
   updated_at: string
   error_summary: string | null
   retryable: boolean
+  /** 因应用重启中断，可直接继续 */
+  interrupted?: boolean
 }
 
 export interface DistillJobSnapshot {

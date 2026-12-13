@@ -182,6 +182,12 @@ html.dark .distill-notify-option[aria-checked="true"] {
   color: var(--muted-foreground);
 }
 
+.distill-queue-section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .distill-queue-link-btn {
   border: 0;
   background: transparent;

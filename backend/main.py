@@ -56,6 +56,15 @@ async def lifespan(app: FastAPI):
         for pending_dir in cleanup_completed_runs():
             logger.warning("临时截图清理待重试: %s", pending_dir)
 
+        # 默认只标记中断任务等待用户继续（继续会产生模型调用）；设置 BILINOTE_AUTO_RESUME_JOBS=1 时启动即自动继续。
+        from app.jobs.manager import get_job_manager
+        job_manager = get_job_manager()
+        if os.getenv("BILINOTE_AUTO_RESUME_JOBS", "").strip().lower() in ("1", "true", "yes"):
+            resumed = job_manager.resume_interrupted()
+            logger.info("已自动继续中断任务 %d 个，未能继续 %d 个", len(resumed["resumed"]), len(resumed["failed"]))
+        elif job_manager.interrupted_count():
+            logger.info("有 %d 个任务因重启中断，可在蒸馏队列中继续", job_manager.interrupted_count())
+
         # 把已配置的代理 export 到环境变量，让 huggingface_hub（whisper 模型下载）
         # 也能走代理——含转写时的按需下载（issue #417）。
         from app.services.proxy_config_manager import ProxyConfigManager
