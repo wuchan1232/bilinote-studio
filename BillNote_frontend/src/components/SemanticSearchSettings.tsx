@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import ChoiceSelect from '@/components/ChoiceSelect'
@@ -27,40 +27,61 @@ export default function SemanticSearchSettings() {
   const [form, setForm] = useState({ enabled: false, provider_id: '', model: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const statusSeqRef = useRef(0)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      statusSeqRef.current += 1
+    }
+  }, [])
 
   const apply = useCallback((next: SemanticStatus, resetForm = false) => {
+    if (!mountedRef.current) return
     setStatus(next)
     if (resetForm) setForm({ enabled: next.enabled, provider_id: next.provider_id, model: next.model })
   }, [])
 
   useEffect(() => {
-    let live = true
+    const seq = ++statusSeqRef.current
     void getSemanticStatus()
-      .then(next => { if (live) apply(next, true) })
-      .catch(() => { if (live) setError('语义检索设置读取失败，请重新打开设置后重试。') })
-    return () => { live = false }
+      .then(next => { if (mountedRef.current && seq === statusSeqRef.current) apply(next, true) })
+      .catch(() => { if (mountedRef.current && seq === statusSeqRef.current) setError('语义检索设置读取失败，请重新打开设置后重试。') })
   }, [apply])
 
   const polling = shouldPollSemanticStatus(status)
   useEffect(() => {
     if (!polling) return
-    let live = true
+    let active = true
+    let inFlight = false
     const timer = window.setInterval(() => {
-      void getSemanticStatus().then(next => { if (live) apply(next) }).catch(() => undefined)
+      if (inFlight) return
+      inFlight = true
+      const seq = ++statusSeqRef.current
+      void getSemanticStatus()
+        .then(next => { if (active && mountedRef.current && seq === statusSeqRef.current) apply(next) })
+        .catch(() => undefined)
+        .finally(() => { inFlight = false })
     }, 1500)
-    return () => { live = false; window.clearInterval(timer) }
+    return () => { active = false; window.clearInterval(timer) }
   }, [polling, apply])
 
   const run = async (action: () => Promise<SemanticStatus>, success?: string, resetForm = false) => {
+    const seq = ++statusSeqRef.current
     setBusy(true)
     setError(null)
     try {
-      apply(await action(), resetForm)
+      const next = await action()
+      if (!mountedRef.current) return
+      statusSeqRef.current = seq + 1
+      apply(next, resetForm)
       if (success) toast.success(success)
     } catch (failure) {
-      setError(errorText(failure, '操作失败，请重试。'))
+      if (mountedRef.current) setError(errorText(failure, '操作失败，请重试。'))
     } finally {
-      setBusy(false)
+      if (mountedRef.current) setBusy(false)
     }
   }
 
@@ -74,7 +95,11 @@ export default function SemanticSearchSettings() {
   const toggle = (value: string) => {
     const enabled = value === 'on'
     if (!enabled && status?.enabled) {
-      void run(() => saveSemanticSettings({ ...form, enabled: false }), '已关闭语义检索', true)
+      void run(() => saveSemanticSettings({
+        enabled: false,
+        provider_id: status.provider_id,
+        model: status.model,
+      }), '已关闭语义检索', true)
       return
     }
     setForm(current => ({ ...current, enabled, provider_id: current.provider_id || providers.find(p => p.api_key_configured)?.id || '' }))

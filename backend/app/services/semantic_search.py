@@ -323,7 +323,7 @@ class SemanticIndexer:
             self._set(status='error', message=str(error), finished_at=time.time())
         except Exception as error:  # provider SDK errors carry useful text
             logger.exception('Semantic indexing failed')
-            self._set(status='error', message=f'建立语义索引失败：{error}'[:300], finished_at=time.time())
+            self._set(status='error', message=f'建立语义索引失败：{type(error).__name__}', finished_at=time.time())
 
     def _sync(self):
         active = _active()
