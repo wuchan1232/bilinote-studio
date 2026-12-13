@@ -32,6 +32,8 @@ def load_pipeline():
         transcript: object
         audio_meta: object
         evidence: object = None
+        note_title: object = None
+        note_title_set: bool = False
 
     namespace['NoteResult'] = NoteResult
     namespace['prepend_source_link'] = lambda markdown, _: markdown
@@ -48,6 +50,7 @@ def load_pipeline():
         '_prepare_local_image_evidence',
         '_summarize_text',
         '_rate_wait_notifier',
+        '_auto_note_title',
     }
     selected = [ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0)]
     for node in tree.body:

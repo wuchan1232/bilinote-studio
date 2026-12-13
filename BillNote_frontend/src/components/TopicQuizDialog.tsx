@@ -7,6 +7,7 @@ import { fetchTopicQuiz, submitReviewQuizPractice, type TopicQuizQuestion } from
 import { DEFAULT_FOLDER_ID, useFolderStore } from '@/store/folderStore'
 import { useTaskStore } from '@/store/taskStore'
 import { useSourceNavigationStore } from '@/store/sourceNavigationStore'
+import { noteTitle } from '@/utils/noteTitle'
 
 interface Props {
   open: boolean
@@ -256,7 +257,7 @@ export default function TopicQuizDialog({
                             )
                           }}
                         />
-                        <span className="truncate">{task.audioMeta?.title || task.id}</span>
+                        <span className="truncate">{noteTitle(task, task.id)}</span>
                       </label>
                     )
                   })

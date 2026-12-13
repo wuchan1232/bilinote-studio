@@ -14,6 +14,8 @@ def create_app(lifespan) -> FastAPI:
     app.include_router(note.router, prefix="/api")
     app.include_router(note_folders.router, prefix="/api")
     app.include_router(note_library.router, prefix="/api")
+    from .routers import note_naming
+    app.include_router(note_naming.router, prefix="/api")
     from .routers import library_search
     app.include_router(library_search.router, prefix="/api")
     app.include_router(provider.router, prefix="/api")

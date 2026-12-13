@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from app.services import note_naming
+
 ROOT = Path(os.getenv("NOTE_OUTPUT_DIR", "note_results"))
 TASK_ID = re.compile(r"^[a-zA-Z0-9_-]{1,100}$")
 IMAGE_LINK = re.compile(r"(!\[[^\]]*\]\()([^\s)]+)(\))")
@@ -199,6 +201,7 @@ def _public(task):
                 task["audioMeta"] = dict(task.get("audioMeta") or {}, title=cached["title"])
         except (OSError, ValueError):
             pass
+    task.setdefault("note_title", None)
     task["resource_base"] = f"/api/notes/{task_id}/assets/"
     if isinstance(task.get("markdown"), list):
         task["markdown"] = [dict(ver, resource_base=f"/api/notes/{task_id}/assets/versions/")
@@ -396,6 +399,12 @@ def save_task(task, staging=None, import_legacy=False, recoverable=False):
             pending_version_files.append((version_path, content))
         data = dict(previous or {}, **task)
         data.pop("resource_base", None)
+        previous_name = (previous or {}).get("note_title")
+        if note_naming.is_manual(previous_name) and not note_naming.is_manual(task.get("note_title")):
+            # A name the user set is never replaced by automatic naming or imports.
+            data["note_title"] = previous_name
+        elif not data.get("note_title") or not note_naming.valid_entry(data.get("note_title")):
+            data.pop("note_title", None)
         data.update(id=task_id, markdown=versions,
                     archived_at=(previous or {}).get("archived_at"),
                     createdAt=(previous or {}).get("createdAt") or task.get("createdAt") or datetime.now(timezone.utc).isoformat())
@@ -449,9 +458,12 @@ def save_result(task_id, note, staging=None):
         markdown = [{'ver_id': uuid.uuid4().hex, 'content': markdown, 'evidence': result['evidence'],
                      'style': form.get('style') or 'tutorial', 'model_name': form.get('model_name') or '',
                      'provider_id': form.get('provider_id'), 'created_at': datetime.now(timezone.utc).isoformat()}]
-    return save_task({"id": task_id, "markdown": markdown,
-                      "transcript": result["transcript"], "audioMeta": result["audio_meta"],
-                      "status": "SUCCESS"}, staging=staging, recoverable=True)
+    payload = {"id": task_id, "markdown": markdown,
+               "transcript": result["transcript"], "audioMeta": result["audio_meta"],
+               "status": "SUCCESS"}
+    if result.get("note_title_set"):
+        payload["note_title"] = result.get("note_title")
+    return save_task(payload, staging=staging, recoverable=True)
 
 
 def _read_json(path):
@@ -702,6 +714,28 @@ def update_audio_metadata(task_id, audio_meta):
         if manifest:
             manifest["task"]["audioMeta"] = dict(manifest["task"].get("audioMeta") or {}, **audio_meta)
             _atomic_json(_note_dir(task_id) / "_meta" / "manifest.json", manifest)
+
+
+def set_note_title(task_id, value, *, replace_manual=True):
+    """Write the display name. ``value`` is a note_title entry or ``None`` (show the source title)."""
+    if not note_naming.valid_entry(value):
+        raise ValueError("笔记名称无效")
+    with LOCK:
+        manifest = _manifest(task_id)
+        if not manifest:
+            raise FileNotFoundError("笔记不存在")
+        if manifest.get("deletion_pending"):
+            raise ValueError("笔记正在删除，请刷新后重试")
+        task = manifest["task"]
+        if not replace_manual and note_naming.is_manual(task.get("note_title")):
+            return _public(task)
+        if value is None:
+            task.pop("note_title", None)
+        else:
+            task["note_title"] = dict(value)
+        manifest["updated_at"] = datetime.now(timezone.utc).isoformat()
+        _atomic_json(_note_dir(task_id) / "_meta" / "manifest.json", manifest)
+        return _public(task)
 
 
 def set_archived(task_id, archived, archived_at=None):

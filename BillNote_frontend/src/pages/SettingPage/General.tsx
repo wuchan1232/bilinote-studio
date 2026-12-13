@@ -10,6 +10,7 @@ import { isQuickEdition } from '@/utils/edition'
 import { getPlaybackCachePolicy, updatePlaybackCachePolicy, type PlaybackCachePolicy } from '@/services/system'
 import { isTauriDesktop } from '@/hooks/useQuickCapture'
 import toast from 'react-hot-toast'
+import { getNoteNamingSettings, updateNoteNamingSettings, type NoteNamingMode } from '@/services/note'
 export default function General() {
   const preferences = useInterfaceStore()
   const notificationMode = useDistillQueueStore(state => state.notificationMode)
@@ -22,6 +23,22 @@ export default function General() {
   const [playbackPolicy, setPlaybackPolicy] = useState<PlaybackCachePolicy>({ enabled: false, retention_days: 7, max_size_mb: 1024 })
   const [playbackBusy, setPlaybackBusy] = useState(false)
   const limitInput = useRef<HTMLInputElement>(null)
+  const [namingMode, setNamingMode] = useState<NoteNamingMode | null>(null)
+  useEffect(() => {
+    let live = true
+    void getNoteNamingSettings().then(data => { if (live) setNamingMode(data.mode) }).catch(() => undefined)
+    return () => { live = false }
+  }, [])
+  const saveNamingMode = async (mode: NoteNamingMode) => {
+    const previous = namingMode
+    setNamingMode(mode)
+    try {
+      setNamingMode((await updateNoteNamingSettings(mode)).mode)
+    } catch {
+      setNamingMode(previous)
+      toast.error('保存命名方式失败')
+    }
+  }
   const isDesktop = isTauriDesktop()
   useEffect(() => {
     let live = true
@@ -67,6 +84,7 @@ export default function General() {
     <h2 className="settings-section-title">工作区</h2><section className="settings-card"><div className="settings-row"><div><h2>启动页面</h2><p>下次打开应用时进入的页面</p></div><ChoiceSelect label="启动页面" value={preferences.startPage} onChange={value => preferences.update({ startPage: value as 'recent' | 'create' })} options={[{ value:'recent',label:'最近阅读' },{ value:'create',label:'新建笔记' }]} /></div>
       <div className="settings-row"><div><h2>自动恢复阅读位置</h2><p>关闭时从头打开，保留继续阅读入口</p></div><ChoiceSelect label="自动恢复阅读位置" value={preferences.restoreReadingPosition ? 'on' : 'off'} onChange={value => preferences.update({ restoreReadingPosition: value === 'on' })} options={[{ value: 'on', label: '开启' }, { value: 'off', label: '关闭' }]} /></div>
       <div className="settings-row"><div><h2>蒸馏完成提醒</h2><p>与队列头部快捷切换同步</p></div><ChoiceSelect label="蒸馏完成提醒" value={notificationMode} onChange={value => setNotificationMode(value as DistillNotificationMode)} options={[{ value: 'all_done', label: '全部完成后提醒（默认）' }, { value: 'each', label: '每完成一篇提醒' }, { value: 'off', label: '关闭提醒' }]} /></div>
+      <div className="settings-row"><div><h2>笔记命名</h2><p>新生成的笔记如何命名，手动改过的名称不受影响</p></div><ChoiceSelect label="笔记命名" disabled={namingMode === null} value={namingMode || 'ai'} onChange={value => void saveNamingMode(value as NoteNamingMode)} options={[{ value: 'ai', label: 'AI 根据内容命名（默认）' }, { value: 'clean', label: '整理后的原标题' }, { value: 'original', label: '保留原标题' }]} /></div>
       <div className="settings-row"><div><h2>笔记输出语言</h2><p>外文视频或推文的默认笔记语言</p></div><ChoiceSelect label="笔记输出语言" value={preferences.outputLanguage || 'zh-CN'} onChange={value => preferences.update({ outputLanguage: value as 'zh-CN' | 'source' })} options={[{ value: 'zh-CN', label: '默认简体中文' }, { value: 'source', label: '跟随原文' }]} /></div>
       <div className="settings-row"><div><h2>全局快捷捕获</h2><p>{isDesktop ? '后台读取剪贴板链接并提交蒸馏队列' : '仅桌面端支持全局快捷键与托盘捕获'}</p></div><div className="settings-row-group"><ChoiceSelect label="全局快捷捕获开关" disabled={!isDesktop} value={preferences.quickCaptureEnabled ? 'on' : 'off'} onChange={value => preferences.update({ quickCaptureEnabled: value === 'on' })} options={[{ value: 'off', label: '关闭' }, { value: 'on', label: '开启' }]} /><ChoiceSelect label="全局快捷键" disabled={!isDesktop || !preferences.quickCaptureEnabled} value={preferences.quickCaptureShortcut || 'Alt+Shift+B'} onChange={value => preferences.update({ quickCaptureShortcut: value })} options={[{ value: 'Alt+Shift+B', label: 'Alt+Shift+B' }, { value: 'Ctrl+Shift+B', label: 'Ctrl+Shift+B' }, { value: 'Ctrl+Alt+B', label: 'Ctrl+Alt+B' }]} /></div></div>
       <div className="settings-row"><div><h2>低码率本地视频回看缓存</h2><p>为在线视频缓存回看副本，支持悬浮播放与字幕同步</p></div><ChoiceSelect label="低码率回看缓存" disabled={playbackBusy} value={playbackPolicy.enabled ? 'on' : 'off'} onChange={value => void savePlaybackPolicy({ enabled: value === 'on' })} options={[{ value: 'off', label: '关闭（默认）' }, { value: 'on', label: '开启' }]} /></div>
