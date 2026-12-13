@@ -4,10 +4,10 @@ import { AlignLeft, BookMarked, BookOpen, Clock3, GitFork, Loader2, MessageSquar
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { formatVersionLabel } from '@/utils/versionLabel'
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTaskStore } from '@/store/taskStore'
-import { fetchReviewBank } from '@/services/note'
+import { useReviewDue } from '@/hooks/useReviewDue'
 import { hasReadableContent } from '@/utils/readingStatus'
 import { ReaderToolbarContext, useToolbarFocusGroup, useWorkspaceTopbar } from '@/layouts/WorkspaceTopbarContext'
 import '@/layouts/topbar.css'
@@ -74,7 +74,6 @@ export function MarkdownHeader({
   const [diagnosticsId, setDiagnosticsId] = useState<string | null>(null)
   const [reviewOpen, setReviewOpen] = useState(false)
   const [reviewMounted, setReviewMounted] = useState(false)
-  const [dueCount, setDueCount] = useState(0)
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null)
   const [toolbarSlot, setToolbarSlot] = useState<HTMLDivElement | null>(null)
   const expectReaderToolbar = Boolean(hasReadableBody && viewMode === 'preview')
@@ -88,15 +87,8 @@ export function MarkdownHeader({
   const runningInBackground = Boolean(task && task.status !== 'SUCCESS' && !failed && !submissionUnknown)
   const showCompactStatusPill = Boolean(effectiveHasAnyReadable && task && task.status !== 'SUCCESS')
 
-  const refreshDueCount = useCallback(() => {
-    void fetchReviewBank({ kind: 'all', status: 'due', limit: 1 })
-      .then(res => setDueCount(res.due_total ?? res.total ?? 0))
-      .catch(() => undefined)
-  }, [])
-
-  useEffect(() => {
-    refreshDueCount()
-  }, [currentTask?.id, refreshDueCount])
+  // 复习本内的变化会通过事件同步到这里和左侧栏
+  const { dueCount } = useReviewDue({ refreshKey: currentTask?.id })
 
   useEffect(() => {
     const onOpenReview = () => {
@@ -305,11 +297,7 @@ export function MarkdownHeader({
         <Suspense fallback={null}>
           <ReviewBankDialog
             open={reviewOpen}
-            onOpenChange={open => {
-              setReviewOpen(open)
-              if (!open) refreshDueCount()
-            }}
-            onStatsChanged={refreshDueCount}
+            onOpenChange={setReviewOpen}
           />
         </Suspense>
       )}
