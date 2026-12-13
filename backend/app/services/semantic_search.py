@@ -12,6 +12,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -42,6 +43,14 @@ _QUERY_CACHE: OrderedDict = OrderedDict()
 
 class SemanticSearchError(Exception):
     """A user-facing configuration or provider problem."""
+
+
+_SECRET_SNIPPET_RE = re.compile(r"(sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._-]+)", re.IGNORECASE)
+
+
+def _safe_error_message(error: Exception) -> str:
+    text = _SECRET_SNIPPET_RE.sub("[REDACTED]", str(error)).strip()
+    return (text or type(error).__name__)[:260]
 
 
 def _state_dir() -> Path:
@@ -323,7 +332,7 @@ class SemanticIndexer:
             self._set(status='error', message=str(error), finished_at=time.time())
         except Exception as error:  # provider SDK errors carry useful text
             logger.exception('Semantic indexing failed')
-            self._set(status='error', message=f'建立语义索引失败：{type(error).__name__}', finished_at=time.time())
+            self._set(status='error', message=f'建立语义索引失败：{_safe_error_message(error)}'[:300], finished_at=time.time())
 
     def _sync(self):
         active = _active()

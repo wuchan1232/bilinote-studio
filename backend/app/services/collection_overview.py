@@ -199,6 +199,14 @@ def _folder_of(note_id: str) -> str:
     return note_folders.list_folders()["assignments"].get(note_id, note_folders.DEFAULT_ID)
 
 
+_SECRET_SNIPPET_RE = re.compile(r"(sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._-]+)", re.IGNORECASE)
+
+
+def _safe_error_message(exc: Exception) -> str:
+    text = _SECRET_SNIPPET_RE.sub("[REDACTED]", str(exc)).strip()
+    return (text or type(exc).__name__)[:240]
+
+
 def find_existing_overview(source_ids: list[str]) -> str | None:
     """An overview built from exactly these notes, so regenerating adds a version instead of a copy."""
     wanted = set(source_ids)
@@ -260,7 +268,7 @@ def enqueue_overview(*, note_ids: list[str], collection_title: str, provider_id:
                                          cancellation=lambda: token.is_cancelled)
         except Exception as exc:
             if not token.is_cancelled:
-                note_storage.write_status(task_id, "FAILED", f"课程总览生成失败：{exc}"[:300])
+                note_storage.write_status(task_id, "FAILED", f"课程总览生成失败：{_safe_error_message(exc)}"[:300])
             raise
         token.raise_if_cancelled()
         updater(status=JobStatus.SAVING, progress=90, stage_message="正在保存课程总览")
@@ -351,7 +359,7 @@ def check_batch(batch_id: str) -> dict | None:
         with _LOCK:
             state = _read_state()
             if batch_id in state:
-                state[batch_id].update(status="failed", reason=str(exc)[:200])
+                state[batch_id].update(status="failed", reason=_safe_error_message(exc)[:200])
                 _write_state(state)
         return None
     with _LOCK:
