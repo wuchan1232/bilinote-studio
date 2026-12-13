@@ -31,6 +31,7 @@ import ReviewReminderSettingsRow from '@/components/ReviewReminderSettingsRow'
 import { useNavigate } from 'react-router-dom'
 
 const TopicQuizDialog = lazy(() => import('@/components/TopicQuizDialog'))
+const FlashcardSessionModal = lazy(() => import('@/components/FlashcardSessionModal'))
 
 const FILTER_TABS: readonly ReviewFilterKind[] = ['all', 'wrong_quiz', 'pit']
 
@@ -76,6 +77,8 @@ export default function ReviewBankDialog({
   }, [onStatsChanged])
   const [topicQuizOpen, setTopicQuizOpen] = useState(false)
   const [topicQuizMounted, setTopicQuizMounted] = useState(false)
+  const [cardsOpen, setCardsOpen] = useState(false)
+  const cardsTrigger = useRef<HTMLButtonElement>(null)
   const [controller] = useState(() => createReviewBankController({
     fetchReviewBank,
     submitReviewQuizPractice,
@@ -96,6 +99,7 @@ export default function ReviewBankDialog({
   const wasOpenRef = useRef(open)
   useEffect(() => {
     controller.setOpen(open)
+    if (!open) setCardsOpen(false)
     if (wasOpenRef.current && !open) notifyReviewChanged()
     wasOpenRef.current = open
   }, [controller, open])
@@ -151,6 +155,8 @@ export default function ReviewBankDialog({
                 <Layers size={12} strokeWidth={1.7} />
                 <span>专题小测</span>
               </button>
+              <button ref={cardsTrigger} type="button" className={REVIEW_ACTION_ACCENT_BTN}
+                onClick={() => setCardsOpen(true)}>开始刷卡</button>
               <div
                 className="inline-flex items-center rounded-full border border-[var(--surface-hairline)] bg-[var(--surface-input)] p-[3px] text-[11px]"
                 role="radiogroup"
@@ -449,6 +455,29 @@ export default function ReviewBankDialog({
         </div>
         <ReviewReminderSettingsRow />
       </DialogContent>
+      {open && cardsOpen && (
+        <Suspense fallback={null}>
+          <FlashcardSessionModal
+            onClose={() => {
+              setCardsOpen(false)
+              void controller.handleTopicQuizCompleted()
+              requestAnimationFrame(() => cardsTrigger.current?.focus())
+            }}
+            onOpenNote={card => {
+              setCardsOpen(false)
+              useTaskStore.getState().setCurrentTask(card.task_id)
+              useSourceNavigationStore.getState().open({
+                note_id: card.task_id, version_id: card.version_id || undefined,
+                section_id: card.section_id || undefined, section_title: card.section_title || undefined,
+                quiz_id: card.source_kind === 'wrong_quiz' ? card.section_id : undefined,
+                annotation_id: card.source_kind === 'pit' ? card.annotation_id : undefined,
+              })
+              onOpenChange(false)
+              navigate('/?view=read')
+            }}
+          />
+        </Suspense>
+      )}
       {topicQuizMounted && (
         <Suspense fallback={null}>
           <TopicQuizDialog

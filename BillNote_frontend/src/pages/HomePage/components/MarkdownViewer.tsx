@@ -917,6 +917,8 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                   {structuredNote ? (
                     <StructuredNoteReader
                       doc={structuredNote}
+                      taskId={currentTask.id}
+                      archived={Boolean(currentTask.archived_at)}
                       baseURL={baseURL}
                       resourceBase={resourceBase}
                       videoUrl={currentTask.formData?.video_url}

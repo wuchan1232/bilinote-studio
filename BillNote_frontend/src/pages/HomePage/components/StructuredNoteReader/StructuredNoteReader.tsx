@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { UserAnnotationRecord } from '@/services/note'
 import {
   buildOriginTimeUrl,
@@ -21,6 +21,9 @@ import HoverBubble, { type HoverBubbleHandle } from './HoverBubble'
 import type { QuizAnswerPayload, QuizAskPayload } from './MorphingQuizCapsule'
 import NoteSection from './NoteSection'
 import './structured-note.css'
+import type { OcclusionTarget } from '@/components/ImageOcclusionDialog'
+
+const ImageOcclusionDialog = lazy(() => import('@/components/ImageOcclusionDialog'))
 
 export interface StructuredFocusAnchor {
   sectionId?: string
@@ -30,6 +33,8 @@ export interface StructuredFocusAnchor {
 }
 
 interface Props {
+  taskId?: string
+  archived?: boolean
   doc: StructuredNoteDocument
   baseURL: string
   resourceBase?: string
@@ -79,6 +84,8 @@ function partitionCheckedBySection(flat: Record<string, boolean>): Record<string
 }
 
 function StructuredNoteReader({
+  taskId,
+  archived,
   doc,
   baseURL,
   resourceBase,
@@ -101,6 +108,10 @@ function StructuredNoteReader({
   const effectiveVideoId = doc.video_id || videoId
   const effectiveSourceUrl = doc.source_url || videoUrl
   const instanceId = useId()
+  const [occlusionTarget, setOcclusionTarget] = useState<OcclusionTarget | null>(null)
+  const openOcclusion = useCallback((payload: Omit<OcclusionTarget, 'taskId'>) => {
+    if (taskId && !archived) setOcclusionTarget({ ...payload, taskId })
+  }, [taskId, archived])
 
   const [activeAnnoKey, setActiveAnnoKey] = useState<string | null>(null)
   const [expandedQuizId, setExpandedQuizId] = useState<string | null>(null)
@@ -490,6 +501,7 @@ function StructuredNoteReader({
             return (
               <NoteSection
                 key={sectionId}
+                onCreateImageOcclusion={taskId && !archived ? openOcclusion : undefined}
                 section={section}
                 sectionIndex={sIdx}
                 sectionId={sectionId}
@@ -560,6 +572,11 @@ function StructuredNoteReader({
           )}
         </div>
 
+        {occlusionTarget && occlusionTarget.taskId === taskId && !archived && (
+          <Suspense fallback={null}>
+            <ImageOcclusionDialog target={occlusionTarget} onClose={() => setOcclusionTarget(null)} />
+          </Suspense>
+        )}
         <HoverBubble ref={hoverBubbleRef} stageRef={stageRef} />
 
         <AnnotationPopover

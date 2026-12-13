@@ -14,6 +14,7 @@ import {
 } from '@/types/structuredNote'
 import { AnnotationGlyph, UserNoteGlyph } from './AnnotationIcons'
 import { appendStudioToken } from '@/utils/studioAuth'
+import { localFlashcardPath } from '@/utils/imageOcclusion'
 import { KIND_LABELS } from './AnnotationPopover'
 import BlockInlineEditor, { type InlineEditTarget } from './BlockInlineEditor'
 import MorphingQuizCapsule, { type QuizAnswerPayload, type QuizAskPayload } from './MorphingQuizCapsule'
@@ -32,7 +33,11 @@ function resolveImageSrc(src: string, baseURL: string, resourceBase?: string): s
   } else if (src.startsWith('/')) {
     resolved = baseURL + src
   }
-  return appendStudioToken(resolved)
+  const api = String(import.meta.env.VITE_API_BASE_URL || '')
+  const origin = api.startsWith('/') ? window.location.origin : api || window.location.origin
+  const path = localFlashcardPath(resolved, origin)
+  if (!path) return resolved
+  return appendStudioToken(new URL(path, origin).toString())
 }
 
 function renderUnitAwareText(text: string, allowUnitNoWrap: boolean) {
@@ -71,6 +76,9 @@ function ReadingBlockPickIcon() {
 }
 
 export interface NoteSectionProps {
+  onCreateImageOcclusion?: (payload: {
+    sectionId: string; sectionTitle: string; imageUrl: string; resolvedImageUrl: string; caption?: string
+  }) => void
   section: StructuredSection
   sectionIndex: number
   sectionId: string
@@ -111,6 +119,7 @@ export interface NoteSectionProps {
 }
 
 function NoteSection({
+  onCreateImageOcclusion,
   section,
   sectionIndex,
   sectionId,
@@ -396,11 +405,21 @@ function NoteSection({
     } else if (block.type === 'screenshot') {
       if (!block.image_url) return null
       const resolvedSrc = resolveImageSrc(block.image_url, baseURL, resourceBase)
+      const imageUrl = localFlashcardPath(resolvedSrc, baseURL || window.location.origin)
       const caption = block.caption || `视频截图 ${block.label || ''}`.trim()
       noteText = `![${caption}](${block.image_url})`
       node = (
         <figure className="note-screenshot-figure">
           <NoteImage src={resolvedSrc} alt={caption} />
+          {imageUrl && onCreateImageOcclusion && (
+            <button type="button" className="screenshot-occlusion-btn"
+              onClick={e => {
+                e.stopPropagation()
+                onCreateImageOcclusion({ sectionId, sectionTitle: section.title, imageUrl, resolvedImageUrl: resolvedSrc, caption })
+              }}>
+              制作遮挡卡
+            </button>
+          )}
           {caption && <figcaption className="note-screenshot-caption">{caption}</figcaption>}
         </figure>
       )

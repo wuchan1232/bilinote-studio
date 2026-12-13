@@ -36,7 +36,13 @@ def backend(args, work):
     from PyInstaller.__main__ import run as freeze
     entry = work / "portable_entry.py"
     bootstrap = "installed_runtime" if getattr(args, "installer", False) else "portable_runtime"
-    entry.write_text(f"from {bootstrap} import configure\nconfigure({args.edition!r})\n"
+    entry.write_text("import sys\nfrom contextlib import redirect_stdout\n"
+                     "if __name__ == '__main__' and '--mcp' in sys.argv:\n"
+                     "    with redirect_stdout(sys.stderr):\n"
+                     f"        from {bootstrap} import configure\n        configure({args.edition!r})\n"
+                     "        from app.mcp_server import main as mcp_main\n"
+                     "    raise SystemExit(mcp_main())\n"
+                     f"from {bootstrap} import configure\nconfigure({args.edition!r})\n"
                      "import main\nimport uvicorn\nimport os\n"
                      "if __name__ == '__main__':\n"
                      "    uvicorn.run(main.app, host='127.0.0.1', port=int(os.environ['BACKEND_PORT']))\n", encoding="utf-8")
@@ -59,6 +65,13 @@ def backend(args, work):
         "app.core.studio_auth",
         "app.routers.extension",
         "app.services.extension_pairing",
+        "app.services.fsrs",
+        "app.mcp_server",
+        "app.services.mcp_config",
+        "app.routers.mcp_settings",
+        "app.services.mobile_companion",
+        "app.services.mobile_companion_server",
+        "app.routers.mobile_companion",
         "app.utils.dynamic_frames",
         "app.utils.video_reader",
         "app.domains.ingestion.collection",
@@ -179,6 +192,8 @@ def package(args, work):
         raise ValueError("Package directory already exists; use a fresh output to preserve prior artifacts")
     shutil.copytree(work / "backend-dist/BiliNoteBackend", destination)
     shutil.copy2(work / "BiliNoteStudio.exe", destination / "BiliNoteStudio.exe")
+    if (work / "frontend" / "mobile.html").is_file():
+        shutil.copytree(work / "frontend", destination / "mobile_dist")
     (destination / "bin").mkdir()
     for binary in ("ffmpeg.exe", "ffprobe.exe"):
         shutil.copy2(args.ffmpeg / "bin" / binary, destination / "bin" / binary)

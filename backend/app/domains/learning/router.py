@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, StrictStr
 
 from app.utils.response import ResponseWrapper as R
 
@@ -217,6 +217,78 @@ def get_topic_quiz(data: TopicQuizRequest):
         return R.error(str(exc), code=404)
     except ValueError as exc:
         return R.error(str(exc), code=400)
+
+
+class FlashcardContent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    card_type: Optional[StrictStr] = None
+    section_id: Optional[StrictStr] = None
+    section_title: Optional[StrictStr] = None
+    front: Optional[StrictStr] = None
+    back: Optional[StrictStr] = None
+    image_url: Optional[StrictStr] = None
+    occlusions: Optional[list[dict]] = None
+    timestamp: Optional[StrictInt | float] = None
+    timestamp_label: Optional[StrictStr] = None
+
+
+class FlashcardRating(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    task_id: StrictStr
+    source_kind: StrictStr
+    rating: Optional[StrictInt] = None
+    section_id: StrictStr = ""
+    annotation_id: StrictStr = ""
+    card_id: StrictStr = ""
+    selected_key: Optional[StrictStr] = None
+    mastered: Optional[StrictBool] = None
+
+
+def _flash_response(func, *args, **kwargs):
+    try:
+        return R.success(func(*args, **kwargs))
+    except FileNotFoundError as exc:
+        return R.error(str(exc), code=404)
+    except ValueError as exc:
+        return R.error(str(exc), code=400)
+
+
+@router.get("/learning/flashcards/deck")
+def get_flashcard_deck(status: str = "due", source: str = "all", task_id: Optional[str] = None,
+                       limit: int = 100, include_archived: bool = False):
+    from app.services import learning_state as learning
+    return _flash_response(learning.query_flashcard_deck, status=status, source=source,
+                           task_id=task_id, limit=limit, include_archived=include_archived)
+
+
+@router.post("/learning/flashcards/rate")
+def submit_flashcard_rating(data: FlashcardRating):
+    from app.services import learning_state as learning
+    return _flash_response(learning.rate_flashcard, **data.model_dump())
+
+
+@router.get("/learning/notes/{task_id}/flashcards")
+def get_flashcards(task_id: str):
+    from app.services import learning_state as learning
+    return _flash_response(lambda: {"items": learning.list_note_flashcards(task_id)})
+
+
+@router.post("/learning/notes/{task_id}/flashcards")
+def add_flashcard(task_id: str, data: FlashcardContent):
+    from app.services import learning_state as learning
+    return _flash_response(learning.create_flashcard, task_id, data.model_dump(exclude_unset=True))
+
+
+@router.put("/learning/notes/{task_id}/flashcards/{card_id}")
+def edit_flashcard(task_id: str, card_id: str, data: FlashcardContent):
+    from app.services import learning_state as learning
+    return _flash_response(learning.update_flashcard, task_id, card_id, data.model_dump(exclude_unset=True))
+
+
+@router.delete("/learning/notes/{task_id}/flashcards/{card_id}")
+def remove_flashcard(task_id: str, card_id: str):
+    from app.services import learning_state as learning
+    return _flash_response(learning.delete_flashcard, task_id, card_id)
 
 
 @router.get("/learning/notes/{task_id}/related")

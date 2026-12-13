@@ -6,6 +6,8 @@
 
 ## 已停止历史预览
 
+- **`127.0.0.1:39485` + `127.0.0.1:39491`**（`v0.9.0` 隔离端到端验收后端与独立手机伴侣监听服务，临时数据目录自动清理，启用 `BILINOTE_INSTALLER=1`、随机 `STUDIO_IPC_TOKEN` 与 `BILINOTE_CORS_MODE=desktop`）：完成图像遮挡制卡、FSRS v5 评分调度、本地标准输入输出 MCP 服务 5 工具协议与默认禁入队校验、以及独立手机伴侣端口 `mobile.html` 静态壳/白名单字段投影/敏感路由 403/令牌热轮换与关闭释口全链路验证后，已于 2026-12-13 精确停止并确认 `39485` 与 `39491` 端口监听归零，不再可访问。
+
 - **`127.0.0.1:39484`**（`v0.8.0` 隔离端到端验收后端，临时数据目录 `tempfile` 自动清理，启用 `BILINOTE_INSTALLER=1`、随机 `STUDIO_IPC_TOKEN` 与 `BILINOTE_CORS_MODE=desktop`）：完成结构化笔记编辑/单槽位覆写/409 乐观锁/全文检索命中/AI 原版恢复及浏览器扩展动态热生效 CORS、最小接口白名单、URL 查重与令牌轮换全链路实测后，已于 2026-12-13 精确停止并确认 `39484` 端口监听归零且临时目录已清理，不再可访问。
 
 - **`127.0.0.1:21494/`**（`task-154`，PID `39364`，隔离前端，直连 `http://127.0.0.1:19494/api`，`VITE_APP_VERSION=0.6.2`、`VITE_BILINOTE_EDITION=full`、`VITE_BILINOTE_DISTRIBUTION=installer`）与 **`127.0.0.1:19494`**（`task-179`，PID `38416`，隔离后端，临时数据目录 `.BiliNote-dev\fe-perf-preview`）：两阶段前端工程化优化、5 项 UI/交互修复与 `dot` 3 轮交叉审查签收（`bilinote-studio-dot-review-20261208072912-ee3d`）完成后，已于 2026-12-08 核实无在途任务并按任务 ID 精确停止，确认 `19494`/`21494` 端口释放且临时目录 `.BiliNote-dev\fe-perf-preview` 已清理，不再可访问。

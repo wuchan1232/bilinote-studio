@@ -11,6 +11,8 @@ import { getPlaybackCachePolicy, updatePlaybackCachePolicy, type PlaybackCachePo
 import { isTauriDesktop } from '@/hooks/useQuickCapture'
 import SemanticSearchSettings from '@/components/SemanticSearchSettings'
 import ExtensionPairingSettings from '@/components/ExtensionPairingSettings'
+import McpSettings from '@/components/McpSettings'
+import MobileCompanionSettings from '@/components/MobileCompanionSettings'
 import toast from 'react-hot-toast'
 import { getNoteNamingSettings, updateNoteNamingSettings, type NoteNamingMode } from '@/services/note'
 export default function General() {
@@ -99,6 +101,8 @@ export default function General() {
       </section>
     <h2 className="settings-section-title">知识检索</h2><section className="settings-card"><SemanticSearchSettings /></section>
     <h2 className="settings-section-title">浏览器扩展</h2><section className="settings-card"><ExtensionPairingSettings /></section>
+    <h2 className="settings-section-title">MCP 笔记库接入</h2><section className="settings-card"><McpSettings /></section>
+    <h2 className="settings-section-title">手机伴侣</h2><section className="settings-card"><MobileCompanionSettings /></section>
     <OrganizerRetentionDialog preview={preview} busy={retentionBusy} error={retentionError} onCancel={() => { setPreview(null); setRetentionError(null); if (savedLimit !== null) setLimit(String(savedLimit)) }} onConfirm={() => void saveLimit(true)} />
   </article>
 }
