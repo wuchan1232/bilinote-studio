@@ -14,8 +14,12 @@ def create_app(lifespan) -> FastAPI:
     app.include_router(note.router, prefix="/api")
     app.include_router(note_folders.router, prefix="/api")
     app.include_router(note_library.router, prefix="/api")
+    from .routers import note_naming
+    app.include_router(note_naming.router, prefix="/api")
     from .routers import library_search
     app.include_router(library_search.router, prefix="/api")
+    from .routers import semantic_search
+    app.include_router(semantic_search.router, prefix="/api")
     app.include_router(provider.router, prefix="/api")
     app.include_router(model.router,prefix="/api")
     app.include_router(config.router,  prefix="/api")
@@ -34,6 +38,8 @@ def create_app(lifespan) -> FastAPI:
     app.include_router(media_router, prefix="/api")
     from .routers import system_maintenance
     app.include_router(system_maintenance.router, prefix="/api")
+    from .routers import integrations
+    app.include_router(integrations.router, prefix="/api")
     if not is_quick():
         from .routers import organizer
         app.include_router(organizer.router, prefix="/api")

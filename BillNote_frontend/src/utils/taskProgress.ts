@@ -24,7 +24,8 @@ export function generationPhase(task: Pick<Task, 'status' | 'last_active_status'
   return (status && phases[status]) || { index: -1, title: '正在同步生成进度', detail: '正在向后台读取当前处理阶段。' }
 }
 
-export function generationTitle(task?: Pick<Task, 'audioMeta' | 'formData'>) {
+export function generationTitle(task?: Pick<Task, 'audioMeta' | 'formData' | 'note_title'>) {
+  if (task?.note_title?.text?.trim()) return task.note_title.text
   if (task?.audioMeta?.title?.trim()) return task.audioMeta.title
   if (task?.formData?.platform === 'local') {
     const filename = task.formData.video_url?.split(/[\\/]/).pop()
@@ -53,6 +54,7 @@ export function mergeTaskSnapshot(local: Task | undefined, remote: Task): Task {
     ...local, ...remote,
     cancelled: terminal ? Boolean(remote.cancelled ?? (local.status === remote.status ? local.cancelled : false)) : false,
     audioMeta: { ...local.audioMeta, ...remote.audioMeta, title: remote.audioMeta?.title || local.audioMeta?.title || '' },
+    note_title: 'note_title' in remote ? remote.note_title : local.note_title,
     statusMessage: remote.statusMessage || (terminal && local.status === remote.status ? local.statusMessage : undefined),
     last_active_status: remote.last_active_status || (isKnownActivePhase(remote.status) ? remote.status : local.last_active_status || (isKnownActivePhase(local.status) ? local.status : undefined)),
     started_at: remote.started_at || local.started_at,

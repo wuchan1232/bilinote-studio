@@ -19,9 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 def load_pipeline():
     namespace = {'Path': Path, 'json': json, 'math': math, 'asdict': asdict,
                  'uuid': uuid, 'logger': Mock(spec=logging.Logger)}
-    # These models/enums only import the standard library and have no app startup.
+    # These models/enums/helpers only import the standard library and have no app startup.
     for relative in ('app/models/audio_model.py', 'app/models/transcriber_model.py',
-                     'app/enmus/task_status_enums.py', 'app/enmus/note_enums.py'):
+                     'app/enmus/task_status_enums.py', 'app/enmus/note_enums.py',
+                     'app/transcriber/hints.py'):
         file = ROOT / relative
         exec(compile(file.read_text(encoding='utf-8-sig'), str(file), 'exec'), namespace)
 
@@ -31,6 +32,8 @@ def load_pipeline():
         transcript: object
         audio_meta: object
         evidence: object = None
+        note_title: object = None
+        note_title_set: bool = False
 
     namespace['NoteResult'] = NoteResult
     namespace['prepend_source_link'] = lambda markdown, _: markdown
@@ -46,6 +49,8 @@ def load_pipeline():
         '_prepare_video_evidence',
         '_prepare_local_image_evidence',
         '_summarize_text',
+        '_rate_wait_notifier',
+        '_auto_note_title',
     }
     selected = [ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0)]
     for node in tree.body:
@@ -141,6 +146,16 @@ class PipelineRegressionTests(unittest.TestCase):
         with self.assertRaises(Cancelled):
             self.generate()
         self.generator._save_metadata.assert_not_called()
+
+    def test_video_title_is_a_transcription_hint_only_while_transcribing(self):
+        seen = []
+        def transcribe(**kwargs):
+            seen.append(PIPELINE['current_hints']().title)
+            return self.transcript
+        self.generator.transcriber.transcript.side_effect = transcribe
+        self.assertIsNotNone(self.generate())
+        self.assertEqual(seen, ['测试'])
+        self.assertIsNone(PIPELINE['current_hints']().title)
 
     def generate(self, **kwargs):
         return self.generator.generate(str(self.video), 'local', task_id='test', output_path=str(self.root / 'run'), **kwargs)

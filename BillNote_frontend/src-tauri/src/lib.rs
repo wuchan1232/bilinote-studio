@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use serde::Serialize;
+mod app_updater;
 mod desktop;
 mod edition;
 #[cfg(target_os = "windows")]
@@ -55,7 +56,8 @@ pub fn run() {
             env::set_var(key, path);
         }
     }
-    let builder = tauri::Builder::default();
+    let updater_enabled = app_updater::is_configured(context.config());
+    let builder = tauri::Builder::default().manage(app_updater::AppUpdaterState::new(updater_enabled));
     // Register first: duplicate launches exit before tray setup or backend spawn.
     // The plugin uses the bundle identifier, so .preview stays independent.
     #[cfg(desktop)]
@@ -75,6 +77,12 @@ pub fn run() {
             eprintln!("BiliNote Studio 启动互斥失败，已取消本次启动: {error}");
             return;
         }
+    };
+    // Only builds packaged with a signing public key get the updater; see docs/studio/AUTO_UPDATE.md.
+    let builder = if updater_enabled {
+        builder.plugin(tauri_plugin_updater::Builder::new().build())
+    } else {
+        builder
     };
     let app = builder
         .plugin(tauri_plugin_shell::init())
@@ -152,6 +160,9 @@ pub fn run() {
             test_ffmpeg_access,
             get_install_path_diagnostics,
             restart_backend_sidecar,
+            app_updater::app_updater_configured,
+            app_updater::check_app_update,
+            app_updater::install_app_update,
             desktop::open_note_folder,
             desktop::hide_to_tray,
             desktop::read_clipboard_text,

@@ -15,7 +15,7 @@ export type JobStatus =
   | 'FAILED'
   | 'CANCELLED'
 
-export type JobKind = 'generate' | 'regenerate' | 'upgrade_structured' | 'batch_item'
+export type JobKind = 'generate' | 'regenerate' | 'upgrade_structured' | 'batch_item' | 'collection_overview'
 
 export interface DistillJobRecord {
   job_id: string
@@ -34,6 +34,8 @@ export interface DistillJobRecord {
   updated_at: string
   error_summary: string | null
   retryable: boolean
+  /** 因应用重启中断，可直接继续 */
+  interrupted?: boolean
 }
 
 export interface DistillJobSnapshot {
@@ -228,7 +230,7 @@ function applyTerminalJob(
   remainingActiveCount: number,
   notifications: DistillNotificationItem[],
 ): NotificationTrackerState {
-  let next: NotificationTrackerState = {
+  const next: NotificationTrackerState = {
     ...state,
     trackedActiveIds: { ...state.trackedActiveIds },
   }

@@ -22,6 +22,15 @@ class IncompleteOutputError(ValueError):
     """A length-limited response is never a usable partial note."""
 
 
+def report_stage_progress(fraction, message=None, *, force=False):
+    """任务队列里的阶段内进度（第 x/N 段）。只是显示用，导入或上报失败都忽略。"""
+    try:
+        from app.jobs.progress import report_stage_progress as report
+    except Exception:
+        return False
+    return report(fraction, message, force=force)
+
+
 class UniversalGPT(GPT):
     def __init__(self, client, model: str, temperature: float = 0.7, backend_identity: str = ""):
         self.client = client
@@ -46,6 +55,10 @@ class UniversalGPT(GPT):
         self._max_http_attempts = 64
         self._generation_recorder = None
         self._generation_options = None
+        # Set by GPTFactory for metered endpoints (Groq); None leaves calls unthrottled.
+        self.rate_limiter = None
+        # Optional callable(seconds, reason) so the job can show why it is waiting.
+        self.rate_limit_notifier = None
 
     def configure_generation(self, options=None, recorder=None):
         # Imported lazily to preserve offline legacy clients that only build prompts.
@@ -188,6 +201,31 @@ class UniversalGPT(GPT):
         import json
         return len(json.dumps(messages, ensure_ascii=False).encode("utf-8"))
 
+    def _output_token_reserve(self) -> int:
+        limiter = getattr(self, 'rate_limiter', None)
+        budget = limiter.policy.max_request_tokens if limiter else None
+        options = getattr(self, '_generation_options', None)
+        requested = options.max_output_tokens if options and options.max_output_tokens else 2000
+        return min(requested, budget // 3) if budget else requested
+
+    def _request_token_budget(self) -> int | None:
+        """Largest prompt a single request may carry under a per-minute token cap."""
+        limiter = getattr(self, 'rate_limiter', None)
+        budget = limiter.policy.max_request_tokens if limiter else None
+        return budget - self._output_token_reserve() if budget else None
+
+    def _request_size(self, messages: list) -> int:
+        """Byte size for chunk planning; over-budget token counts read as too large.
+
+        Groq's free plan rejects any request above one minute of tokens, so the
+        transcript is split by estimated tokens there, not only by characters.
+        """
+        size = self._estimate_messages_bytes(messages)
+        budget = self._request_token_budget()
+        if budget and self.rate_limiter.estimate_message_tokens(messages) > budget:
+            return max(size, self.max_request_bytes + 1)
+        return size
+
     def _build_merge_messages(self, partials: list) -> list:
         merge_text = MERGE_PROMPT + "\n\n" + "\n\n---\n\n".join(partials)
         # 合并阶段没有图片，直接用 string content 兼容非多模态模型（issue #282）
@@ -239,6 +277,10 @@ class UniversalGPT(GPT):
                 for seg in source.segment
             ],
         }
+        token_budget = self._request_token_budget()
+        if token_budget:
+            # Only rate-limited runs carry this, so other checkpoints stay valid.
+            payload["request_token_budget"] = token_budget
         raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
@@ -381,13 +423,28 @@ class UniversalGPT(GPT):
                 return self._create_once(messages, reason='temperature_fallback', omit_temperature=True)
             raise
 
+    def _rate_limited_create(self, messages: list):
+        limiter = getattr(self, 'rate_limiter', None)
+        if limiter is None:
+            return self._do_create(messages)
+        tokens = limiter.estimate_message_tokens(messages) + self._output_token_reserve()
+        try:
+            return limiter.call(lambda: self._do_create(messages), tokens=tokens,
+                                cancel_check=getattr(self, 'generation_cancel_check', None),
+                                notify=getattr(self, 'rate_limit_notifier', None))
+        except Exception as exc:
+            if getattr(exc, 'rate_limit_exhausted', False):
+                # Completed chunks are checkpointed; a later retry resumes from them.
+                raise ValueError(str(exc)) from exc
+            raise
+
     def _chat_completion_create(self, messages: list):
         self._logical_request_count = getattr(self, '_logical_request_count', 0) + 1
         last_exc = None
         for attempt in range(self._max_retry_attempts):
             self._retry_index = attempt
             try:
-                response = self._do_create(messages)
+                response = self._rate_limited_create(messages)
                 # Only numeric billing metadata; never log prompts, URLs or credentials.
                 print('[universal_gpt] usage=' + json.dumps(self._usage_metrics(response)))
                 return response
@@ -468,7 +525,7 @@ class UniversalGPT(GPT):
         merge_chunker = RequestChunker(
             lambda *_args, **_kwargs: [],
             self.max_request_bytes,
-            self._estimate_messages_bytes
+            self._request_size
         )
 
         current_partials = list(partials)
@@ -556,7 +613,7 @@ class UniversalGPT(GPT):
                 raise IncompleteOutputError(f'{exc} 已达到有界细分上限，未保存被截断正文。') from exc
             total_chars = sum(len(segment.text) for segment in chunk.segments)
             if total_chars > 1:
-                smaller = RequestChunker(message_builder, self.max_request_bytes, self._estimate_messages_bytes,
+                smaller = RequestChunker(message_builder, self.max_request_bytes, self._request_size,
                     max(1, min(getattr(self, 'max_chunk_text_chars', 8000) // (2 ** (depth + 1)), total_chars // 2)),
                     max(1, getattr(self, 'max_chunk_seconds', 600) // (2 ** (depth + 1))))
                 subchunks = smaller.chunk(chunk.segments, chunk.image_urls,
@@ -739,7 +796,7 @@ class UniversalGPT(GPT):
         serialized = json.dumps(cards, ensure_ascii=False)
         if len(serialized) > max_chars and len(cards) > 1:
             card_texts = [json.dumps([c], ensure_ascii=False) for c in cards]
-            chunker = RequestChunker(lambda *_a, **_k: [], self.max_request_bytes, self._estimate_messages_bytes)
+            chunker = RequestChunker(lambda *_a, **_k: [], self.max_request_bytes, self._request_size)
             def batch_msg(items, *_a, **_k):
                 return [{"role": "user", "content": batch_prompt + "\n\n" + "\n".join(items)}]
             try:
@@ -814,7 +871,7 @@ class UniversalGPT(GPT):
         def build_messages(texts, *_args, **_kwargs):
             return [{"role": "user", "content": merge_inst + "\n\n" + "\n\n---\n\n".join(texts)}]
 
-        merge_chunker = RequestChunker(lambda *_a, **_k: [], self.max_request_bytes, self._estimate_messages_bytes)
+        merge_chunker = RequestChunker(lambda *_a, **_k: [], self.max_request_bytes, self._request_size)
         current_texts = [json.dumps(doc, ensure_ascii=False) for doc in docs]
         rounds = 0
         while len(current_texts) > 1:
@@ -883,7 +940,7 @@ class UniversalGPT(GPT):
             return self.create_messages(segments, video_img_urls=image_urls, **kwargs)
 
         chunker = RequestChunker(
-            base_builder, self.max_request_bytes, self._estimate_messages_bytes,
+            base_builder, self.max_request_bytes, self._request_size,
             getattr(self, 'max_chunk_text_chars', 8000), getattr(self, 'max_chunk_seconds', 600)
         )
         chunks = chunker.chunk(
@@ -943,6 +1000,9 @@ class UniversalGPT(GPT):
 
         for chunk_index, chunk in enumerate(chunks[len(partials):], len(partials)):
             self._chunk_index = chunk_index
+            if len(chunks) > 1:
+                report_stage_progress(chunk_index / len(chunks), f"正在生成第 {chunk_index + 1}/{len(chunks)} 段",
+                                      force=True)
             def save_progress():
                 if checkpoint_key and source_signature:
                     self._save_checkpoint(checkpoint_key, source_signature, partials, 'summarize', chunk_progress)
@@ -967,6 +1027,7 @@ class UniversalGPT(GPT):
                 self._clear_checkpoint(checkpoint_key)
             return json.dumps(doc, ensure_ascii=False)
 
+        report_stage_progress(1.0, f"正在合并 {len(partials)} 段", force=True)
         if is_knowledge_multi:
             result = self._consolidate_knowledge_cards(partials, chunks, source, checkpoint_key, source_signature)
         else:
@@ -989,7 +1050,7 @@ class UniversalGPT(GPT):
         def message_builder(segments, image_urls, **kwargs):
             return self.create_messages(segments, video_img_urls=image_urls, **kwargs)
 
-        chunker = RequestChunker(message_builder, self.max_request_bytes, self._estimate_messages_bytes,
+        chunker = RequestChunker(message_builder, self.max_request_bytes, self._request_size,
             getattr(self, 'max_chunk_text_chars', 8000), getattr(self, 'max_chunk_seconds', 600))
 
         chunks = chunker.chunk(
@@ -1031,6 +1092,9 @@ class UniversalGPT(GPT):
 
         for chunk_index, chunk in enumerate(chunks[len(partials):], len(partials)):
             self._chunk_index = chunk_index
+            if len(chunks) > 1:
+                report_stage_progress(chunk_index / len(chunks), f"正在生成第 {chunk_index + 1}/{len(chunks)} 段",
+                                      force=True)
             def save_progress():
                 if checkpoint_key and source_signature:
                     self._save_checkpoint(checkpoint_key, source_signature, partials, 'summarize', chunk_progress)
@@ -1051,6 +1115,7 @@ class UniversalGPT(GPT):
             if checkpoint_key:
                 self._clear_checkpoint(checkpoint_key)
             return partials[0]
+        report_stage_progress(1.0, f"正在合并 {len(partials)} 段", force=True)
         merged = self._merge_partials(partials, checkpoint_key, source_signature)
         if checkpoint_key:
             self._clear_checkpoint(checkpoint_key)

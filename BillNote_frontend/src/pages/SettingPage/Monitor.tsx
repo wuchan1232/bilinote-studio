@@ -2,6 +2,7 @@ import { RefreshCw, Loader2 } from 'lucide-react'
 import { useState, useEffect, useCallback } from 'react'
 import { getDeployStatus, DeployStatus } from '@/services/system'
 import { hasLocalWhisper, quickTranscriberTypes } from '@/utils/edition'
+import FfmpegInstallPanel from '@/components/FfmpegInstallPanel'
 
 export default function Monitor() {
   const [status, setStatus] = useState<DeployStatus | null>(null)
@@ -46,7 +47,8 @@ export default function Monitor() {
       <h2 className="settings-section-title">转写与视频处理</h2>
       <section className="settings-card">
         <div className="settings-row"><div><h2>转写引擎</h2><p>当前引擎：{engine || '未配置'}{isLocal && ` · 模型大小：${status.whisper.model_size}`}</p>{isLocal && <p>{status.whisper.downloaded ? '本地模型已就绪。' : '未下载，首次转写会触发下载。'}</p>}</div><span className={`runtime-state runtime-state--${!hasEngine ? 'warning' : isLocal ? status.whisper.downloaded ? 'ok' : 'warning' : 'info'}`}>{!hasEngine ? '未配置' : isLocal ? status.whisper.downloaded ? '已下载' : '未下载' : '在线引擎 · 未检测连接'}</span></div>
-        <div className="settings-row"><div><h2>FFmpeg</h2><p>{status.ffmpeg.available ? '已安装，可用于视频和音频处理。' : '未安装，请安装 FFmpeg 并添加到系统 PATH。'}</p></div><span className={`runtime-state runtime-state--${status.ffmpeg.available ? 'ok' : 'error'}`}>{status.ffmpeg.available ? '可用' : '不可用'}</span></div>
+        <div className="settings-row"><div><h2>FFmpeg</h2><p>{status.ffmpeg.available ? '已安装，可用于视频和音频处理。' : '未安装，下载视频和截图需要它。'}</p></div><span className={`runtime-state runtime-state--${status.ffmpeg.available ? 'ok' : 'error'}`}>{status.ffmpeg.available ? '可用' : '不可用'}</span></div>
+        {!status.ffmpeg.available && !status.simulated && <FfmpegInstallPanel onInstalled={fetchStatus} />}
       </section>
     </>}
   </article>

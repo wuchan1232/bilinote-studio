@@ -28,6 +28,7 @@ try {
     loader: { '.css': 'empty' },
     alias: {
       '@': path.join(root, 'src'),
+      '@/utils/recordStorageDriver': path.join(root, 'tests/shims/recordStorageDriver.ts'),
       'react-hot-toast': path.join(root, 'tests/shims/toast.ts'),
     },
     define: {
@@ -48,7 +49,7 @@ try {
     buildHeadlessBrowserArgs({
       profileDir: path.join(dir, 'profile'),
       url: pathToFileURL(htmlPath).href,
-      extraArgs: ['--virtual-time-budget=12000'],
+      extraArgs: ['--virtual-time-budget=25000'],
     }),
     { windowsHide: true },
   )

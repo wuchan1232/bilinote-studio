@@ -2,7 +2,7 @@ import { useTaskStore } from '@/store/taskStore'
 import { useFolderStore, ALL_FOLDER_ID, DEFAULT_FOLDER_ID } from '@/store/folderStore'
 import { useLibraryStore, defaultLibraryEntry } from '@/store/libraryStore'
 import { cn } from '@/lib/utils.ts'
-import { Archive, CheckSquare, FolderInput, FolderOpen, RotateCcw, Sparkles, Square, Trash2, Star, Pin, Pencil, X, Download, Info } from 'lucide-react'
+import { Archive, CheckSquare, FolderInput, FolderOpen, RotateCcw, Sparkles, Square, Trash2, Star, Pin, Pencil, X, Download, Info, Type } from 'lucide-react'
 import { AnimatedFilterSlidersIcon } from '@/components/AnimatedRailIcons'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { Button } from '@/components/ui/button.tsx'
@@ -19,16 +19,21 @@ import { batchUpgradeStructured } from '@/services/note'
 import { useModelStore } from '@/store/modelStore'
 import { usePurposeModelStore } from '@/store/purposeModelStore'
 import { modelDisplayName } from '@/utils/modelDisplay'
+import { defaultOverviewTitle, overviewSelectionProblem, overviewSourceNotes } from '@/utils/collectionOverview'
+import { BookOpenCheck } from 'lucide-react'
 import NoteActionsPopover from './NoteActionsPopover'
 import LibrarySearch from './LibrarySearch'
 import { useLibrarySearchStore } from '@/store/librarySearchStore'
 import { useDistillQueueStore } from '@/store/distillQueueStore'
 import ChoiceSelect from '@/components/ChoiceSelect'
+import { noteTitle } from '@/utils/noteTitle'
 
+const CollectionOverviewDialog = lazy(() => import('@/components/CollectionOverviewDialog'))
 const MoveNotesDialog = lazy(() => import('./MoveNotesDialog'))
 const LibraryMetadataDialog = lazy(() => import('./LibraryMetadataDialog'))
 const NoteExportDialog = lazy(() => import('./NoteExportDialog'))
 const GenerationDetailsDialog = lazy(() => import('./GenerationDetailsDialog'))
+const RenameNoteDialog = lazy(() => import('./RenameNoteDialog'))
 
 interface NoteHistoryProps { onSelect: (taskId: string) => void; selectedId: string | null; archived: boolean; foldersReady: boolean }
 
@@ -37,6 +42,8 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
   const removeTask = useTaskStore(state => state.removeTask)
   const archiveTask = useTaskStore(state => state.archiveTask)
   const restoreTask = useTaskStore(state => state.restoreTask)
+  const renameTask = useTaskStore(state => state.renameTask)
+  const resetTaskName = useTaskStore(state => state.resetTaskName)
   const folders = useFolderStore(state => state.folders)
   const assignments = useFolderStore(state => state.assignments)
   const folderId = useFolderStore(state => state.selectedFolderId)
@@ -56,6 +63,8 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
   const [moveBusy, setMoveBusy] = useState(false)
   const [metadataId, setMetadataId] = useState<string | null>(null)
   const [metadataBusy, setMetadataBusy] = useState(false)
+  const [renameId, setRenameId] = useState<string | null>(null)
+  const [renameBusy, setRenameBusy] = useState(false)
   const [actionId, setActionId] = useState<string | null>(null)
   const [detailsId, setDetailsId] = useState<string | null>(null)
   const [exportId, setExportId] = useState<string | null>(null)
@@ -63,6 +72,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
   const [upgradeDialogOpen, setUpgradeDialogOpen] = useState(false)
   const [upgradeBusy, setUpgradeBusy] = useState(false)
   const [upgradeModelKey, setUpgradeModelKey] = useState('')
+  const [overviewOpen, setOverviewOpen] = useState(false)
   const upgradeDialogRef = useRef<HTMLDialogElement | null>(null)
   const listScrollRef = useRef<HTMLDivElement | null>(null)
   const upgradeDialogTitleId = useId()
@@ -113,6 +123,10 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
       })
       .map(task => task.id)
   }, [filteredTasks, selectedIds])
+  const overviewSources = useMemo(() => overviewSourceNotes(filteredTasks, selectedIds), [filteredTasks, selectedIds])
+  const overviewProblem = overviewSelectionProblem(overviewSources.length)
+  const overviewFolderId = overviewSources[0] ? (assignments[overviewSources[0].id] || DEFAULT_FOLDER_ID) : DEFAULT_FOLDER_ID
+  const overviewTitle = defaultOverviewTitle(folders.find(folder => folder.id === overviewFolderId)?.name, overviewFolderId === DEFAULT_FOLDER_ID)
   const selectedUpgradeSkippedCount = Math.max(0, selectedIds.length - selectedUpgradeableIds.length)
 
   useEffect(() => {
@@ -196,6 +210,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
     try { await moveTasks(selectedIds, targetFolderId); setSelectedIds([]); setMoveOpen(false); toast.success('笔记已移动') } catch (error) { console.error('移动笔记失败', error) } finally { setMoveBusy(false) }
   }
   const metadataTask = tasks.find(task => task.id === metadataId)
+  const renamingTask = tasks.find(task => task.id === renameId)
   const exportTask = tasks.find(task => task.id === exportId)
   const detailsTask = tasks.find(task => task.id === detailsId)
   const detailsVersion = detailsTask ? noteVersions(detailsTask)[0] : undefined
@@ -261,6 +276,11 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
             <Sparkles className="h-3 w-3" />升级结构化
           </Button>
         )}
+        {!archived && (
+          <Button type="button" size="sm" className="h-6 px-2 text-xs" variant="outline" disabled={Boolean(overviewProblem)} title={overviewProblem || `用 ${overviewSources.length} 篇笔记生成一篇课程总览`} onClick={() => setOverviewOpen(true)}>
+            <BookOpenCheck className="h-3 w-3" />课程总览
+          </Button>
+        )}
         <ChoiceSelect label="批量阅读状态" className="choice-compact" menuClassName="choice-menu-compact" title={selectedReadableIds.length ? '仅更新选中且有正文的笔记' : '选中的任务暂无正文，不能设置阅读状态'} disabled={!libraryReady || !selectedReadableIds.length} value="" displayValue="阅读状态" onChange={value => { if (value && selectedReadableIds.length) void updateMetadata(selectedReadableIds, { learning_status: value as LearningStatus }, '阅读状态已更新') }} options={[{ value: 'unread', label: readingLabels.unread }, { value: 'learning', label: readingLabels.learning }, { value: 'done', label: readingLabels.done }]} />
         {selectedReadableIds.length !== selectedIds.length && <span className="w-full">{selectedReadableIds.length ? `阅读状态仅应用于 ${selectedReadableIds.length} 篇有正文笔记` : '选中的任务暂无正文，不能设置阅读状态'}</span>}
       </>}
@@ -303,6 +323,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
                 <NoteActionsPopover title={title} open={actionId === task.id} onOpenChange={open => setActionId(open ? task.id : null)} actions={[
                   { label: entry.favorite ? '取消收藏' : '收藏', icon: <Star />, pressed: entry.favorite, disabled: !libraryReady, onSelect: () => void updateMetadata([task.id], { favorite: !entry.favorite }, entry.favorite ? '已取消收藏' : '已收藏') },
                   { label: entry.pinned ? '取消置顶' : '置顶', icon: <Pin />, pressed: entry.pinned, disabled: !libraryReady, onSelect: () => void updateMetadata([task.id], { pinned: !entry.pinned }, entry.pinned ? '已取消置顶' : '已置顶') },
+                  { label: '重命名', icon: <Type />, disabled: task.status !== 'SUCCESS', onSelect: () => setRenameId(task.id) },
                   { label: '标签备注', icon: <Pencil />, disabled: !libraryReady, onSelect: () => setMetadataId(task.id) },
                   { label: '移动', icon: <FolderInput />, disabled: !foldersReady, onSelect: () => { setSelectedIds([task.id]); setMoveOpen(true) } },
                   { label: '打开文件夹', icon: <FolderOpen />, disabled: !isTauri() || Boolean(openingFolderId), description: !isTauri() ? '仅桌面版可打开本地教程文件夹' : '在文件资源管理器中打开该笔记的教程目录', onSelect: () => void openFolder(task.id) },
@@ -323,6 +344,11 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
         <MoveNotesDialog open={moveOpen} folders={folders} count={selectedIds.length} busy={moveBusy} onOpenChange={open => { if (!moveBusy) setMoveOpen(open) }} onMove={target => void moveSelected(target)} />
       </Suspense>
     )}
+    {overviewOpen && (
+      <Suspense fallback={null}>
+        <CollectionOverviewDialog open={overviewOpen} noteIds={overviewSources.map(task => task.id)} defaultTitle={overviewTitle} onOpenChange={setOverviewOpen} onSubmitted={() => { setOverviewOpen(false); setSelectedIds([]) }} />
+      </Suspense>
+    )}
     {exportTask && (
       <Suspense fallback={null}>
         <NoteExportDialog key={exportTask.id} task={exportTask} onClose={() => setExportId(null)} />
@@ -333,9 +359,20 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
         <GenerationDetailsDialog key={`${detailsTask.id}:${detailsVersion?.ver_id || ''}`} taskId={detailsTask.id} noteTitle={generationTitle(detailsTask)} versionId={detailsVersion?.ver_id || ''} modelName={detailsVersion?.model_name || detailsTask.formData?.model_name || ''} initialTab={['FAILED', 'SUBMISSION_UNKNOWN'].includes(detailsTask.status) ? 'diagnostics' : 'overview'} allowComparison={detailsTask.status === 'SUCCESS' && Boolean(detailsVersion)} pollGenerationRuns={!['SUCCESS', 'FAILED'].includes(detailsTask.status)} onClose={() => setDetailsId(null)} />
       </Suspense>
     )}
+    {renamingTask && (
+      <Suspense fallback={null}>
+        <RenameNoteDialog
+          task={renamingTask}
+          busy={renameBusy}
+          onClose={() => setRenameId(null)}
+          onRename={name => { setRenameBusy(true); void renameTask(renamingTask.id, name).then(() => { toast.success('已重命名'); setRenameId(null) }).catch(error => { console.error('重命名失败', error) }).finally(() => setRenameBusy(false)) }}
+          onReset={() => { setRenameBusy(true); void resetTaskName(renamingTask.id).then(() => { toast.success('已恢复自动命名'); setRenameId(null) }).catch(error => { console.error('自动命名失败', error) }).finally(() => setRenameBusy(false)) }}
+        />
+      </Suspense>
+    )}
     {metadataTask && (
       <Suspense fallback={null}>
-        <LibraryMetadataDialog open={Boolean(metadataId)} title={metadataTask.audioMeta?.title || '未命名笔记'} entry={entries[metadataTask.id] || defaultLibraryEntry()} busy={metadataBusy} showReadingStatus={hasReadableContent(metadataTask)} onOpenChange={open => { if (!open && !metadataBusy) setMetadataId(null) }} onSave={changes => { setMetadataBusy(true); void updateEntries([metadataTask.id], changes).then(() => { toast.success('笔记信息已保存'); setMetadataId(null) }).catch(error => { console.error('保存笔记信息失败', error); toast.error('保存失败，请稍后重试') }).finally(() => setMetadataBusy(false)) }} />
+        <LibraryMetadataDialog open={Boolean(metadataId)} title={noteTitle(metadataTask)} entry={entries[metadataTask.id] || defaultLibraryEntry()} busy={metadataBusy} showReadingStatus={hasReadableContent(metadataTask)} onOpenChange={open => { if (!open && !metadataBusy) setMetadataId(null) }} onSave={changes => { setMetadataBusy(true); void updateEntries([metadataTask.id], changes).then(() => { toast.success('笔记信息已保存'); setMetadataId(null) }).catch(error => { console.error('保存笔记信息失败', error); toast.error('保存失败，请稍后重试') }).finally(() => setMetadataBusy(false)) }} />
       </Suspense>
     )}
     <dialog
@@ -422,7 +459,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
         </div>
       </div>
     </dialog>
-    <Dialog open={Boolean(confirmId)} onOpenChange={open => { if (!open && !busyId) setConfirmId(null) }}><DialogContent onEscapeKeyDown={event => { if (busyId) event.preventDefault() }} onPointerDownOutside={event => { if (busyId) event.preventDefault() }}><DialogHeader><DialogTitle>彻底删除笔记？</DialogTitle><DialogDescription>将永久删除《{tasks.find(task => task.id === confirmId)?.audioMeta?.title || '未命名笔记'}》的笔记、历史版本、配图及关联记录，无法通过归档区恢复。不会删除原始视频和共享音视频缓存。</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" disabled={Boolean(busyId)} onClick={() => setConfirmId(null)}>取消</Button><Button variant="destructive" disabled={Boolean(busyId)} onClick={() => { if (!confirmId) return; const id = confirmId; setBusyId(id); void removeTask(id).then(() => { toast.success('笔记已彻底删除'); setConfirmId(null) }).catch(error => { console.error('删除失败', error); toast.error('删除失败，请稍后重试') }).finally(() => setBusyId(null)) }}>{busyId ? '删除中…' : '彻底删除'}</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={Boolean(confirmId)} onOpenChange={open => { if (!open && !busyId) setConfirmId(null) }}><DialogContent onEscapeKeyDown={event => { if (busyId) event.preventDefault() }} onPointerDownOutside={event => { if (busyId) event.preventDefault() }}><DialogHeader><DialogTitle>彻底删除笔记？</DialogTitle><DialogDescription>将永久删除《{noteTitle(tasks.find(task => task.id === confirmId))}》的笔记、历史版本、配图及关联记录，无法通过归档区恢复。不会删除原始视频和共享音视频缓存。</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" disabled={Boolean(busyId)} onClick={() => setConfirmId(null)}>取消</Button><Button variant="destructive" disabled={Boolean(busyId)} onClick={() => { if (!confirmId) return; const id = confirmId; setBusyId(id); void removeTask(id).then(() => { toast.success('笔记已彻底删除'); setConfirmId(null) }).catch(error => { console.error('删除失败', error); toast.error('删除失败，请稍后重试') }).finally(() => setBusyId(null)) }}>{busyId ? '删除中…' : '彻底删除'}</Button></DialogFooter></DialogContent></Dialog>
   </div>
 }
 

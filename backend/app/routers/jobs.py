@@ -55,6 +55,12 @@ def retry_job(job_id: str):
         return R.error(str(exc), code=409)
 
 
+@router.post("/resume-interrupted")
+def resume_interrupted_jobs():
+    manager = get_job_manager()
+    return R.success(manager.resume_interrupted())
+
+
 @router.post("/clear-finished")
 def clear_finished_jobs():
     manager = get_job_manager()

@@ -27,4 +27,10 @@ class GPTFactory:
         endpoint = urlsplit(config.base_url)
         # No credentials, userinfo or query parameters in checkpoint identity.
         identity = f"{backend_id}|{protocol}|{config.provider}|{endpoint.scheme}://{endpoint.hostname}:{endpoint.port or ''}{endpoint.path.rstrip('/')}"
-        return UniversalGPT(client=client, model=config.model_name, backend_identity=identity)
+        gpt = UniversalGPT(client=client, model=config.model_name, backend_identity=identity)
+        if protocol.startswith("openai"):
+            from app.utils.rate_limit import groq_limiter, is_groq_endpoint
+            if is_groq_endpoint(config.base_url):
+                # Every job shares one Groq account, so the budget is process-wide.
+                gpt.rate_limiter = groq_limiter("chat", config.model_name)
+        return gpt

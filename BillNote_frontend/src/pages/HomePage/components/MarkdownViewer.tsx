@@ -28,6 +28,7 @@ import 'github-markdown-css/github-markdown-light.css'
 import { useTaskStore } from '@/store/taskStore'
 import { noteStyles } from '@/constant/note.ts'
 import { noteStyleLabel } from '@/utils/noteGeneration'
+import { isCollectionOverview } from '@/utils/collectionOverview'
 import { MarkdownHeader } from '@/pages/HomePage/components/MarkdownHeader.tsx'
 import { scrollMotion } from '@/utils/motion'
 import { freezeReaderWidth } from '@/utils/freezeReaderWidth'
@@ -42,6 +43,7 @@ import { findPreferredReadableVersion, hasReadableContent, hasReadableTranscript
 import { useWorkspaceTopbar } from '@/layouts/WorkspaceTopbarContext'
 import StructuredNoteReader, { type StructuredFocusAnchor } from './StructuredNoteReader/StructuredNoteReader'
 import type { QuizAnswerPayload, QuizAskPayload } from './StructuredNoteReader/MorphingQuizCapsule'
+import { noteTitle } from '@/utils/noteTitle'
 
 const Idle = lazy(() => import('@/components/Lottie/Idle.tsx'))
 const GenerationProgress = lazy(() => import('./GenerationProgress'))
@@ -349,7 +351,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     const taskId = currentTask.id
     const sessionKey = permanentSessionKey(taskId)
     return { identity: `${taskId}:${activeVersionId}:${sessionKey}`, taskId, versionId: activeVersionId,
-      title: currentTask.audioMeta?.title || '笔记', attach: attachment => {
+      title: noteTitle(currentTask, '笔记'), attach: attachment => {
         if (useTaskStore.getState().currentTaskId !== taskId) throw new Error('已切换笔记，请重新选择图片')
         useReadingAssistantStore.getState().attach(sessionKey, [attachment])
         setRightDockTab('chat')
@@ -477,7 +479,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner) }
   }, [source, currentTask, currentVerId, selectedContent, structuredNote, hasReadableBody, canUseTranscript, rightDockTab, chatLayoutMode, setCurrentVerId])
 
-  const currentTaskTitle = currentTask?.audioMeta?.title || '笔记'
+  const currentTaskTitle = noteTitle(currentTask, '笔记')
   const askQuizAssistant = useCallback((payload: QuizAskPayload) => {
     if (!currentTaskId) return
     const optionsText = payload.quiz.options.map(opt => `${opt.key}. ${opt.text}`).join('\n')
@@ -691,7 +693,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
       currentVerId={activeVersionId}
       setCurrentVerId={setCurrentVerId}
       modelName={modelName}
-      title={currentTask.audioMeta?.title || '笔记'}
+      title={noteTitle(currentTask, '笔记')}
       hasReadableBody={hasReadableBody}
       hasAnyReadableVersion={hasAnyReadableVersion}
       canUseMindmap={canUseMindmap}
@@ -718,14 +720,14 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                     value={mindmapMarkdown}
                     onChange={() => {}}
                     height="100%"
-                    title={currentTask.audioMeta?.title || '思维导图'}
+                    title={noteTitle(currentTask, '思维导图')}
                   />
                 </Suspense>
               </div>
             </div>
           ) : (
             <div className="flex flex-1 overflow-hidden bg-background">
-              <ReaderPane key={`${currentTask.id}:${activeVersionId}`} taskId={currentTask.id} versionId={activeVersionId} content={selectedContent || structuredNote?.title || ''} title={currentTask.audioMeta?.title || '笔记'}>
+              <ReaderPane key={`${currentTask.id}:${activeVersionId}`} taskId={currentTask.id} versionId={activeVersionId} content={selectedContent || structuredNote?.title || ''} title={noteTitle(currentTask, '笔记')}>
                 <VideoBanner
                   audioMeta={currentTask.audioMeta}
                   videoUrl={currentTask.formData?.video_url}
@@ -733,7 +735,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                   styleLabel={styleLabel}
                   createdAt={createTime}
                 />
-                {!structuredNote && !currentTask.archived_at && (
+                {!structuredNote && !currentTask.archived_at && !isCollectionOverview(currentTask) && (
                   <div className="legacy-upgrade-bar">
                     <span>当前版本为旧版纯文本笔记，可基于已有缓存字幕免重跑升级。</span>
                     <button
@@ -752,7 +754,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                   key={`${currentTask.id}:${activeVersionId}`}
                   taskId={currentTask.id}
                   versionId={activeVersionId}
-                  title={currentTask.audioMeta?.title || '笔记'}
+                  title={noteTitle(currentTask, '笔记')}
                   onQuote={addQuotes}
                   onAnnotate={!currentTask.archived_at ? openSelectionAnnotator : undefined}
                   onRefine={!currentTask.archived_at ? handleRefineSelection : undefined}
@@ -965,7 +967,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
               taskId={currentTask.id}
               versionId={activeVersionId}
               modelName={modelName}
-              noteTitle={currentTask.audioMeta?.title}
+              noteTitle={noteTitle(currentTask, '')}
               allowComparison={false}
               initialTab="diagnostics"
               onClose={() => setEmptyDetailsOpen(false)}

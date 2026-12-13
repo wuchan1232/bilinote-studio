@@ -334,10 +334,12 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
     selectedItems,
     createFolder,
     folderName,
+    createOverview,
   }: {
     selectedItems: CollectionItem[]
     createFolder: boolean
     folderName: string
+    createOverview: boolean
   }) => {
     if (batchSubmitting || locked || !selectedItems.length) return
     const values = form.getValues()
@@ -370,6 +372,8 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
         generation_options: normalizeGenerationOptions(generationOptions),
         create_folder: createFolder,
         folder_name: createFolder ? folderName : undefined,
+        create_overview: createOverview,
+        collection_title: folderName || collectionResolution?.collection_title || undefined,
       })
       void useDistillQueueStore.getState().refresh()
       if (result.folder) {
@@ -384,7 +388,8 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
         useCreateNoteDraftStore.getState().clearSource()
       }
       const folderTip = result.folder ? `，已归入「${result.folder.name}」` : ''
-      toast.success(`已将 ${result.enqueued.length} 集加入蒸馏队列${folderTip}`)
+      const overviewTip = result.overview?.pending ? '，全部完成后会生成课程总览' : ''
+      toast.success(`已将 ${result.enqueued.length} 集加入蒸馏队列${folderTip}${overviewTip}`)
     } catch (error) {
       if (alive.current) {
         setNotice(`批量入队失败：${errorText(error)}`)

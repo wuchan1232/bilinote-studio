@@ -225,6 +225,12 @@ def sync_or_check_versions(
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser(description="校验或同步 BiliNote Studio 应用版本号")
     parser.add_argument("--root", type=Path, default=ROOT, help="仓库根目录（默认为当前仓库）")
     parser.add_argument("--version", type=str, default=None, help="目标版本号（默认读取 tools/build_editions.py 的 VERSION）")

@@ -11,7 +11,7 @@ from app.db.model_dao import (
     update_model_display_name,
 )
 from app.db.provider_dao import get_enabled_providers
-from app.enmus.exception import ProviderErrorEnum
+from app.enums.exception import ProviderErrorEnum
 from app.exceptions.provider import ProviderError
 from app.gpt.gpt_factory import GPTFactory
 from app.gpt.provider.OpenAI_compatible_provider import OpenAICompatibleProvider
