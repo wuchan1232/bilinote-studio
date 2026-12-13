@@ -19,12 +19,18 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  PYTHONUTF8: "1"
+
 jobs:
   build-windows-installer:
     name: Build Windows x64 Installer
     runs-on: windows-latest
-    permissions:
-      contents: write
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      artifact_name: BiliNote-Studio-${{ steps.meta.outputs.version }}-windows-x64
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -69,6 +75,9 @@ jobs:
       - name: Verify version metadata and tag alignment
         id: meta
         shell: pwsh
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           python tools/sync_version.py --check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -82,8 +91,8 @@ jobs:
           $tag = "v$version"
           $prerelease = if ($version -match '-') { 'true' } else { 'false' }
 
-          if ('${{ github.ref_type }}' -eq 'tag' -and '${{ github.ref_name }}' -ne $tag) {
-            Write-Error "Git tag '${{ github.ref_name }}' does not match source version '$tag' (tools/build_editions.py)."
+          if ($env:REF_TYPE -eq 'tag' -and $env:REF_NAME -ne $tag) {
+            Write-Error "Git tag '$($env:REF_NAME)' does not match source version '$tag' (tools/build_editions.py)."
             exit 1
           }
 
@@ -94,6 +103,10 @@ jobs:
       - name: Install frontend dependencies
         working-directory: BillNote_frontend
         run: pnpm install --frozen-lockfile
+
+      - name: Run frontend typecheck
+        working-directory: BillNote_frontend
+        run: pnpm typecheck:studio
 
       - name: Build frontend assets
         working-directory: BillNote_frontend
@@ -168,8 +181,10 @@ jobs:
 
       - name: Verify installer outputs and generate checksums
         shell: pwsh
+        env:
+          BUILD_VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          $version = '${{ steps.meta.outputs.version }}'
+          $version = $env:BUILD_VERSION
           $outDir = ".BiliNote-dev/ci-installer"
           $exeName = "BiliNote-Studio-$version-windows-x64-setup.exe"
           $exePath = Join-Path $outDir $exeName
@@ -184,17 +199,24 @@ jobs:
             }
           }
 
-          Copy-Item -Path $shaPath -Destination $sumsPath -Force
+          $computedHash = (Get-FileHash -Path $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $shaText = (Get-Content -Path $shaPath -Raw).Trim()
+          $recordedHash = ($shaText.Split())[0].ToLowerInvariant()
+          if ($computedHash -ne $recordedHash) {
+            Write-Error "SHA-256 mismatch for ${exeName}: recorded=$recordedHash computed=$computedHash"
+            exit 1
+          }
+
+          "$computedHash  $exeName`n" | Set-Content -Path $sumsPath -NoNewline -Encoding ascii
           $bytes = (Get-Item -Path $exePath).Length
           $sizeMiB = [math]::Round($bytes / 1MB, 2)
-          $shaLine = (Get-Content -Path $sumsPath -Raw).Trim()
 
           @(
             "### Windows x64 Installer Build"
             ""
             "| Artifact | Size | SHA-256 |"
             "| :--- | :--- | :--- |"
-            "| ``$exeName`` | $bytes bytes ($sizeMiB MiB) | ``$($shaLine.Split()[0])`` |"
+            "| ``$exeName`` | $bytes bytes ($sizeMiB MiB) | ``$computedHash`` |"
           ) | Add-Content -Path $env:GITHUB_STEP_SUMMARY
 
       - name: Upload installer artifacts
@@ -209,15 +231,38 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  publish-draft-release:
+    name: Create or Update Draft GitHub Release
+    needs: build-windows-installer
+    if: github.ref_type == 'tag' || inputs.create_draft_release == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: draft-release-${{ needs.build-windows-installer.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build-windows-installer.outputs.artifact_name }}
+          path: .BiliNote-dev/ci-installer
+
       - name: Create or update draft GitHub Release
-        if: github.ref_type == 'tag' || inputs.create_draft_release == true
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_VERSION: ${{ needs.build-windows-installer.outputs.version }}
+          BUILD_TAG: ${{ needs.build-windows-installer.outputs.tag }}
+          BUILD_PRERELEASE: ${{ needs.build-windows-installer.outputs.prerelease }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
-          $version = '${{ steps.meta.outputs.version }}'
-          $tag = '${{ steps.meta.outputs.tag }}'
-          $prerelease = '${{ steps.meta.outputs.prerelease }}'
+          $version = $env:BUILD_VERSION
+          $tag = $env:BUILD_TAG
+          $prerelease = $env:BUILD_PRERELEASE
           $outDir = ".BiliNote-dev/ci-installer"
           $exePath = "$outDir/BiliNote-Studio-$version-windows-x64-setup.exe"
           $shaPath = "$exePath.sha256"
@@ -225,28 +270,31 @@ jobs:
 
           $prevPref = $ErrorActionPreference
           $ErrorActionPreference = 'Continue'
-          $releaseJson = & gh release view $tag --json isDraft 2>$null
+          $releaseJson = & gh release view $tag --json isDraft,targetCommitish 2>&1
           $viewCode = $LASTEXITCODE
           $ErrorActionPreference = $prevPref
 
           if ($viewCode -eq 0) {
-            $releaseInfo = $releaseJson | ConvertFrom-Json
+            $releaseInfo = ($releaseJson | Out-String) | ConvertFrom-Json
             if (-not $releaseInfo.isDraft) {
               Write-Error "Release '$tag' is already published. Bump the version before publishing a new installer."
               exit 1
             }
+            if ($releaseInfo.targetCommitish -and $releaseInfo.targetCommitish -ne $env:GITHUB_SHA -and $env:REF_TYPE -ne 'tag') {
+              Write-Host "Updating draft targetCommitish to $($env:GITHUB_SHA)..."
+              & gh release edit $tag --target $env:GITHUB_SHA
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
             & gh release upload $tag $exePath $shaPath $sumsPath --clobber
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } else {
+          } elseif (($releaseJson | Out-String) -match 'release not found|HTTP 404') {
             $ghArgs = @(
               "release", "create", $tag,
               $exePath, $shaPath, $sumsPath,
               "--draft",
-              "--title", "BiliNote Studio $tag"
+              "--title", "BiliNote Studio $tag",
+              "--target", $env:GITHUB_SHA
             )
-            if ('${{ github.ref_type }}' -ne 'tag') {
-              $ghArgs += @("--target", $env:GITHUB_SHA)
-            }
             $notesFile = "docs/releases/$version.md"
             if (Test-Path -Path $notesFile -PathType Leaf) {
               $ghArgs += @("--notes-file", $notesFile)
@@ -258,4 +306,7 @@ jobs:
             }
             & gh @ghArgs
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            Write-Error "Failed to query existing release '$tag': $($releaseJson | Out-String)"
+            exit 1
           }

@@ -90,7 +90,11 @@ def run_file(test_file: str, port: int, timeout: int) -> FileResult:
     return FileResult(test_file, proc.returncode, time.monotonic() - started, failing, output)
 
 
-def is_known(test_id: str, known: set[str]) -> bool:
+def is_known(test_id: str, known: set[str], timed_out: bool = False) -> bool:
+    if timed_out:
+        return False
+    if "::" not in test_id:
+        return test_id in known
     return test_id in known or test_id.split("::", 1)[0] in known
 
 
@@ -113,8 +117,8 @@ def main(argv: list[str] | None = None) -> int:
     unexpected: list[tuple[FileResult, list[str]]] = []
     still_known: set[str] = set()
     for result in results:
-        new = sorted(t for t in result.failing if not is_known(t, known))
-        still_known.update(t for t in result.failing if is_known(t, known))
+        new = sorted(t for t in result.failing if not is_known(t, known, result.timed_out))
+        still_known.update(t for t in result.failing if is_known(t, known, result.timed_out))
         status = "TIMEOUT" if result.timed_out else ("FAIL" if new else ("known" if result.failing else "ok"))
         print(f"[{status:>7}] {result.path} ({result.seconds:.1f}s)")
         if new:
@@ -122,10 +126,10 @@ def main(argv: list[str] | None = None) -> int:
         elif args.verbose:
             print(result.output)
 
-    ran = set(files)
+    executed = {r.path for r in results if not r.timed_out and r.returncode != 5}
     fixed = sorted(
         k for k in known
-        if k.split("::", 1)[0] in ran and not any(t == k or t.split("::", 1)[0] == k for t in still_known)
+        if k.split("::", 1)[0] in executed and not any(t == k or t.split("::", 1)[0] == k for t in still_known)
     )
 
     for result, new in unexpected:
