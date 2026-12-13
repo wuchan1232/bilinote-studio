@@ -132,9 +132,14 @@ def desktop(args, work):
                VITE_BILINOTE_LOCAL_WHISPER="0",
                VITE_BILINOTE_DISTRIBUTION="installer",
                VITE_API_BASE_URL="http://127.0.0.1:38484/api",
-               CARGO_HOME=str(args.toolchains / "cargo"), RUSTUP_HOME=str(args.toolchains / "rustup"),
                CARGO_TARGET_DIR=str(args.cargo_target))
-    env["PATH"] = str(args.toolchains / "cargo/bin") + os.pathsep + str(args.node.parent) + os.pathsep + env.get("PATH", "")
+    path_parts = [str(args.node.parent)]
+    if args.toolchains:
+        env.update(CARGO_HOME=str(args.toolchains / "cargo"), RUSTUP_HOME=str(args.toolchains / "rustup"))
+        path_parts.insert(0, str(args.toolchains / "cargo/bin"))
+    if env.get("PATH"):
+        path_parts.append(env["PATH"])
+    env["PATH"] = os.pathsep.join(path_parts)
     editions.run([str(args.node), "node_modules/vite/bin/vite.js", "build", "--mode", "tauri", "--outDir", str(work / "frontend")], FRONTEND, work / "frontend-build.log", env)
     sidecar = work / "sidecar"
     sidecar.mkdir(exist_ok=True)
@@ -206,9 +211,13 @@ def desktop(args, work):
     config_path = work / "tauri-installer.json"
     config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
     command = work / "build-desktop.cmd"
-    command.write_text('@echo off\r\ncall "' + str(args.toolchains / "VS2022/VC/Auxiliary/Build/vcvars64.bat") + '"\r\n'
-                       'if errorlevel 1 exit /b %errorlevel%\r\n"' + str(args.node) + '" "node_modules\\@tauri-apps\\cli\\tauri.js" build --bundles nsis --config "'
-                       + str(config_path) + '"\r\nexit /b %errorlevel%\r\n', encoding="utf-8")
+    command_lines = ["@echo off"]
+    if args.toolchains:
+        command_lines.append('call "' + str(args.toolchains / "VS2022/VC/Auxiliary/Build/vcvars64.bat") + '"')
+        command_lines.append("if errorlevel 1 exit /b %errorlevel%")
+    command_lines.append('"' + str(args.node) + '" "node_modules\\@tauri-apps\\cli\\tauri.js" build --bundles nsis --config "' + str(config_path) + '"')
+    command_lines.append("exit /b %errorlevel%")
+    command.write_text("\r\n".join(command_lines) + "\r\n", encoding="utf-8")
     editions.run(["cmd.exe", "/d", "/c", str(command)], FRONTEND, work / "desktop-build.log", env)
     installers = list((args.cargo_target / "release/bundle/nsis").glob("*.exe"))
     if len(installers) != 1:
@@ -235,17 +244,24 @@ def main():
     parser.add_argument("step", choices=["inventory", "backend", "desktop"])
     parser.add_argument("--output", type=Path, default=ROOT / ".BiliNote-dev/studio-installer-20261008")
     parser.add_argument("--dependencies", type=Path, required=True)
-    parser.add_argument("--toolchains", type=Path, required=True)
+    parser.add_argument("--toolchains", type=Path, default=None)
     parser.add_argument("--cargo-target", type=Path, default=ROOT / ".BiliNote-dev/studio-installer-cargo-target")
-    parser.add_argument("--node", type=Path, required=True)
+    parser.add_argument("--node", type=Path, default=None)
     parser.add_argument("--ffmpeg", type=Path)
     parser.add_argument("--notices", type=Path)
     args = parser.parse_args()
     args.output = args.output.resolve()
     args.cargo_target = args.cargo_target.resolve()
     args.dependencies = args.dependencies.resolve()
-    args.toolchains = args.toolchains.resolve()
-    args.node = args.node.resolve()
+    if args.toolchains:
+        args.toolchains = args.toolchains.resolve()
+    if args.node:
+        args.node = args.node.resolve()
+    else:
+        node_on_path = shutil.which("node")
+        if not node_on_path:
+            raise RuntimeError("Node.js not found on PATH; specify --node")
+        args.node = Path(node_on_path).resolve()
     if args.notices:
         args.notices = args.notices.resolve()
     if args.ffmpeg:

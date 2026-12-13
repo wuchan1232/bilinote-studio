@@ -1,0 +1,261 @@
+name: Release Windows Installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      create_draft_release:
+        description: Create or update a draft GitHub Release for the current version
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-installer:
+    name: Build Windows x64 Installer
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: BillNote_frontend/pnpm-lock.yaml
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-agent.txt
+
+      - name: Setup MSVC x64 toolchain
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Cache Cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .BiliNote-dev/ci-cargo-target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('BillNote_frontend/src-tauri/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Verify version metadata and tag alignment
+        id: meta
+        shell: pwsh
+        run: |
+          python tools/sync_version.py --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $version = (python -c "import sys; sys.path.insert(0, 'tools'); import build_editions; print(build_editions.VERSION)").Trim()
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($version)) {
+            Write-Error "Failed to read VERSION from tools/build_editions.py"
+            exit 1
+          }
+
+          $tag = "v$version"
+          $prerelease = if ($version -match '-') { 'true' } else { 'false' }
+
+          if ('${{ github.ref_type }}' -eq 'tag' -and '${{ github.ref_name }}' -ne $tag) {
+            Write-Error "Git tag '${{ github.ref_name }}' does not match source version '$tag' (tools/build_editions.py)."
+            exit 1
+          }
+
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "tag=$tag"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "prerelease=$prerelease"
+
+      - name: Install frontend dependencies
+        working-directory: BillNote_frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Build frontend assets
+        working-directory: BillNote_frontend
+        env:
+          VITE_API_BASE_URL: http://127.0.0.1:38484/api
+          VITE_BILINOTE_DISTRIBUTION: installer
+          VITE_BILINOTE_LOCAL_WHISPER: "0"
+        run: pnpm exec vite build --mode tauri
+
+      - name: Run frontend release checks
+        working-directory: BillNote_frontend
+        run: pnpm test:release
+
+      - name: Prepare isolated Python environment and run backend tests
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path .BiliNote-dev | Out-Null
+          python -m venv .BiliNote-dev/ci-venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $venvPython = Join-Path $PWD ".BiliNote-dev/ci-venv/Scripts/python.exe"
+          Get-Content backend/requirements.txt |
+            Where-Object { $_ -notmatch '(?i)^\s*(av|faster-whisper|ctranslate2)\b' } |
+            Set-Content -Path .BiliNote-dev/ci-requirements.txt -Encoding utf8NoBOM
+
+          & $venvPython -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          & $venvPython -m pip install -r .BiliNote-dev/ci-requirements.txt -r backend/requirements-agent.txt sqlite-vec==0.1.9
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Push-Location backend
+          try {
+            & $venvPython -m unittest tests.test_installed_runtime tests.test_portable_editions tests.test_sync_version
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Build Windows x64 NSIS installer
+        shell: pwsh
+        run: |
+          $venvPython = Join-Path $PWD ".BiliNote-dev/ci-venv/Scripts/python.exe"
+          $outDir = ".BiliNote-dev/ci-installer"
+          $cargoTarget = ".BiliNote-dev/ci-cargo-target"
+          $deps = ".BiliNote-dev/ci-venv/Lib/site-packages"
+
+          Remove-Item -Recurse -Force $outDir, "$cargoTarget/release/bundle" -ErrorAction SilentlyContinue
+
+          $commonArgs = @(
+            "--output", $outDir,
+            "--cargo-target", $cargoTarget,
+            "--dependencies", $deps,
+            "--notices", "licenses"
+          )
+
+          try {
+            foreach ($step in @("inventory", "backend", "desktop")) {
+              Write-Host "Running build_studio_installer.py $step..."
+              & $venvPython tools/build_studio_installer.py $step @commonArgs
+              if ($LASTEXITCODE -ne 0) {
+                throw "Installer build step '$step' failed with exit code $LASTEXITCODE"
+              }
+            }
+          } catch {
+            Get-ChildItem -Path $outDir -Filter "*.log" -ErrorAction SilentlyContinue | ForEach-Object {
+              Write-Host "=== Tail of $($_.Name) ==="
+              Get-Content -Path $_.FullName -Tail 120
+            }
+            throw
+          }
+
+      - name: Verify installer outputs and generate checksums
+        shell: pwsh
+        run: |
+          $version = '${{ steps.meta.outputs.version }}'
+          $outDir = ".BiliNote-dev/ci-installer"
+          $exeName = "BiliNote-Studio-$version-windows-x64-setup.exe"
+          $exePath = Join-Path $outDir $exeName
+          $shaPath = "$exePath.sha256"
+          $sumsPath = Join-Path $outDir "SHA256SUMS.txt"
+          $resultPath = Join-Path $outDir "build-result.json"
+
+          foreach ($required in @($exePath, $shaPath, $resultPath)) {
+            if (-not (Test-Path -Path $required -PathType Leaf)) {
+              Write-Error "Expected build artifact missing: $required"
+              exit 1
+            }
+          }
+
+          Copy-Item -Path $shaPath -Destination $sumsPath -Force
+          $bytes = (Get-Item -Path $exePath).Length
+          $sizeMiB = [math]::Round($bytes / 1MB, 2)
+          $shaLine = (Get-Content -Path $sumsPath -Raw).Trim()
+
+          @(
+            "### Windows x64 Installer Build"
+            ""
+            "| Artifact | Size | SHA-256 |"
+            "| :--- | :--- | :--- |"
+            "| ``$exeName`` | $bytes bytes ($sizeMiB MiB) | ``$($shaLine.Split()[0])`` |"
+          ) | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: BiliNote-Studio-${{ steps.meta.outputs.version }}-windows-x64
+          path: |
+            .BiliNote-dev/ci-installer/BiliNote-Studio-${{ steps.meta.outputs.version }}-windows-x64-setup.exe
+            .BiliNote-dev/ci-installer/BiliNote-Studio-${{ steps.meta.outputs.version }}-windows-x64-setup.exe.sha256
+            .BiliNote-dev/ci-installer/SHA256SUMS.txt
+            .BiliNote-dev/ci-installer/build-result.json
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Create or update draft GitHub Release
+        if: github.ref_type == 'tag' || inputs.create_draft_release == true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = '${{ steps.meta.outputs.version }}'
+          $tag = '${{ steps.meta.outputs.tag }}'
+          $prerelease = '${{ steps.meta.outputs.prerelease }}'
+          $outDir = ".BiliNote-dev/ci-installer"
+          $exePath = "$outDir/BiliNote-Studio-$version-windows-x64-setup.exe"
+          $shaPath = "$exePath.sha256"
+          $sumsPath = "$outDir/SHA256SUMS.txt"
+
+          $prevPref = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          $releaseJson = & gh release view $tag --json isDraft 2>$null
+          $viewCode = $LASTEXITCODE
+          $ErrorActionPreference = $prevPref
+
+          if ($viewCode -eq 0) {
+            $releaseInfo = $releaseJson | ConvertFrom-Json
+            if (-not $releaseInfo.isDraft) {
+              Write-Error "Release '$tag' is already published. Bump the version before publishing a new installer."
+              exit 1
+            }
+            & gh release upload $tag $exePath $shaPath $sumsPath --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            $ghArgs = @(
+              "release", "create", $tag,
+              $exePath, $shaPath, $sumsPath,
+              "--draft",
+              "--title", "BiliNote Studio $tag"
+            )
+            if ('${{ github.ref_type }}' -ne 'tag') {
+              $ghArgs += @("--target", $env:GITHUB_SHA)
+            }
+            $notesFile = "docs/releases/$version.md"
+            if (Test-Path -Path $notesFile -PathType Leaf) {
+              $ghArgs += @("--notes-file", $notesFile)
+            } else {
+              $ghArgs += "--generate-notes"
+            }
+            if ($prerelease -eq 'true') {
+              $ghArgs += "--prerelease"
+            }
+            & gh @ghArgs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
