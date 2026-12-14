@@ -2,7 +2,7 @@ import ChoiceSelect from '@/components/ChoiceSelect'
 import { useInterfaceStore } from '@/store/interfaceStore'
 import { useDistillQueueStore } from '@/store/distillQueueStore'
 import type { DistillNotificationMode } from '@/utils/distillNotifications'
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import OrganizerRetentionDialog from '@/components/OrganizerRetentionDialog'
 import { getOrganizerRetention, previewOrganizerRetention, retentionFailure, setOrganizerRetention, listOrganizerSessions, type OrganizerRetentionPreview } from '@/services/organizer'
 import { useOrganizerStore } from '@/store/organizerStore'
@@ -10,8 +10,13 @@ import { isQuickEdition } from '@/utils/edition'
 import { getPlaybackCachePolicy, updatePlaybackCachePolicy, type PlaybackCachePolicy } from '@/services/system'
 import { isTauriDesktop } from '@/hooks/useQuickCapture'
 import SemanticSearchSettings from '@/components/SemanticSearchSettings'
+import ExtensionPairingSettings from '@/components/ExtensionPairingSettings'
+import McpSettings from '@/components/McpSettings'
+import MobileCompanionSettings from '@/components/MobileCompanionSettings'
 import toast from 'react-hot-toast'
 import { getNoteNamingSettings, updateNoteNamingSettings, type NoteNamingMode } from '@/services/note'
+
+const AudioStudySettings = lazy(() => import('@/components/AudioStudySettings'))
 export default function General() {
   const preferences = useInterfaceStore()
   const notificationMode = useDistillQueueStore(state => state.notificationMode)
@@ -97,6 +102,13 @@ export default function General() {
       {retentionError && !preview && <p className="organizer-error" role="alert">{retentionError}</p>}
       </section>
     <h2 className="settings-section-title">知识检索</h2><section className="settings-card"><SemanticSearchSettings /></section>
+    <h2 className="settings-section-title">音频听学</h2>
+    <section className="settings-card">
+      <Suspense fallback={<div className="settings-row">正在读取…</div>}><AudioStudySettings /></Suspense>
+    </section>
+    <h2 className="settings-section-title">浏览器扩展</h2><section className="settings-card"><ExtensionPairingSettings /></section>
+    <h2 className="settings-section-title">MCP 笔记库接入</h2><section className="settings-card"><McpSettings /></section>
+    <h2 className="settings-section-title">手机伴侣</h2><section className="settings-card"><MobileCompanionSettings /></section>
     <OrganizerRetentionDialog preview={preview} busy={retentionBusy} error={retentionError} onCancel={() => { setPreview(null); setRetentionError(null); if (savedLimit !== null) setLimit(String(savedLimit)) }} onConfirm={() => void saveLimit(true)} />
   </article>
 }

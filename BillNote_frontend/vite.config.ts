@@ -44,6 +44,10 @@ export default defineConfig(({ mode }) => {
     build: {
       target: ['es2022', 'chrome110', 'edge110', 'safari16'],
       rollupOptions: {
+        input: {
+          main: path.resolve(__dirname, 'index.html'),
+          mobile: path.resolve(__dirname, 'mobile.html'),
+        },
         output: {
           manualChunks: {
             markdown: ['react-markdown', 'remark-gfm', 'remark-math', 'rehype-katex'],

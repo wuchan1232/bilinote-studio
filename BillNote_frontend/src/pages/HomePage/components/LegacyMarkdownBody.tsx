@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -13,12 +13,14 @@ import { renderedNoteMarkdown } from '@/utils/searchLocation'
 import { scrollMotion } from '@/utils/motion'
 import { rehypeNoteOutline, resolveChapter, scrollToChapter } from '@/utils/noteOutline'
 import { appendStudioToken } from '@/utils/studioAuth'
-import { noteLinkTarget } from '@/utils/collectionOverview'
+import { parseNoteLinkTarget } from '@/utils/collectionOverview'
 import { openNoteSource } from '@/utils/openNoteSource'
+import { joinMarkdownBlocks, splitMarkdownBlocks } from '@/utils/noteEditHistory'
 import { rehypeReadingBlocks } from './ReadingSelection'
 
 const remarkPlugins = [gfm, remarkMath]
 const rehypePlugins = [rehypeKatex, rehypeSlug, rehypeNoteOutline, rehypeReadingBlocks]
+const editRehypePlugins = [rehypeKatex, rehypeSlug, rehypeNoteOutline]
 // Inserted by backend/app/gpt/universal_gpt.py when a long transcript is generated in parts.
 const SEGMENT_NOTICE = '以下保留各来源分段的完整正文，未进行跨段模型合并。'
 const SOURCE_SEGMENT = /^来源分段\s*\d+\s*$/
@@ -82,9 +84,10 @@ function createMarkdownComponents(baseURL: string, resourceBase?: string) {
       </p>
     ),
     a: ({ href, children, ...props }: MarkdownTagProps) => {
+      const parsed = parseNoteLinkTarget(href)
       const firstChild = Array.isArray(children) ? children[0] : children
       const isOriginLink =
-        typeof firstChild === 'string' &&
+        !parsed && typeof firstChild === 'string' &&
         firstChild.startsWith('原片 @')
 
       if (isOriginLink) {
@@ -108,11 +111,13 @@ function createMarkdownComponents(baseURL: string, resourceBase?: string) {
       }
 
       // 课程总览里指向其他笔记的链接（#note/<id>）
-      const linkedNoteId = noteLinkTarget(href)
-      if (linkedNoteId) {
+      if (parsed) {
         const handleNoteClick = (e: React.MouseEvent) => {
           e.preventDefault()
-          openNoteSource({ source_type: 'note', note_id: linkedNoteId, metadata_only: true })
+          openNoteSource({
+            source_type: 'note', note_id: parsed.taskId, section_id: parsed.sectionId,
+            start_time: parsed.timestamp, metadata_only: parsed.timestamp == null && !parsed.sectionId,
+          })
             .catch(error => toast.error(error instanceof Error ? error.message : '无法打开这篇笔记'))
         }
         return (
@@ -302,18 +307,140 @@ export interface LegacyMarkdownBodyProps {
   content: string
   baseURL: string
   resourceBase?: string
+  editMode?: boolean
+  savingEdit?: boolean
+  onSaveMarkdown?: (nextMarkdown: string) => Promise<void> | void
 }
 
 const LegacyMarkdownBody = memo(function LegacyMarkdownBody({
   content,
   baseURL,
   resourceBase,
+  editMode = false,
+  savingEdit = false,
+  onSaveMarkdown,
 }: LegacyMarkdownBodyProps) {
   const components = useMemo(() => createMarkdownComponents(baseURL, resourceBase), [baseURL, resourceBase])
+  const blocks = useMemo(() => (editMode ? splitMarkdownBlocks(content) : []), [content, editMode])
+  const [editingIndex, setEditingIndex] = useState<number | null>(null)
+  const [draft, setDraft] = useState('')
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const settledRef = useRef(false)
+
+  useEffect(() => {
+    if (!editMode) {
+      setEditingIndex(null)
+      setDraft('')
+    }
+  }, [editMode, content])
+
+  useEffect(() => {
+    if (editingIndex !== null) {
+      settledRef.current = false
+      const el = textareaRef.current
+      if (el) {
+        el.focus()
+        const end = el.value.length
+        el.setSelectionRange(end, end)
+      }
+    }
+  }, [editingIndex])
+
+  useLayoutEffect(() => {
+    const el = textareaRef.current
+    if (el && editingIndex !== null) {
+      el.style.height = 'auto'
+      el.style.height = `${Math.max(el.scrollHeight, 36)}px`
+    }
+  }, [draft, editingIndex])
+
+  if (!editMode || !onSaveMarkdown || blocks.length === 0) {
+    return (
+      <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+        {renderedNoteMarkdown(content)}
+      </ReactMarkdown>
+    )
+  }
+
+  const commitBlock = async (index: number, nextBlockText: string) => {
+    if (savingEdit || settledRef.current) return
+    settledRef.current = true
+    const trimmed = nextBlockText.trim()
+    const nextBlocks = !trimmed
+      ? blocks.filter((_, idx) => idx !== index)
+      : blocks.map((item, idx) => (idx === index ? nextBlockText.trimEnd() : item))
+    const merged = joinMarkdownBlocks(nextBlocks)
+    if (merged === content.trimEnd()) {
+      setEditingIndex(null)
+      return
+    }
+    await onSaveMarkdown(merged)
+    setEditingIndex(null)
+  }
+
   return (
-    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
-      {renderedNoteMarkdown(content)}
-    </ReactMarkdown>
+    <div className="legacy-md-edit-list">
+      {blocks.map((block, index) => {
+        const isEditing = editingIndex === index
+        if (isEditing) {
+          return (
+            <div
+              key={`md-edit-${index}`}
+              className="legacy-md-lane-editor"
+              onClick={e => e.stopPropagation()}
+              onKeyDown={e => {
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  settledRef.current = true
+                  setEditingIndex(null)
+                } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  void commitBlock(index, draft)
+                }
+              }}
+            >
+              <textarea
+                ref={textareaRef}
+                className="legacy-md-lane-textarea"
+                aria-label={`编辑第 ${index + 1} 段`}
+                rows={1}
+                value={draft}
+                disabled={savingEdit}
+                onChange={e => setDraft(e.target.value)}
+                onBlur={e => {
+                  const nextFocus = e.relatedTarget as Element | null
+                  if (nextFocus?.closest('.reader-edit-pill')) {
+                    settledRef.current = true
+                    setEditingIndex(null)
+                    return
+                  }
+                  void commitBlock(index, draft)
+                }}
+              />
+            </div>
+          )
+        }
+        return (
+          <div
+            key={`md-lane-${index}`}
+            className="legacy-md-lane"
+            title="点击编辑此栏"
+            onClick={event => {
+              if (event.target instanceof Element && event.target.closest('a, button')) return
+              if (window.getSelection()?.toString().trim()) return
+              setEditingIndex(index)
+              setDraft(block)
+            }}
+          >
+            <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={editRehypePlugins} components={components}>
+              {renderedNoteMarkdown(block)}
+            </ReactMarkdown>
+          </div>
+        )
+      })}
+    </div>
   )
 })
 

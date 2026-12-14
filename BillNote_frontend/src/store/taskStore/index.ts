@@ -43,7 +43,10 @@ export interface Markdown {
   model_name: string
   provider_id?: string
   protocol?: 'openai-chat' | 'openai-responses' | 'anthropic' | 'gemini'
+  source?: 'ai' | 'user_edit' | string
+  base_ver_id?: string
   created_at: string
+  updated_at?: string
   resource_base?: string
 }
 
@@ -74,6 +77,7 @@ export interface Task {
   /** Name shown in the library; audioMeta.title keeps the source title. */
   note_title?: NoteTitle | null
   createdAt: string
+  updated_at?: string
   archived_at?: string | null
   resource_base?: string
   formData: {

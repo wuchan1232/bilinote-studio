@@ -1,15 +1,29 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { UserAnnotationRecord } from '@/services/note'
 import {
   buildOriginTimeUrl,
+  type InlineSpan,
+  type StructuredBlock,
   type StructuredNoteDocument,
 } from '@/types/structuredNote'
+import {
+  deleteBlock,
+  deleteTakeaway,
+  insertParagraphAfter,
+  updateBlock,
+  updateSectionTitle,
+  updateTakeaway,
+} from '@/utils/structuredNoteEdit'
 import { UserNoteGlyph } from './AnnotationIcons'
 import AnnotationPopover, { type PopoverEntry } from './AnnotationPopover'
+import type { InlineEditTarget } from './BlockInlineEditor'
 import HoverBubble, { type HoverBubbleHandle } from './HoverBubble'
 import type { QuizAnswerPayload, QuizAskPayload } from './MorphingQuizCapsule'
 import NoteSection from './NoteSection'
 import './structured-note.css'
+import type { OcclusionTarget } from '@/components/ImageOcclusionDialog'
+
+const ImageOcclusionDialog = lazy(() => import('@/components/ImageOcclusionDialog'))
 
 export interface StructuredFocusAnchor {
   sectionId?: string
@@ -19,6 +33,8 @@ export interface StructuredFocusAnchor {
 }
 
 interface Props {
+  taskId?: string
+  archived?: boolean
   doc: StructuredNoteDocument
   baseURL: string
   resourceBase?: string
@@ -35,6 +51,8 @@ interface Props {
   onRefineSection?: (sectionId: string) => void
   onEditUserAnnotation?: (annotationId: string, payload: { title: string; detail: string }) => Promise<void> | void
   onDeleteUserAnnotation?: (annotationId: string) => Promise<void> | void
+  onSaveDocument?: (nextDoc: StructuredNoteDocument) => Promise<void> | void
+  editMode?: boolean
 }
 
 const EMPTY_CHECKED_MAP: Readonly<Record<string, boolean>> = {}
@@ -67,6 +85,8 @@ function partitionCheckedBySection(flat: Record<string, boolean>): Record<string
 }
 
 function StructuredNoteReader({
+  taskId,
+  archived,
   doc,
   baseURL,
   resourceBase,
@@ -83,14 +103,22 @@ function StructuredNoteReader({
   onRefineSection,
   onEditUserAnnotation,
   onDeleteUserAnnotation,
+  onSaveDocument,
+  editMode = false,
 }: Props) {
   const effectivePlatform = doc.platform || platform
   const effectiveVideoId = doc.video_id || videoId
   const effectiveSourceUrl = doc.source_url || videoUrl
   const instanceId = useId()
+  const [occlusionTarget, setOcclusionTarget] = useState<OcclusionTarget | null>(null)
+  const openOcclusion = useCallback((payload: Omit<OcclusionTarget, 'taskId'>) => {
+    if (taskId && !archived) setOcclusionTarget({ ...payload, taskId })
+  }, [taskId, archived])
 
   const [activeAnnoKey, setActiveAnnoKey] = useState<string | null>(null)
   const [expandedQuizId, setExpandedQuizId] = useState<string | null>(null)
+  const [activeEditTarget, setActiveEditTarget] = useState<InlineEditTarget | null>(null)
+  const [savingEdit, setSavingEdit] = useState(false)
   const [checkedBySection, setCheckedBySection] = useState<Record<string, Record<string, boolean>>>(() =>
     partitionCheckedBySection(readChecklistStorage(checklistScopeKey)),
   )
@@ -108,6 +136,18 @@ function StructuredNoteReader({
   const onRefineSectionRef = useRef(onRefineSection)
   onRefineSectionRef.current = onRefineSection
   const hasRefineSection = Boolean(onRefineSection)
+
+  const docRef = useRef(doc)
+  docRef.current = doc
+  const onSaveDocumentRef = useRef(onSaveDocument)
+  onSaveDocumentRef.current = onSaveDocument
+  const canEdit = Boolean(onSaveDocument && editMode)
+  const activeEditTargetRef = useRef<InlineEditTarget | null>(activeEditTarget)
+  activeEditTargetRef.current = activeEditTarget
+
+  useEffect(() => {
+    if (!editMode) setActiveEditTarget(null)
+  }, [editMode])
 
   const onAskAssistantRef = useRef(onAskAssistant)
   onAskAssistantRef.current = onAskAssistant
@@ -220,6 +260,7 @@ function StructuredNoteReader({
     activeDotRef.current = null
     setActiveAnnoKey(null)
     setExpandedQuizId(null)
+    setActiveEditTarget(null)
     hoverBubbleRef.current?.reset()
   }, [doc])
 
@@ -318,6 +359,77 @@ function StructuredNoteReader({
     onRefineSectionRef.current?.(sectionId)
   }, [])
 
+  const handleStartEdit = useCallback((target: InlineEditTarget) => {
+    activeDotRef.current = null
+    setActiveAnnoKey(null)
+    setExpandedQuizId(null)
+    setActiveEditTarget(target)
+  }, [])
+
+  const handleCancelEdit = useCallback(() => {
+    setActiveEditTarget(null)
+  }, [])
+
+  const commitDocument = useCallback(async (nextDoc: StructuredNoteDocument) => {
+    const save = onSaveDocumentRef.current
+    if (!save) return
+    setSavingEdit(true)
+    try {
+      await save(nextDoc)
+      setActiveEditTarget(null)
+    } finally {
+      setSavingEdit(false)
+    }
+  }, [])
+
+  const handleSaveEdit = useCallback(
+    async (
+      result:
+        | { kind: 'title'; title: string }
+        | { kind: 'takeaway'; spans: InlineSpan[] }
+        | { kind: 'block'; block: StructuredBlock }
+        | { kind: 'insert_paragraph'; spans: InlineSpan[] },
+    ) => {
+      const target = activeEditTargetRef.current
+      if (!target) return
+      const current = docRef.current
+      let nextDoc = current
+      if (target.kind === 'title' && result.kind === 'title') {
+        nextDoc = updateSectionTitle(current, target.sectionIndex, result.title)
+      } else if (target.kind === 'takeaway' && result.kind === 'takeaway') {
+        nextDoc = updateTakeaway(current, target.sectionIndex, target.takeawayIndex, result.spans)
+      } else if (target.kind === 'block' && result.kind === 'block') {
+        nextDoc = updateBlock(current, target.sectionIndex, target.blockIndex, () => result.block)
+      } else if (target.kind === 'insert_paragraph' && result.kind === 'insert_paragraph') {
+        nextDoc = insertParagraphAfter(current, target.sectionIndex, target.afterBlockIndex, result.spans)
+      }
+      if (nextDoc === current) {
+        setActiveEditTarget(null)
+        return
+      }
+      await commitDocument(nextDoc)
+    },
+    [commitDocument],
+  )
+
+  const handleDeleteTakeaway = useCallback(
+    (sectionIndex: number, takeawayIndex: number) => {
+      const current = docRef.current
+      const nextDoc = deleteTakeaway(current, sectionIndex, takeawayIndex)
+      if (nextDoc !== current) void commitDocument(nextDoc)
+    },
+    [commitDocument],
+  )
+
+  const handleDeleteBlock = useCallback(
+    (sectionIndex: number, blockIndex: number) => {
+      const current = docRef.current
+      const nextDoc = deleteBlock(current, sectionIndex, blockIndex)
+      if (nextDoc !== current) void commitDocument(nextDoc)
+    },
+    [commitDocument],
+  )
+
   // 响应复习本/全文搜索的跨路由精准锚点定位，自动滚动并触发 1.6s 动态强调色柔光脉冲
   useEffect(() => {
     if (!focusAnchor) return
@@ -371,7 +483,7 @@ function StructuredNoteReader({
   const activeUserAnnoSection = activeAnnoKey ? userAnnotationsByPlacement.userKeyToSection.get(activeAnnoKey) : undefined
 
   return (
-    <div className="structured-note-shell">
+    <div className={`structured-note-shell${canEdit ? ' is-edit-mode' : ''}`}>
       <div
         className="stage-wrap"
         ref={stageRef}
@@ -395,6 +507,7 @@ function StructuredNoteReader({
             return (
               <NoteSection
                 key={sectionId}
+                onCreateImageOcclusion={taskId && !archived ? openOcclusion : undefined}
                 section={section}
                 sectionIndex={sIdx}
                 sectionId={sectionId}
@@ -419,6 +532,14 @@ function StructuredNoteReader({
                 onAskAssistant={handleAskAssistant}
                 onAnswerQuiz={hasAnswerQuiz ? handleAnswerQuiz : undefined}
                 onRefineSection={hasRefineSection ? handleRefineSection : undefined}
+                canEdit={canEdit}
+                activeEditTarget={activeEditTarget && activeEditTarget.sectionIndex === sIdx ? activeEditTarget : null}
+                savingEdit={savingEdit}
+                onStartEdit={canEdit ? handleStartEdit : undefined}
+                onSaveEdit={canEdit ? handleSaveEdit : undefined}
+                onCancelEdit={canEdit ? handleCancelEdit : undefined}
+                onDeleteTakeaway={canEdit ? handleDeleteTakeaway : undefined}
+                onDeleteBlock={canEdit ? handleDeleteBlock : undefined}
               />
             )
           })}
@@ -457,6 +578,11 @@ function StructuredNoteReader({
           )}
         </div>
 
+        {occlusionTarget && occlusionTarget.taskId === taskId && !archived && (
+          <Suspense fallback={null}>
+            <ImageOcclusionDialog target={occlusionTarget} onClose={() => setOcclusionTarget(null)} />
+          </Suspense>
+        )}
         <HoverBubble ref={hoverBubbleRef} stageRef={stageRef} />
 
         <AnnotationPopover

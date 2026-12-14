@@ -39,6 +39,19 @@ def scan_plan(duration, start_time=0, end_time=None, sample_fps=2, max_samples=2
                 max_samples=max_samples, requested_fps=sample_fps)
 
 
+def frame_information_density(image) -> float:
+    from PIL import ImageFilter, ImageStat
+    gray = image.convert('L')
+    w, h = gray.size
+    if min(w, h) < 3:
+        return 0.0
+    # FIND_EDGES preserves the border; exclude it to avoid counting white margins.
+    edges = gray.filter(ImageFilter.FIND_EDGES).crop((1, 1, w - 1, h - 1))
+    contrast = ImageStat.Stat(gray).stddev[0]
+    return min(1.0, .65 * ImageStat.Stat(edges).mean[0] / 64 + .35 * contrast / 96)
+
+
+
 def scan_video(video_path, duration, sample_fps=2, start_time=0, end_time=None,
                max_samples=20000, scan_timeout=600):
     """Decode once with real source PTS, limited measurements and wall-clock time."""
@@ -82,6 +95,7 @@ def scan_video(video_path, duration, sample_fps=2, start_time=0, end_time=None,
                 if len(samples) >= max_samples:
                     raise RuntimeError('Video scan exceeded its measurement limit')
                 samples.append(dict(global_change=global_change, local_change=local, changed_tile_fraction=extent,
+                                    info_density=frame_information_density(image),
                                     fingerprint=hashlib.sha256(raw).hexdigest()))
                 previous = image
             code = process.wait()
@@ -110,7 +124,7 @@ def scan_video(video_path, duration, sample_fps=2, start_time=0, end_time=None,
     return samples
 
 
-def select_keyframes(samples, duration, budget=120, subtitle_segments=()):
+def select_keyframes(samples, duration, budget=120, subtitle_segments=(), visual_enhanced=False):
     """Pure selector for full videos or local re-distillation ranges.
 
     Each sample is {time, global_change, local_change, fingerprint}. At most
@@ -154,10 +168,29 @@ def select_keyframes(samples, duration, budget=120, subtitle_segments=()):
         if cue:
             reasons.append('subtitle_operation')
         score = (5 if changed and stable else .5 if changed else 0) + (2 if cue else 0) + (1 if stable else 0)
+        if visual_enhanced:
+            density = s.get('info_density', 0)
+            if stable and density >= .18:
+                score += 2.5
+                reasons.append('information_dense')
+            elif stable and density < .08 and s['global_change'] < .008 and s['local_change'] < .025:
+                score -= 5
+                reasons.append('low_detail_static')
         events.append(dict(s, reasons=reasons, reason=', '.join(reasons), score=score))
     # One representative per bucket first; this limits spinning camera capture.
     buckets = min(budget, max(1, math.ceil(duration / 20)))
     groups = [[] for _ in range(buckets)]
+    if visual_enhanced:
+        # Do not spend the coverage reservation on a static run before real events.
+        filtered = []
+        previous_low = False
+        for event in events:
+            low = 'low_detail_static' in event['reasons']
+            if not (low and previous_low):
+                filtered.append(event)
+            previous_low = low
+        useful = [s for s in filtered if 'low_detail_static' not in s['reasons']]
+        events = useful or filtered[:1]
     for s in events:
         groups[min(buckets-1, int(s['time']/duration*buckets))].append(s)
     chosen, seen = [], set()

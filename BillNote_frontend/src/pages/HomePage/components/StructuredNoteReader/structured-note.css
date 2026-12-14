@@ -569,6 +569,36 @@
 
 .structured-note-shell .note-screenshot-figure {
   margin: 0.65em 0 0.9em 0;
+  position: relative;
+}
+.structured-note-shell .screenshot-occlusion-btn {
+  position: absolute;
+  inset: 0.6rem 0.6rem auto auto;
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur);
+  border: var(--glass-border);
+  box-shadow: var(--glass-highlight);
+  color: var(--reading-accent);
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .structured-note-shell .screenshot-occlusion-btn {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 130ms ease;
+  }
+  .structured-note-shell .note-screenshot-figure:is(:hover, :focus-within) .screenshot-occlusion-btn {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+.structured-note-shell .screenshot-occlusion-btn:focus-visible {
+  outline: 2px solid var(--reading-accent);
+  outline-offset: 2px;
 }
 
 .structured-note-shell .note-screenshot-caption {
@@ -1393,4 +1423,122 @@
 .related-note-card-meta {
   font-size: 11px;
   color: var(--muted-foreground);
+}
+
+/* 编辑模式下的独立单栏内容热区：与左侧选中按钮的隐形延伸桥接彻底解耦 */
+.structured-note-shell .reading-block {
+  position: relative;
+}
+
+.structured-note-shell.is-edit-mode .reading-block::before,
+.structured-note-shell.is-edit-mode .reading-block::after {
+  display: none;
+  pointer-events: none;
+}
+
+.structured-note-shell .note-edit-lane {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  cursor: pointer;
+}
+
+.structured-note-shell .note-edit-lane.is-wide-lane {
+  width: 100%;
+}
+
+.structured-note-shell .note-edit-lane > :first-child {
+  margin-top: 0 !important;
+}
+
+.structured-note-shell .note-edit-lane > :last-child {
+  margin-bottom: 0 !important;
+}
+
+.structured-note-shell .note-edit-lane::after {
+  content: '';
+  position: absolute;
+  inset: -3px -6px;
+  border-radius: 0.56em;
+  pointer-events: none;
+  background: transparent;
+  box-shadow: 0 0 0 1px transparent, 0 0 0 3px transparent;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.structured-note-shell .note-edit-lane:hover::after {
+  background: color-mix(in oklab, var(--app-accent) 6%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--app-accent) 30%, transparent), 0 0 0 3px color-mix(in oklab, var(--app-accent) 5%, transparent);
+}
+
+.structured-note-shell .block-inline-editor {
+  margin: 0.15em 0 0.45em;
+}
+
+.structured-note-shell .block-inline-input,
+.structured-note-shell .block-inline-textarea {
+  display: block;
+  width: 100%;
+  border: 1px solid color-mix(in oklab, var(--app-accent) 46%, transparent);
+  border-radius: 0.72em;
+  background: color-mix(in oklab, var(--app-accent) 5%, var(--ui-bg));
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: 0.96em;
+  line-height: 1.68;
+  padding: 0.45em 0.7em;
+  resize: none;
+  overflow: hidden;
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--app-accent) 14%, transparent);
+}
+
+.structured-note-shell .block-inline-textarea.is-mono {
+  font-family: var(--ui-mono);
+  font-size: 0.86em;
+}
+
+.structured-note-shell .block-inline-input:focus,
+.structured-note-shell .block-inline-textarea:focus,
+.structured-note-shell .block-table-cell-input:focus {
+  border-color: var(--app-accent);
+  box-shadow: 0 0 0 2.5px var(--app-accent-soft);
+}
+
+.structured-note-shell .block-table-editor-wrap {
+  overflow-x: auto;
+  padding: 0.45em 0.55em;
+  border-radius: 0.78em;
+  border: 1px solid color-mix(in oklab, var(--app-accent) 42%, transparent);
+  background: color-mix(in oklab, var(--app-accent) 4%, var(--ui-bg));
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--app-accent) 12%, transparent);
+}
+
+.structured-note-shell .block-table-editor {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88em;
+}
+
+.structured-note-shell .block-table-editor th {
+  text-align: left;
+  padding: 0.32em 0.45em;
+  color: var(--ui-muted);
+  font-weight: 600;
+}
+
+.structured-note-shell .block-table-editor td {
+  padding: 0.25em;
+}
+
+.structured-note-shell .block-table-cell-input {
+  width: 100%;
+  min-width: 7em;
+  border: 0.75px solid color-mix(in oklab, var(--ui-ink) 14%, transparent);
+  border-radius: 0.52em;
+  background: color-mix(in oklab, var(--ui-bg) 86%, transparent);
+  color: var(--ui-ink);
+  font: inherit;
+  padding: 0.3em 0.5em;
+  outline: none;
 }

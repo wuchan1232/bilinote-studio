@@ -57,6 +57,8 @@ export interface GenerateNotePayload {
   screenshot?: boolean
   video_understanding?: boolean
   request_id?: string
+  smart_visual_keyframes?: boolean
+  bilibili_errata?: boolean
   output_language?: 'zh-CN' | 'source'
   generation_options?: GenerationOptions
 }
@@ -64,6 +66,33 @@ export interface GenerateNotePayload {
 // An interrupted response can still represent an accepted job. Never automatically retry.
 export const generateNote = (data: GenerateNotePayload, options: NoteRequestOptions = {}) =>
   request.post('/generate_note', data, options) as unknown as Promise<GenerateNoteResponse>
+
+export interface ConceptMention {
+  task_id: string
+  title: string
+  section_id?: string | null
+  section_title?: string | null
+  snippet?: string | null
+}
+
+export interface ConceptBacklinkItem {
+  term_key: string
+  term: string
+  section_id?: string | null
+  section_title?: string | null
+  mention_count: number
+  mentions: ConceptMention[]
+}
+
+export interface NoteConceptsResponse {
+  task_id: string
+  concepts: ConceptBacklinkItem[]
+}
+
+export const fetchNoteConcepts = (taskId: string) =>
+  request.get(`/learning/notes/${encodeURIComponent(taskId)}/concepts`, {
+    suppressToast: true,
+  }) as unknown as Promise<NoteConceptsResponse>
 
 export const delete_task = async ({ video_id, platform }: { video_id: string; platform: string }) => {
   try {
@@ -96,6 +125,23 @@ export interface UpgradeStructuredPayload {
 
 export const upgradeNoteStructured = (taskId: string, payload: UpgradeStructuredPayload = {}) =>
   request.post(`/notes/${encodeURIComponent(taskId)}/upgrade-structured`, payload, { timeout: 180000 }) as unknown as Promise<Task>
+
+export interface UpdateNoteContentPayload {
+  structured?: Record<string, unknown> | null
+  markdown?: string | null
+  expected_version_id?: string | null
+  expected_updated_at?: string | null
+}
+
+export const updateNoteContent = (taskId: string, payload: UpdateNoteContentPayload) =>
+  request.put(`/notes/${encodeURIComponent(taskId)}/content`, payload, { suppressToast: true }) as unknown as Promise<Task>
+
+export const revertNoteToAi = (taskId: string, expectedVersionId?: string | null) =>
+  request.post(
+    `/notes/${encodeURIComponent(taskId)}/revert-ai`,
+    expectedVersionId ? { expected_version_id: expectedVersionId } : {},
+    { suppressToast: true },
+  ) as unknown as Promise<Task>
 
 export interface QuizAttemptRecord {
   picked_key?: string

@@ -68,6 +68,7 @@ const schema = z.object({
   style: z.enum(['tutorial', 'knowledge']), quality: z.enum(['fast', 'medium', 'slow']),
   format: z.array(z.string()).default(['link', 'screenshot']), extras: z.string().default(''),
   video_understanding: z.boolean().default(false), frame_mode: z.enum(['dynamic', 'fixed']).default('dynamic'),
+  smart_visual_keyframes: z.boolean().default(false), bilibili_errata: z.boolean().default(false),
   video_interval: z.coerce.number().min(1).max(30).default(6),
   grid_size: z.tuple([z.coerce.number().min(1).max(10), z.coerce.number().min(1).max(10)]).default([2, 2]),
 }).superRefine((data, ctx) => {
@@ -134,8 +135,9 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
   const uploadController = useRef<AbortController | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const form = useForm<FormInput, unknown, NoteFormValues>({ resolver: zodResolver(schema), defaultValues: {
-    video_url: '', platform: 'bilibili', model_name: generationModel?.model_name || '', style: 'tutorial', quality: 'medium',
+    video_url: '', platform: 'bilibili', model_name: generationModel?.model_name || '', style: 'knowledge', quality: 'medium',
     format: ['link', 'screenshot'], extras: '', video_understanding: false, frame_mode: 'dynamic', video_interval: 6, grid_size: [2, 2],
+    smart_visual_keyframes: false, bilibili_errata: false,
     ...initialDraft?.values,
   } })
   const platform = useWatch({ control: form.control, name: 'platform' })
@@ -145,6 +147,10 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
   const pathOpen = pathRequested || (platform === 'local' && Boolean(videoUrl) && !fileName)
   const format = useWatch({ control: form.control, name: 'format' })
   const vision = useWatch({ control: form.control, name: 'video_understanding' })
+  const showErrata = platform !== 'local' && normalizeSubmissionSource(videoUrl || '', platform).platform === 'bilibili'
+  useEffect(() => {
+    if (!showErrata && form.getValues('bilibili_errata')) form.setValue('bilibili_errata', false)
+  }, [showErrata, form])
   const frameMode = useWatch({ control: form.control, name: 'frame_mode' })
   const modelName = useWatch({ control: form.control, name: 'model_name' })
   const quality = useWatch({ control: form.control, name: 'quality' })
@@ -188,6 +194,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
       style: normalizeNoteStyle(data.style), quality: ['fast', 'slow'].includes(data.quality) ? data.quality as 'fast' | 'slow' : 'medium',
       format: normalizeNoteFormats(data.format ?? (data.screenshot ? ['screenshot'] : [])), extras: data.extras || '',
       video_understanding: data.video_understanding || false, frame_mode: data.frame_mode === 'fixed' ? 'fixed' : 'dynamic',
+      smart_visual_keyframes: false, bilibili_errata: false,
       video_interval: data.video_interval || 6, grid_size: data.grid_size || [2, 2] })
   }, [currentTask, form, setProviderId, setNotice, setPending])
   useEffect(() => {
@@ -227,7 +234,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
       if (selectedBefore && selectedBefore !== payload.task_id) {
         store.setCurrentTask(selectedBefore)
       }
-      if (alive.current) form.reset({ ...form.getValues(), video_url: '' })
+      if (alive.current) form.reset({ ...form.getValues(), video_url: '', smart_visual_keyframes: false, bilibili_errata: false })
       useCreateNoteDraftStore.getState().clearSource()
       void useDistillQueueStore.getState().refresh()
       toast.success('已加入蒸馏队列，可继续添加下一条')
@@ -261,6 +268,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
       form.setValue('video_url', normalizedSource.url)
     }
     const payload: GenerateNotePayload = { ...values, platform: normalizedSource.platform, video_url: normalizedSource.url,
+      bilibili_errata: normalizedSource.platform === 'bilibili' && values.bilibili_errata,
       format: normalizeNoteFormats(values.format), link: true, screenshot: values.format.includes('screenshot'), provider_id: providerId,
       task_id: currentTask?.id || crypto.randomUUID(), request_id: crypto.randomUUID(), output_language: outputLanguage, generation_options: normalizeGenerationOptions(generationOptions) }
     if (creating) setPending(payload)
@@ -381,7 +389,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
       }
       if (alive.current) {
         setCollectionResolution(null)
-        form.reset({ ...form.getValues(), video_url: '' })
+        form.reset({ ...form.getValues(), video_url: '', smart_visual_keyframes: false, bilibili_errata: false })
         setExtractHint('')
       }
       if (creating) {
@@ -469,7 +477,6 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
     { value: 'dynamic', label: '动态关键帧' },
     { value: 'fixed', label: '固定间隔' },
   ] as const
-  const frameModeIndex = frameMode === 'fixed' ? 1 : 0
   const reasoningLabels: Record<string, string> = {
     auto: '思考自动',
     none: '关闭思考',
@@ -829,6 +836,20 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                     )
                   }}
                 />
+                {([
+                  ['smart_visual_keyframes', '关键帧精选', '优先挑选含 PPT/代码的高信息密度画面帧'],
+                  ['bilibili_errata', '评论/弹幕勘误', '结合 B站高赞评论与弹幕线索补充避坑详注'],
+                ] as const).map(([name, label, title]) => name === 'bilibili_errata' && !showErrata ? null : (
+                  <FormField key={name} control={form.control} name={name} render={({ field }) => (
+                    <FormItem>
+                      <label title={title} className={`composer-chip-toggle ${field.value ? 'is-checked' : ''} ${locked ? 'is-disabled' : ''}`}>
+                        <input type="checkbox" className="sr-only" disabled={locked} checked={Boolean(field.value)}
+                          onChange={event => field.onChange(event.target.checked)} />
+                        <span>{label}</span>
+                      </label>
+                    </FormItem>
+                  )} />
+                ))}
               </div>
             </div>
 
@@ -880,8 +901,8 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
             <FormItem className="composer-style-section">
               <div className="composer-style-grid" role="radiogroup" aria-label="笔记类型">
                 {([
-                  { value: 'tutorial', title: '教程笔记', description: '保留实操顺序，前置关键避坑', Icon: ListChecks },
                   { value: 'knowledge', title: '知识笔记', description: '打破时间流水账，按概念体系重组', Icon: BookOpen },
+                  { value: 'tutorial', title: '教程笔记', description: '保留实操顺序，前置关键避坑', Icon: ListChecks },
                 ] as const).map(item => {
                   const active = field.value === item.value
                   const Icon = item.Icon
@@ -950,34 +971,32 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
               )}
             />
 
-            <div className="composer-segmented-row">
+            <div className="composer-option-groups">
               {!isLocal && (
                 <FormField
                   control={form.control}
                   name="quality"
                   render={({ field }) => (
-                    <FormItem className="composer-segmented-item">
+                    <FormItem className="composer-option-group">
                       <FormLabel className="composer-field-label">下载质量</FormLabel>
-                      <div
-                        className="codex-segmented composer-inline-segmented"
-                        role="radiogroup"
-                        aria-label="下载质量"
-                        style={{ '--segment-count': 3, '--segment-index': qualityIndex } as CSSProperties}
-                      >
-                        <span className="codex-segmented-thumb" aria-hidden="true" />
-                        {qualityOptions.map(opt => (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            role="radio"
-                            aria-checked={field.value === opt.value}
-                            disabled={locked}
-                            className={`codex-segmented-tab ${field.value === opt.value ? 'is-active' : ''}`}
-                            onClick={() => field.onChange(opt.value)}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
+                      <div className="composer-option-pills" role="radiogroup" aria-label="下载质量">
+                        {qualityOptions.map(opt => {
+                          const active = field.value === opt.value
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              disabled={locked}
+                              className={`composer-option-pill ${active ? 'is-active' : ''}`}
+                              onClick={() => field.onChange(opt.value)}
+                            >
+                              {active && <Check size={12} strokeWidth={2.2} aria-hidden="true" />}
+                              <span>{opt.label}</span>
+                            </button>
+                          )
+                        })}
                       </div>
                     </FormItem>
                   )}
@@ -990,28 +1009,31 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                 render={({ field }) => {
                   const disabledFrame = locked || (!vision && !format?.includes('screenshot'))
                   return (
-                    <FormItem className="composer-segmented-item">
-                      <FormLabel className="composer-field-label">取帧方式</FormLabel>
-                      <div
-                        className={`codex-segmented composer-inline-segmented ${disabledFrame ? 'is-disabled' : ''}`}
-                        role="radiogroup"
-                        aria-label="取帧方式"
-                        style={{ '--segment-count': 2, '--segment-index': frameModeIndex } as CSSProperties}
-                      >
-                        <span className="codex-segmented-thumb" aria-hidden="true" />
-                        {frameModeOptions.map(opt => (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            role="radio"
-                            aria-checked={field.value === opt.value}
-                            disabled={disabledFrame}
-                            className={`codex-segmented-tab ${field.value === opt.value ? 'is-active' : ''}`}
-                            onClick={() => field.onChange(opt.value)}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
+                    <FormItem className="composer-option-group">
+                      <div className="composer-option-head">
+                        <FormLabel className="composer-field-label">取帧方式</FormLabel>
+                        {disabledFrame && !locked && (
+                          <span className="composer-option-hint">需开启截图或画面理解</span>
+                        )}
+                      </div>
+                      <div className={`composer-option-pills ${disabledFrame ? 'is-disabled' : ''}`} role="radiogroup" aria-label="取帧方式">
+                        {frameModeOptions.map(opt => {
+                          const active = field.value === opt.value
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              disabled={disabledFrame}
+                              className={`composer-option-pill ${active ? 'is-active' : ''}`}
+                              onClick={() => field.onChange(opt.value)}
+                            >
+                              {active && <Check size={12} strokeWidth={2.2} aria-hidden="true" />}
+                              <span>{opt.label}</span>
+                            </button>
+                          )
+                        })}
                       </div>
                     </FormItem>
                   )

@@ -1,4 +1,4 @@
-import { Fragment, memo, useMemo } from 'react'
+import { Fragment, memo, useMemo, type MouseEvent } from 'react'
 import { RefreshCw } from 'lucide-react'
 import NoteImage from '@/components/NoteImage'
 import type { UserAnnotationRecord } from '@/services/note'
@@ -14,7 +14,9 @@ import {
 } from '@/types/structuredNote'
 import { AnnotationGlyph, UserNoteGlyph } from './AnnotationIcons'
 import { appendStudioToken } from '@/utils/studioAuth'
+import { localFlashcardPath } from '@/utils/imageOcclusion'
 import { KIND_LABELS } from './AnnotationPopover'
+import BlockInlineEditor, { type InlineEditTarget } from './BlockInlineEditor'
 import MorphingQuizCapsule, { type QuizAnswerPayload, type QuizAskPayload } from './MorphingQuizCapsule'
 
 const EMPTY_USER_ANNOS: readonly UserAnnotationRecord[] = []
@@ -31,7 +33,11 @@ function resolveImageSrc(src: string, baseURL: string, resourceBase?: string): s
   } else if (src.startsWith('/')) {
     resolved = baseURL + src
   }
-  return appendStudioToken(resolved)
+  const api = String(import.meta.env.VITE_API_BASE_URL || '')
+  const origin = api.startsWith('/') ? window.location.origin : api || window.location.origin
+  const path = localFlashcardPath(resolved, origin)
+  if (!path) return resolved
+  return appendStudioToken(new URL(path, origin).toString())
 }
 
 function renderUnitAwareText(text: string, allowUnitNoWrap: boolean) {
@@ -70,6 +76,9 @@ function ReadingBlockPickIcon() {
 }
 
 export interface NoteSectionProps {
+  onCreateImageOcclusion?: (payload: {
+    sectionId: string; sectionTitle: string; imageUrl: string; resolvedImageUrl: string; caption?: string
+  }) => void
   section: StructuredSection
   sectionIndex: number
   sectionId: string
@@ -94,9 +103,33 @@ export interface NoteSectionProps {
   onAskAssistant: (payload: QuizAskPayload) => void
   onAnswerQuiz?: (payload: QuizAnswerPayload) => void
   onRefineSection?: (sectionId: string) => void
+  canEdit?: boolean
+  activeEditTarget?: InlineEditTarget | null
+  savingEdit?: boolean
+  onStartEdit?: (target: InlineEditTarget) => void
+  onSaveEdit?: (result:
+    | { kind: 'title'; title: string }
+    | { kind: 'takeaway'; spans: InlineSpan[] }
+    | { kind: 'block'; block: StructuredBlock }
+    | { kind: 'insert_paragraph'; spans: InlineSpan[] },
+  ) => Promise<void> | void
+  onCancelEdit?: () => void
+  onDeleteTakeaway?: (sectionIndex: number, takeawayIndex: number) => void
+  onDeleteBlock?: (sectionIndex: number, blockIndex: number) => void
+}
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  return Boolean(target.closest('button, a, input, textarea, select, [role="button"], .anno-dot, .ts-pill-btn, .morph-quiz'))
+}
+
+function hasActiveTextSelection(): boolean {
+  if (typeof window === 'undefined') return false
+  return Boolean(window.getSelection()?.toString().trim())
 }
 
 function NoteSection({
+  onCreateImageOcclusion,
   section,
   sectionIndex,
   sectionId,
@@ -121,6 +154,14 @@ function NoteSection({
   onAskAssistant,
   onAnswerQuiz,
   onRefineSection,
+  canEdit = false,
+  activeEditTarget = null,
+  savingEdit = false,
+  onStartEdit,
+  onSaveEdit,
+  onCancelEdit,
+  onDeleteTakeaway,
+  onDeleteBlock,
 }: NoteSectionProps) {
   const annoById = useMemo(
     () => new Map((section.annotations || []).map(a => [a.id, a])),
@@ -231,10 +272,24 @@ function NoteSection({
   const HeadingTag = section.level === 3 ? 'h3' : 'h2'
   const headingBlockId = `note-block-s-${blockCounter++}`
 
-  const renderBlock = (block: StructuredBlock) => {
+  const renderBlock = (block: StructuredBlock, blockIndex: number) => {
     const blockId = `note-block-s-${blockCounter++}`
     let noteText = ''
     let node: React.ReactNode = null
+    const isEditableBlock =
+      block.type === 'paragraph'
+      || block.type === 'table'
+      || block.type === 'list'
+      || block.type === 'flow_chain'
+      || block.type === 'code_block'
+    const isEditingThisBlock =
+      activeEditTarget?.kind === 'block'
+      && activeEditTarget.sectionIndex === sectionIndex
+      && activeEditTarget.blockIndex === blockIndex
+    const isInsertingAfterThisBlock =
+      activeEditTarget?.kind === 'insert_paragraph'
+      && activeEditTarget.sectionIndex === sectionIndex
+      && activeEditTarget.afterBlockIndex === blockIndex
 
     if (block.type === 'paragraph') {
       noteText = spansPlainText(block.spans)
@@ -360,11 +415,21 @@ function NoteSection({
     } else if (block.type === 'screenshot') {
       if (!block.image_url) return null
       const resolvedSrc = resolveImageSrc(block.image_url, baseURL, resourceBase)
+      const imageUrl = localFlashcardPath(resolvedSrc, baseURL || window.location.origin)
       const caption = block.caption || `视频截图 ${block.label || ''}`.trim()
       noteText = `![${caption}](${block.image_url})`
       node = (
         <figure className="note-screenshot-figure">
           <NoteImage src={resolvedSrc} alt={caption} />
+          {imageUrl && onCreateImageOcclusion && (
+            <button type="button" className="screenshot-occlusion-btn"
+              onClick={e => {
+                e.stopPropagation()
+                onCreateImageOcclusion({ sectionId, sectionTitle: section.title, imageUrl, resolvedImageUrl: resolvedSrc, caption })
+              }}>
+              制作遮挡卡
+            </button>
+          )}
           {caption && <figcaption className="note-screenshot-caption">{caption}</figcaption>}
         </figure>
       )
@@ -384,67 +449,148 @@ function NoteSection({
       )
     }
 
-    return (
+    const handleBlockLaneClick = (event: MouseEvent<HTMLDivElement>) => {
+      if (!canEdit || !isEditableBlock || isEditingThisBlock || !onStartEdit) return
+      if (isInteractiveTarget(event.target) || hasActiveTextSelection()) return
+      event.stopPropagation()
+      onStartEdit({ kind: 'block', sectionIndex, blockIndex, block })
+    }
+
+    const isWideBlock = block.type === 'table' || block.type === 'code_block'
+    const renderedBody = isEditingThisBlock && activeEditTarget && onSaveEdit && onCancelEdit ? (
+      <BlockInlineEditor
+        target={activeEditTarget}
+        saving={savingEdit}
+        onSave={onSaveEdit}
+        onCancel={onCancelEdit}
+        onDelete={onDeleteBlock ? () => onDeleteBlock(sectionIndex, blockIndex) : undefined}
+      />
+    ) : canEdit && isEditableBlock ? (
       <div
-        key={blockId}
-        id={blockId}
-        className="reading-block"
-        data-note-block={blockId}
-        data-note-text={noteText}
+        className={`note-edit-lane${isWideBlock ? ' is-wide-lane' : ''}`}
+        onClick={handleBlockLaneClick}
+        title="点击编辑此栏"
       >
-        <button
-          type="button"
-          className="reading-block-pick"
-          data-block-pick={blockId}
-          aria-label="选择段落"
-          title="选择段落，可加入 AI 问答"
-        >
-          <ReadingBlockPickIcon />
-        </button>
         {node}
-        {blkUserAnnos.length > 0 && block.type !== 'paragraph' && (
-          <div className="section-user-annos">
-            <span className="section-user-annos-label">批注</span>
-            {blkUserAnnos.map(item => renderUserAnnoButton(item, `ua-${item.id}`))}
-          </div>
-        )}
       </div>
+    ) : (
+      node
+    )
+
+    return (
+      <Fragment key={blockId}>
+        <div
+          id={blockId}
+          className={`reading-block${isEditingThisBlock ? ' is-editing-lane' : ''}`}
+          data-note-block={blockId}
+          data-note-text={noteText}
+        >
+          {!canEdit && (
+            <button
+              type="button"
+              className="reading-block-pick"
+              data-block-pick={blockId}
+              aria-label="选择段落"
+              title="选择段落，可加入 AI 问答"
+            >
+              <ReadingBlockPickIcon />
+            </button>
+          )}
+          {renderedBody}
+          {blkUserAnnos.length > 0 && block.type !== 'paragraph' && (
+            <div className="section-user-annos">
+              <span className="section-user-annos-label">批注</span>
+              {blkUserAnnos.map(item => renderUserAnnoButton(item, `ua-${item.id}`))}
+            </div>
+          )}
+        </div>
+        {isInsertingAfterThisBlock && activeEditTarget && onSaveEdit && onCancelEdit && (
+          <BlockInlineEditor
+            target={activeEditTarget}
+            saving={savingEdit}
+            onSave={onSaveEdit}
+            onCancel={onCancelEdit}
+          />
+        )}
+      </Fragment>
     )
   }
 
   const headingUserAnnos = blockUserAnnos.get(headingBlockId) || EMPTY_USER_ANNOS
+  const isEditingTitle =
+    activeEditTarget?.kind === 'title' && activeEditTarget.sectionIndex === sectionIndex
+  const isInsertingAtSectionStart =
+    activeEditTarget?.kind === 'insert_paragraph'
+    && activeEditTarget.sectionIndex === sectionIndex
+    && activeEditTarget.afterBlockIndex === -1
 
   return (
     <section className="note-section" data-section-id={sectionId}>
       <div
         id={headingBlockId}
-        className="reading-block"
+        className={`reading-block${isEditingTitle ? ' is-editing-lane' : ''}`}
         data-note-block={headingBlockId}
         data-note-text={`${section.level === 3 ? '###' : '##'} ${section.title}`}
       >
-        <button
-          type="button"
-          className="reading-block-pick"
-          data-block-pick={headingBlockId}
-          aria-label={`选择章节 ${section.title}`}
-          title="选择章节，可加入 AI 问答"
-        >
-          <ReadingBlockPickIcon />
-        </button>
-        <div className="note-sec-head">
-          <HeadingTag
-            id={headingId}
-            className="note-title"
-            data-level={section.level || 2}
-            data-note-heading="true"
-            data-note-label={section.title}
-            data-note-time={times[0] !== undefined ? String(times[0]) : undefined}
-            data-note-times={times.length ? times.join(',') : undefined}
-            data-note-ranges={section.time_ranges?.length ? JSON.stringify(section.time_ranges) : undefined}
-            data-note-anno-times={annoTimes.length ? annoTimes.join(',') : undefined}
+        {!canEdit && (
+          <button
+            type="button"
+            className="reading-block-pick"
+            data-block-pick={headingBlockId}
+            aria-label={`选择章节 ${section.title}`}
+            title="选择章节，可加入 AI 问答"
           >
-            {section.title}
-          </HeadingTag>
+            <ReadingBlockPickIcon />
+          </button>
+        )}
+        {isEditingTitle && activeEditTarget && onSaveEdit && onCancelEdit ? (
+          <BlockInlineEditor
+            target={activeEditTarget}
+            saving={savingEdit}
+            onSave={onSaveEdit}
+            onCancel={onCancelEdit}
+          />
+        ) : (
+        <div className="note-sec-head">
+          {canEdit ? (
+            <div
+              className="note-edit-lane is-title-lane"
+              onClick={event => {
+                if (!onStartEdit || isInteractiveTarget(event.target) || hasActiveTextSelection()) return
+                event.stopPropagation()
+                onStartEdit({ kind: 'title', sectionIndex, initial: section.title })
+              }}
+              title="点击编辑标题"
+            >
+              <HeadingTag
+                id={headingId}
+                className="note-title"
+                data-level={section.level || 2}
+                data-note-heading="true"
+                data-note-label={section.title}
+                data-note-time={times[0] !== undefined ? String(times[0]) : undefined}
+                data-note-times={times.length ? times.join(',') : undefined}
+                data-note-ranges={section.time_ranges?.length ? JSON.stringify(section.time_ranges) : undefined}
+                data-note-anno-times={annoTimes.length ? annoTimes.join(',') : undefined}
+              >
+                {section.title}
+              </HeadingTag>
+            </div>
+          ) : (
+            <HeadingTag
+              id={headingId}
+              className="note-title"
+              data-level={section.level || 2}
+              data-note-heading="true"
+              data-note-label={section.title}
+              data-note-time={times[0] !== undefined ? String(times[0]) : undefined}
+              data-note-times={times.length ? times.join(',') : undefined}
+              data-note-ranges={section.time_ranges?.length ? JSON.stringify(section.time_ranges) : undefined}
+              data-note-anno-times={annoTimes.length ? annoTimes.join(',') : undefined}
+            >
+              {section.title}
+            </HeadingTag>
+          )}
 
           {(section.time_ranges?.length > 0 || onRefineSection) && (
             <div className="sec-head-actions">
@@ -485,42 +631,83 @@ function NoteSection({
             </div>
           )}
         </div>
+        )}
       </div>
 
       {(section.core_takeaways || []).map((tk, tkIdx) => {
         const tkBlockId = `note-block-s-${blockCounter++}`
         const tkText = spansPlainText(tk.spans)
         const tkUserAnnos = blockUserAnnos.get(tkBlockId) || EMPTY_USER_ANNOS
+        const isEditingTakeaway =
+          activeEditTarget?.kind === 'takeaway'
+          && activeEditTarget.sectionIndex === sectionIndex
+          && activeEditTarget.takeawayIndex === tkIdx
+        const takeawayParagraph = (
+          <p className="note-p is-takeaway">
+            {renderSpans(tk.spans, true)}
+            {tkUserAnnos.length > 0 && (
+              <span className="user-anno-tray">
+                {tkUserAnnos.map(item => renderUserAnnoButton(item, `ua-${item.id}`))}
+              </span>
+            )}
+          </p>
+        )
         return (
           <div
             key={`${sectionId}-tk-${tkIdx}`}
             id={tkBlockId}
-            className="reading-block"
+            className={`reading-block${isEditingTakeaway ? ' is-editing-lane' : ''}`}
             data-note-block={tkBlockId}
             data-note-text={tkText}
           >
-            <button
-              type="button"
-              className="reading-block-pick"
-              data-block-pick={tkBlockId}
-              aria-label="选择核心结论"
-              title="选择段落，可加入 AI 问答"
-            >
-              <ReadingBlockPickIcon />
-            </button>
-            <p className="note-p is-takeaway">
-              {renderSpans(tk.spans, true)}
-              {tkUserAnnos.length > 0 && (
-                <span className="user-anno-tray">
-                  {tkUserAnnos.map(item => renderUserAnnoButton(item, `ua-${item.id}`))}
-                </span>
-              )}
-            </p>
+            {!canEdit && (
+              <button
+                type="button"
+                className="reading-block-pick"
+                data-block-pick={tkBlockId}
+                aria-label="选择核心结论"
+                title="选择段落，可加入 AI 问答"
+              >
+                <ReadingBlockPickIcon />
+              </button>
+            )}
+            {isEditingTakeaway && activeEditTarget && onSaveEdit && onCancelEdit ? (
+              <BlockInlineEditor
+                target={activeEditTarget}
+                saving={savingEdit}
+                onSave={onSaveEdit}
+                onCancel={onCancelEdit}
+                onDelete={onDeleteTakeaway ? () => onDeleteTakeaway(sectionIndex, tkIdx) : undefined}
+              />
+            ) : canEdit ? (
+              <div
+                className="note-edit-lane"
+                onClick={event => {
+                  if (!onStartEdit || isInteractiveTarget(event.target) || hasActiveTextSelection()) return
+                  event.stopPropagation()
+                  onStartEdit({ kind: 'takeaway', sectionIndex, takeawayIndex: tkIdx, spans: tk.spans })
+                }}
+                title="点击编辑核心结论"
+              >
+                {takeawayParagraph}
+              </div>
+            ) : (
+              takeawayParagraph
+            )}
           </div>
         )
       })}
 
-      {(section.blocks || []).map(block => renderBlock(block))}
+      {isInsertingAtSectionStart && activeEditTarget && onSaveEdit && onCancelEdit && (
+        <BlockInlineEditor
+          target={activeEditTarget}
+          saving={savingEdit}
+          onSave={onSaveEdit}
+          onCancel={onCancelEdit}
+        />
+      )}
+
+      {(section.blocks || []).map((block, bIdx) => renderBlock(block, bIdx))}
 
       {(headingUserAnnos.length > 0 || sectionUserAnnos.length > 0) && (
         <div className="section-user-annos" aria-label="本节个人批注">

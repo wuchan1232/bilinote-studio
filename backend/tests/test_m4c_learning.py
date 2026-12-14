@@ -194,10 +194,12 @@ class Milestone4CLearningTests(unittest.TestCase):
         self.assertTrue(due_bank["wrong_quizzes"][0]["is_due"])
         self.assertEqual(due_bank["counts"]["due_wrong_quizzes"], 1)
 
-        # 第一次答对重练 -> 推进到 3 天后（因为之前 interval=1）
+        # 第一次答对重练 -> FSRS 给出下一次复习时间
         res1 = learning_state.record_quiz_practice(self.task_pg, "sec-1", selected_key="A")
         self.assertTrue(res1["is_correct"])
-        self.assertEqual(res1["interval_days"], 3)
+        self.assertGreaterEqual(res1["interval_days"], 1)
+        self.assertGreater(res1["stability"], 0)
+        self.assertEqual(res1["scheduler"], "fsrs-v5")
         self.assertFalse(res1["is_due"])
 
         # 今日到期筛选此时应为空，但待复习（pending）仍保留
@@ -206,11 +208,11 @@ class Milestone4CLearningTests(unittest.TestCase):
         pending_after = learning_state.query_review_bank(kind="wrong_quiz", status="pending")
         self.assertEqual(len(pending_after["wrong_quizzes"]), 1)
 
-        # 继续答对 -> 7 天 -> 21 天；答错 -> 回退到 1 天且立即可复习
+        # 继续答对 -> 间隔递增；答错 -> 回退到 1 天且立即可复习
         res2 = learning_state.record_quiz_practice(self.task_pg, "sec-1", selected_key="A")
-        self.assertEqual(res2["interval_days"], 7)
+        self.assertGreater(res2["interval_days"], res1["interval_days"])
         res3 = learning_state.record_quiz_practice(self.task_pg, "sec-1", selected_key="A")
-        self.assertEqual(res3["interval_days"], 21)
+        self.assertGreater(res3["interval_days"], res2["interval_days"])
         res_fail = learning_state.record_quiz_practice(self.task_pg, "sec-1", selected_key="B")
         self.assertFalse(res_fail["is_correct"])
         self.assertEqual(res_fail["interval_days"], 1)
@@ -222,7 +224,9 @@ class Milestone4CLearningTests(unittest.TestCase):
             json={"task_id": self.task_pg, "section_id": "sec-1", "annotation_id": "p1", "remembered": True},
         ).json()["data"]
         self.assertFalse(pit_res["mastered"])
-        self.assertEqual(pit_res["interval_days"], 1)
+        self.assertGreaterEqual(pit_res["interval_days"], 1)
+        self.assertGreater(pit_res["stability"], 0)
+        self.assertGreater(datetime.fromisoformat(pit_res["next_review_at"]), datetime.now(timezone.utc))
         self.assertFalse(pit_res["is_due"])
 
     def test_topic_quiz_collection_and_writeback(self):

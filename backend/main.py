@@ -1,9 +1,17 @@
+import sys
+from contextlib import redirect_stdout
+
+if __name__ == "__main__" and "--mcp" in sys.argv:
+    with redirect_stdout(sys.stderr):
+        from app.mcp_server import main as mcp_main
+    raise SystemExit(mcp_main())
+
 import os
 from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
-from starlette.middleware.cors import CORSMiddleware
+from app.core.studio_auth import StudioCORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.staticfiles import StaticFiles
 from runtime_env import load_dotenv
@@ -77,7 +85,18 @@ async def lifespan(app: FastAPI):
         logger.exception("[startup FAILED] 后端启动期异常，详见堆栈；容器会退出并由 restart 策略决定是否重试")
         raise
 
-    yield
+    from app.services import mobile_companion, mobile_companion_server
+    try:
+        if mobile_companion.read_companion_config()["enabled"]:
+            status = mobile_companion_server.sync_companion_server()
+            if not status["running"]:
+                logger.warning("移动伴侣未能启动，请检查监听设置")
+    except Exception:
+        logger.warning("无法启动移动伴侣；桌面服务仍可用")
+    try:
+        yield
+    finally:
+        mobile_companion_server.stop_companion_server()
 
 app = create_app(lifespan=lifespan)
 
@@ -87,13 +106,7 @@ CORS_ORIGIN_REGEX = resolve_cors_origin_regex()
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(StudioAuthMiddleware)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origin_regex=CORS_ORIGIN_REGEX,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+app.add_middleware(StudioCORSMiddleware, allow_origin_regex=CORS_ORIGIN_REGEX)
 register_exception_handlers(app)
 app.mount(
     runtime.static_url_path,

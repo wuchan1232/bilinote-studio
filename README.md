@@ -7,8 +7,8 @@
 <p><em>把视频教程与课程合集，变成可精读、可回看、可自测、可追问的本地学习工作台</em></p>
 
 <p>
-  <a href="https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.7.0"><img src="https://img.shields.io/github/v/release/wuchan1232/bilinote-studio?label=release&color=2563eb" alt="Release" /></a>
-  <a href="https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.7.0"><img src="https://img.shields.io/badge/platform-Windows%20x64-0ea5e9" alt="Platform" /></a>
+  <a href="https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.10.0"><img src="https://img.shields.io/github/v/release/wuchan1232/bilinote-studio?label=release&color=2563eb" alt="Release" /></a>
+  <a href="https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.10.0"><img src="https://img.shields.io/badge/platform-Windows%20x64-0ea5e9" alt="Platform" /></a>
   <a href="#从源码开发"><img src="https://img.shields.io/badge/frontend-Tauri%20%7C%20React-38bdf8" alt="Frontend" /></a>
   <a href="#从源码开发"><img src="https://img.shields.io/badge/backend-FastAPI-10b981" alt="Backend" /></a>
   <img src="https://img.shields.io/badge/LLM-OpenAI%20%7C%20Anthropic%20%7C%20Gemini-ec4899" alt="LLM" />
@@ -22,7 +22,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.7.0"><img src="https://img.shields.io/badge/立即下载-v0.7.0%20Windows-2563eb?style=for-the-badge" alt="立即下载 v0.7.0" /></a>
+  <a href="https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.10.0"><img src="https://img.shields.io/badge/立即下载-v0.10.0%20Windows-2563eb?style=for-the-badge" alt="立即下载 v0.10.0" /></a>
   &nbsp;
   <a href="docs/studio/USER_GUIDE.md"><img src="https://img.shields.io/badge/使用指南-User%20Guide-334155?style=for-the-badge" alt="使用指南" /></a>
 </p>
@@ -41,7 +41,7 @@
 
 BiliNote Studio 是基于 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote)（`v2.4.5`）独立维护的桌面版学习工作台。相比单纯的“视频转摘要”，它专注解决看技术课与长视频时的四个痛点：**字太多看不进去、回看原片来回切窗口、看完就忘、多 P 课程难整理**。
 
-> **`v0.7.0` 重点更新**：中断任务一键恢复、Groq 免费版限流排队、今日复习提醒、可选语义混合检索、合集课程总览、Obsidian / Anki 同步与运行状态页一键安装 FFmpeg（详见 [v0.7.0 发布说明](docs/releases/0.7.0.md)）。
+> **`v0.10.0` 重点更新**：正文块级原位编辑与持久撤销/重做、Chrome / Edge 浏览器扩展安全配对、FSRS v5 科学间隔重复与图像遮挡闪卡、本地 MCP Server、局域网/Tailscale 移动伴侣 PWA、关键帧视觉增强与评论勘误、跨笔记概念反链及语音听学（详见 [v0.10.0 发布说明](docs/releases/0.10.0.md)）。
 
 ## 60 秒完整演示
 

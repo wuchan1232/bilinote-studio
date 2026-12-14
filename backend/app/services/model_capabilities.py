@@ -140,6 +140,18 @@ def get_capabilities(provider_id, model_name, protocol='openai-chat'):
             'external_search_available': available()}
 
 
+def is_vision_supported(provider_id: str, model_name: str, protocol: str | None = None) -> bool | None:
+    try:
+        caps = get_capabilities(provider_id, model_name, protocol or 'openai-chat')
+        if caps.get('stale'):
+            return None
+        status = caps.get('features', {}).get('vision', {}).get('status')
+        return {'supported': True, 'unsupported': False}.get(status)
+    except Exception:
+        return None
+
+
+
 def available_efforts(provider_id, model_name, protocol):
     return ['auto', *candidates(model_name, protocol)]
 

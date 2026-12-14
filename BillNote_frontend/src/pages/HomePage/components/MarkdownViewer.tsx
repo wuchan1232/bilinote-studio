@@ -1,9 +1,9 @@
-import { lazy, Suspense, useState, useEffect, useMemo, useCallback, memo, FC } from 'react'
+import { lazy, useRef, Suspense, useState, useEffect, useMemo, useCallback, memo, FC } from 'react'
 import { useSourceNavigationStore } from '@/store/sourceNavigationStore'
 import { usePlaybackClockStore } from '@/store/playbackClockStore'
 import { resolveQuoteTargets } from '@/utils/quoteSource'
 import { resolveSearchTarget, scrollToSearchMatch } from '@/utils/searchLocation'
-import { Play, Sparkles, Loader2 } from 'lucide-react'
+import { Play, Headphones, Sparkles, Loader2, Pencil, Undo2, Redo2, X } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import {
   createUserAnnotation,
@@ -12,6 +12,7 @@ import {
   getNoteMediaInfo,
   noteMediaStreamUrl,
   translateNoteCaptions,
+  updateNoteContent,
   updateNoteLearningState,
   updateUserAnnotation,
   upgradeNoteStructured,
@@ -38,7 +39,14 @@ import { scrollToChapter } from '@/utils/noteOutline'
 import ReadingSelection, { type SelectionAnnotationDraft } from './ReadingSelection'
 import type { AssistantAnnotationDraft } from './ChatPanel'
 import { useReadingAssistantStore, permanentSessionKey, type ReadingAttachment } from '@/store/readingAssistantStore'
-import { resolveStructuredNote, structuredNoteToMindmapMarkdown } from '@/types/structuredNote'
+import { resolveStructuredNote, structuredNoteToMindmapMarkdown, type StructuredNoteDocument } from '@/types/structuredNote'
+import {
+  loadEditHistory,
+  pushEditHistory,
+  replaceHistoryEntry,
+  stepEditHistory,
+  type PersistedEditHistory,
+} from '@/utils/noteEditHistory'
 import { findPreferredReadableVersion, hasReadableContent, hasReadableTranscript, isReadableVersion } from '@/utils/readingStatus'
 import { useWorkspaceTopbar } from '@/layouts/WorkspaceTopbarContext'
 import StructuredNoteReader, { type StructuredFocusAnchor } from './StructuredNoteReader/StructuredNoteReader'
@@ -54,6 +62,7 @@ const ChatPanel = lazy(() => import('@/pages/HomePage/components/ChatPanel.tsx')
 const TranscriptViewer = lazy(() => import('@/pages/HomePage/components/transcriptViewer.tsx'))
 const SelectionAnnotationDialog = lazy(() => import('./SelectionAnnotationDialog'))
 const RelatedNotesSection = lazy(() => import('./RelatedNotesSection'))
+const AudioStudyBar = lazy(() => import('@/components/AudioStudyBar'))
 const LegacyMarkdownBody = lazy(() => import('./LegacyMarkdownBody'))
 const MiniMediaPlayer = lazy(() => import('./MiniMediaPlayer'))
 
@@ -129,11 +138,24 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const [rightDockTab, setRightDockTab] = useState<'chat' | 'transcript' | null>(null)
   const [chatLayoutMode, setChatLayoutMode] = useState<'half' | 'full'>('half')
   const [transcriptJumpTime, setTranscriptJumpTime] = useState<number | null>(null)
-  const [mediaInfo, setMediaInfo] = useState<NoteMediaInfo | null>(null)
+  const [mediaRecord, setMediaRecord] = useState<{ taskId: string; info: NoteMediaInfo } | null>(null)
+  const mediaInfo = mediaRecord?.taskId === currentTaskId ? mediaRecord.info : null
+  const setMediaInfo = useCallback((info: NoteMediaInfo | null) => {
+    setMediaRecord(info ? { taskId: currentTaskId, info } : null)
+  }, [currentTaskId])
+  const [studyTask, setStudyTask] = useState('')
+  const pendingSeek = useRef<{ taskId: string; seconds: number } | null>(null)
+  const lastSeekSource = useRef<typeof source | null>(null)
   const [miniPlayerOpen, setMiniPlayerOpen] = useState(false)
   const [mediaSeekCommand, setMediaSeekCommand] = useState<MediaSeekCommand | null>(null)
   const [structuredAnchor, setStructuredAnchor] = useState<StructuredFocusAnchor | null>(null)
   const [upgradingStructured, setUpgradingStructured] = useState(false)
+  const [noteEditMode, setNoteEditMode] = useState(false)
+  const [savingNoteEdit, setSavingNoteEdit] = useState(false)
+  const [structuredHistory, setStructuredHistory] = useState<PersistedEditHistory<StructuredNoteDocument> | null>(null)
+  const [markdownHistory, setMarkdownHistory] = useState<PersistedEditHistory<string> | null>(null)
+  const historyBusyRef = useRef(false)
+  const skipHistoryReloadRef = useRef(false)
   const [quizAnswers, setQuizAnswers] = useState<Record<string, string>>({})
   const [userAnnotations, setUserAnnotations] = useState<UserAnnotationRecord[]>([])
   const [annoDraft, setAnnoDraft] = useState<SelectionAnnotationDraft | null>(null)
@@ -142,6 +164,9 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   useEffect(() => {
     setMiniPlayerOpen(false)
     setMediaSeekCommand(null)
+    pendingSeek.current = null
+    lastSeekSource.current = null
+    setStudyTask('')
     usePlaybackClockStore.getState().setSeconds(null)
     setTranscriptJumpTime(null)
     if (!currentTaskId) {
@@ -157,7 +182,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
         if (active) setMediaInfo({ available: false, media_type: null, size: 0, url: null })
       })
     return () => { active = false }
-  }, [currentTaskId])
+  }, [currentTaskId, setMediaInfo])
 
   useEffect(() => {
     setAnnoDraft(null)
@@ -404,7 +429,9 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     }
   }, [currentTaskId, source?.note_id, source?.version_id, setCurrentVerId])
   useEffect(() => {
-    if (!source || !currentTask || source.note_id !== currentTask.id) return
+    if (!source) { lastSeekSource.current = null; return }
+    if (source !== lastSeekSource.current) pendingSeek.current = null
+    if (!currentTask || source.note_id !== currentTask.id) return
     const clear = useSourceNavigationStore.getState().clear
     if (source.version_id && Array.isArray(currentTask.markdown)) {
       if (!currentTask.markdown.some(version => version.ver_id === source.version_id)) { toast.error('来源版本已不可用，原引用片段仍保留在对话中'); clear(); return }
@@ -416,6 +443,11 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
       return
     }
     setViewMode('preview')
+    if (source.start_time != null && Number.isFinite(source.start_time) && source.start_time >= 0
+        && lastSeekSource.current !== source) {
+      pendingSeek.current = { taskId: currentTask.id, seconds: source.start_time }
+      lastSeekSource.current = source
+    }
     if ((source.section_id || source.quiz_id || source.annotation_id) && structuredNote) {
       if (rightDockTab === 'chat' && chatLayoutMode === 'full') {
         setChatLayoutMode('half')
@@ -430,11 +462,10 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
       return
     }
     if (source.start_time != null) {
-      if (canUseTranscript) {
-        setTranscriptJumpTime(source.start_time)
-        setChatLayoutMode(prev => (prev === 'full' ? 'half' : prev))
-        setRightDockTab('transcript')
-      }
+      if (!canUseTranscript) { clear(); return }
+      setTranscriptJumpTime(source.start_time)
+      setChatLayoutMode(prev => (prev === 'full' ? 'half' : prev))
+      setRightDockTab('transcript')
     } else if (rightDockTab === 'chat' && chatLayoutMode === 'full') {
       setChatLayoutMode('half')
     }
@@ -579,6 +610,18 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     usePlaybackClockStore.getState().setSeconds(nextSec)
   }, [playerAvailable])
 
+  // The source may clear before the asynchronous media probe returns.
+  useEffect(() => {
+    const target = pendingSeek.current
+    if (!target || target.taskId !== currentTaskId) return
+    if (playerAvailable) {
+      pendingSeek.current = null
+      seekLocalMedia(target.seconds, false)
+    } else if (mediaInfo) {
+      pendingSeek.current = null
+    }
+  }, [source, currentTaskId, hasReadableBody, currentVerId, mediaInfo, playerAvailable, seekLocalMedia])
+
   const jumpNoteTime = useCallback((seconds: number, originUrl: string | null) => {
     if (!currentTask) return
     const segments = currentTask.transcript?.segments || []
@@ -630,7 +673,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     if (!onlineEmbed) {
       setMiniPlayerOpen(false)
     }
-  }, [onlineEmbed])
+  }, [onlineEmbed, setMediaInfo])
 
   const handlePlayerClose = useCallback(() => {
     setMiniPlayerOpen(false)
@@ -656,6 +699,216 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     if (!currentTaskId) return
     setRefinement({ taskId: currentTaskId, versionId: activeVersionId, texts: [], sectionIds: [sectionId] })
   }, [activeVersionId, currentTaskId])
+
+  useEffect(() => {
+    setNoteEditMode(false)
+  }, [currentTaskId])
+
+  const isLatestEditableVersion = Boolean(
+    currentTask
+    && !currentTask.archived_at
+    && currentTask.status === 'SUCCESS'
+    && (!Array.isArray(currentTask.markdown) || currentTask.markdown[0]?.ver_id === activeVersionId),
+  )
+
+  useEffect(() => {
+    if (!isLatestEditableVersion) setNoteEditMode(false)
+  }, [isLatestEditableVersion])
+
+  const previousVersion = Array.isArray(currentTask?.markdown) && currentTask.markdown.length > 1
+    ? currentTask.markdown[1]
+    : null
+
+  useEffect(() => {
+    if (!currentTaskId || !isLatestEditableVersion) {
+      setStructuredHistory(null)
+      setMarkdownHistory(null)
+      return
+    }
+    if (skipHistoryReloadRef.current) {
+      skipHistoryReloadRef.current = false
+      return
+    }
+    if (structuredNote) {
+      const fallback = previousVersion
+        ? resolveStructuredNote(previousVersion, previousVersion.content || '')
+        : null
+      setStructuredHistory(loadEditHistory(currentTaskId, 'structured', structuredNote, fallback))
+      setMarkdownHistory(null)
+    } else if (selectedContent) {
+      const fallback = previousVersion?.content || null
+      setMarkdownHistory(loadEditHistory(currentTaskId, 'markdown', selectedContent, fallback))
+      setStructuredHistory(null)
+    }
+  }, [currentTaskId, isLatestEditableVersion, previousVersion, selectedContent, structuredNote])
+
+  const activeEditHistory = structuredNote ? structuredHistory : markdownHistory
+  const canUndoEdit = Boolean(activeEditHistory && activeEditHistory.index > 0)
+  const canRedoEdit = Boolean(activeEditHistory && activeEditHistory.index < activeEditHistory.entries.length - 1)
+
+  const applySavedTask = useCallback((updated: Awaited<ReturnType<typeof updateNoteContent>>) => {
+    if (!updated?.id) return
+    useTaskStore.getState().updateTaskContent(updated.id, updated)
+    if (Array.isArray(updated.markdown) && updated.markdown[0]?.ver_id) {
+      setCurrentVerId(updated.markdown[0].ver_id)
+    }
+  }, [setCurrentVerId])
+
+  const persistStructuredUpdate = useCallback(async (
+    nextDoc: StructuredNoteDocument,
+    mode: 'edit' | 'undo' | 'redo',
+  ): Promise<{ updated: Awaited<ReturnType<typeof updateNoteContent>>; savedDoc: StructuredNoteDocument } | null> => {
+    if (!currentTask || !isLatestEditableVersion) return null
+    setSavingNoteEdit(true)
+    try {
+      const updated = await updateNoteContent(currentTask.id, {
+        structured: nextDoc as unknown as Record<string, unknown>,
+        expected_version_id: activeVersionId || undefined,
+        expected_updated_at: currentTask.updated_at || undefined,
+      })
+      const latestVer = Array.isArray(updated?.markdown) ? updated.markdown[0] : undefined
+      const savedDoc = resolveStructuredNote(latestVer, latestVer?.content || '') ?? nextDoc
+      return { updated, savedDoc }
+    } catch (error) {
+      const err = error as { code?: number; msg?: string; message?: string }
+      if (err?.code === 409) {
+        toast.error(err.msg || '笔记已被更新，正在刷新最新内容')
+        void useTaskStore.getState().loadTask(currentTask.id)
+      } else {
+        toast.error(err?.msg || err?.message || (mode === 'edit' ? '保存修改失败' : '同步历史版本失败'))
+      }
+      if (mode === 'edit') throw error
+      return null
+    } finally {
+      setSavingNoteEdit(false)
+    }
+  }, [activeVersionId, currentTask, isLatestEditableVersion])
+
+  const persistMarkdownUpdate = useCallback(async (
+    nextMarkdown: string,
+    mode: 'edit' | 'undo' | 'redo',
+  ): Promise<{ updated: Awaited<ReturnType<typeof updateNoteContent>>; savedMarkdown: string } | null> => {
+    if (!currentTask || !isLatestEditableVersion) return null
+    setSavingNoteEdit(true)
+    try {
+      const updated = await updateNoteContent(currentTask.id, {
+        markdown: nextMarkdown,
+        expected_version_id: activeVersionId || undefined,
+        expected_updated_at: currentTask.updated_at || undefined,
+      })
+      const latestRaw = Array.isArray(updated?.markdown) ? updated.markdown[0]?.content : undefined
+      const savedMarkdown = typeof latestRaw === 'string' ? latestRaw : nextMarkdown
+      return { updated, savedMarkdown }
+    } catch (error) {
+      const err = error as { code?: number; msg?: string; message?: string }
+      if (err?.code === 409) {
+        toast.error(err.msg || '笔记已被更新，正在刷新最新内容')
+        void useTaskStore.getState().loadTask(currentTask.id)
+      } else {
+        toast.error(err?.msg || err?.message || (mode === 'edit' ? '保存失败' : '同步历史版本失败'))
+      }
+      if (mode === 'edit') throw error
+      return null
+    } finally {
+      setSavingNoteEdit(false)
+    }
+  }, [activeVersionId, currentTask, isLatestEditableVersion])
+
+  const handleSaveStructuredDocument = useCallback(async (nextDoc: StructuredNoteDocument) => {
+    if (!currentTask || !isLatestEditableVersion) return
+    const result = await persistStructuredUpdate(nextDoc, 'edit')
+    if (!result) return
+    const base = structuredHistory ?? loadEditHistory(currentTask.id, 'structured', structuredNote || result.savedDoc)
+    const nextHistory = pushEditHistory(currentTask.id, 'structured', base, result.savedDoc)
+    skipHistoryReloadRef.current = true
+    setStructuredHistory(nextHistory)
+    applySavedTask(result.updated)
+  }, [applySavedTask, currentTask, isLatestEditableVersion, persistStructuredUpdate, structuredHistory, structuredNote])
+
+  const handleSaveLegacyMarkdown = useCallback(async (nextMarkdown: string) => {
+    if (!currentTask || !isLatestEditableVersion || savingNoteEdit) return
+    const result = await persistMarkdownUpdate(nextMarkdown, 'edit')
+    if (!result) return
+    const base = markdownHistory ?? loadEditHistory(currentTask.id, 'markdown', selectedContent)
+    const nextHistory = pushEditHistory(currentTask.id, 'markdown', base, result.savedMarkdown)
+    skipHistoryReloadRef.current = true
+    setMarkdownHistory(nextHistory)
+    applySavedTask(result.updated)
+  }, [applySavedTask, currentTask, isLatestEditableVersion, markdownHistory, persistMarkdownUpdate, savingNoteEdit, selectedContent])
+
+  const handleStepEditHistory = useCallback(async (delta: -1 | 1) => {
+    if (!currentTask || !isLatestEditableVersion || historyBusyRef.current || savingNoteEdit) return
+    historyBusyRef.current = true
+    try {
+      if (structuredNote && structuredHistory) {
+        const stepped = stepEditHistory(currentTask.id, 'structured', structuredHistory, delta)
+        if (!stepped) return
+        const result = await persistStructuredUpdate(stepped.value, delta < 0 ? 'undo' : 'redo')
+        if (!result) {
+          stepEditHistory(currentTask.id, 'structured', stepped.nextHistory, (delta * -1) as -1 | 1)
+          setStructuredHistory(structuredHistory)
+        } else {
+          const synced = replaceHistoryEntry(currentTask.id, 'structured', stepped.nextHistory, result.savedDoc)
+          skipHistoryReloadRef.current = true
+          setStructuredHistory(synced)
+          applySavedTask(result.updated)
+        }
+      } else if (!structuredNote && markdownHistory) {
+        const stepped = stepEditHistory(currentTask.id, 'markdown', markdownHistory, delta)
+        if (!stepped) return
+        const result = await persistMarkdownUpdate(stepped.value, delta < 0 ? 'undo' : 'redo')
+        if (!result) {
+          stepEditHistory(currentTask.id, 'markdown', stepped.nextHistory, (delta * -1) as -1 | 1)
+          setMarkdownHistory(markdownHistory)
+        } else {
+          const synced = replaceHistoryEntry(currentTask.id, 'markdown', stepped.nextHistory, result.savedMarkdown)
+          skipHistoryReloadRef.current = true
+          setMarkdownHistory(synced)
+          applySavedTask(result.updated)
+        }
+      }
+    } finally {
+      historyBusyRef.current = false
+    }
+  }, [
+    applySavedTask,
+    currentTask,
+    isLatestEditableVersion,
+    markdownHistory,
+    persistMarkdownUpdate,
+    persistStructuredUpdate,
+    savingNoteEdit,
+    structuredHistory,
+    structuredNote,
+  ])
+
+  useEffect(() => {
+    if (!noteEditMode || !isLatestEditableVersion) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return
+      const target = event.target
+      const inEditable = target instanceof HTMLElement
+        && (target.isContentEditable || Boolean(target.closest('input, textarea, select')))
+      if (inEditable) return
+
+      const mod = event.ctrlKey || event.metaKey
+      const key = event.key.toLowerCase()
+      if (mod && !event.altKey && key === 'z' && !event.shiftKey) {
+        if (!canUndoEdit) return
+        event.preventDefault()
+        void handleStepEditHistory(-1)
+      } else if (mod && !event.altKey && ((key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey))) {
+        if (!canRedoEdit) return
+        event.preventDefault()
+        void handleStepEditHistory(1)
+      } else if (event.key === 'Escape') {
+        event.preventDefault()
+        setNoteEditMode(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [canRedoEdit, canUndoEdit, handleStepEditHistory, isLatestEditableVersion, noteEditMode])
 
   const handleTranscriptSeekTime = useCallback((sec: number) => {
     if (playerAvailable) {
@@ -728,6 +981,64 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
           ) : (
             <div className="flex flex-1 overflow-hidden bg-background">
               <ReaderPane key={`${currentTask.id}:${activeVersionId}`} taskId={currentTask.id} versionId={activeVersionId} content={selectedContent || structuredNote?.title || ''} title={noteTitle(currentTask, '笔记')}>
+                <div className="reader-study-entry">
+                  {isLatestEditableVersion && (
+                    noteEditMode ? (
+                      <div className="reader-edit-pill" role="toolbar" aria-label="编辑历史控制">
+                        <button
+                          type="button"
+                          className="reader-edit-pill-btn"
+                          disabled={!canUndoEdit || savingNoteEdit}
+                          aria-label="撤销"
+                          title="后退撤销 (Ctrl+Z)"
+                          onClick={() => void handleStepEditHistory(-1)}
+                        >
+                          <Undo2 size={14} strokeWidth={1.8} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className="reader-edit-pill-btn"
+                          disabled={!canRedoEdit || savingNoteEdit}
+                          aria-label="重做"
+                          title="前进重做 (Ctrl+Y)"
+                          onClick={() => void handleStepEditHistory(1)}
+                        >
+                          <Redo2 size={14} strokeWidth={1.8} aria-hidden="true" />
+                        </button>
+                        <span className="reader-edit-pill-sep" aria-hidden="true" />
+                        <button
+                          type="button"
+                          className="reader-edit-pill-btn is-close"
+                          aria-label="退出编辑模式"
+                          title="退出编辑 (Esc)"
+                          onClick={() => setNoteEditMode(false)}
+                        >
+                          <X size={14} strokeWidth={1.85} aria-hidden="true" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="reader-edit-trigger"
+                        aria-label="进入编辑模式"
+                        title="编辑笔记（点击任意段落修改）"
+                        onClick={() => setNoteEditMode(true)}
+                      >
+                        <Pencil size={13.5} strokeWidth={1.8} aria-hidden="true" />
+                      </button>
+                    )
+                  )}
+                  <button type="button" className="reader-study-chip" aria-expanded={studyTask === currentTaskId}
+                    onClick={() => setStudyTask(old => old === currentTaskId ? '' : currentTaskId)}>
+                    <Headphones size={14} aria-hidden="true" />听要点
+                  </button>
+                </div>
+                {studyTask === currentTaskId && (
+                  <Suspense fallback={null}>
+                    <AudioStudyBar open scope="note" taskId={currentTaskId} title={currentTaskTitle}
+                      onClose={() => setStudyTask('')} />
+                  </Suspense>
+                )}
                 <VideoBanner
                   audioMeta={currentTask.audioMeta}
                   videoUrl={currentTask.formData?.video_url}
@@ -763,6 +1074,8 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                   {structuredNote ? (
                     <StructuredNoteReader
                       doc={structuredNote}
+                      taskId={currentTask.id}
+                      archived={Boolean(currentTask.archived_at)}
                       baseURL={baseURL}
                       resourceBase={resourceBase}
                       videoUrl={currentTask.formData?.video_url}
@@ -778,11 +1091,20 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                       onEditUserAnnotation={!currentTask.archived_at ? handleEditUserAnnotation : undefined}
                       onDeleteUserAnnotation={!currentTask.archived_at ? handleDeleteUserAnnotation : undefined}
                       onRefineSection={!currentTask.archived_at ? handleRefineSection : undefined}
+                      onSaveDocument={isLatestEditableVersion ? handleSaveStructuredDocument : undefined}
+                      editMode={noteEditMode}
                     />
                   ) : (
                     <>
                       <Suspense fallback={<div className="py-6 text-xs text-muted-foreground">正在加载正文…</div>}>
-                        <LegacyMarkdownBody content={selectedContent} baseURL={baseURL} resourceBase={resourceBase} />
+                        <LegacyMarkdownBody
+                          content={selectedContent}
+                          baseURL={baseURL}
+                          resourceBase={resourceBase}
+                          editMode={noteEditMode && isLatestEditableVersion}
+                          savingEdit={savingNoteEdit}
+                          onSaveMarkdown={isLatestEditableVersion ? handleSaveLegacyMarkdown : undefined}
+                        />
                       </Suspense>
                       {userAnnotations.length > 0 && (
                         <section className="related-notes-strip" aria-label="个人批注">
@@ -817,7 +1139,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                 </ReadingSelection>
                 {currentTaskId && (
                   <Suspense fallback={null}>
-                    <RelatedNotesSection taskId={currentTaskId} />
+                    <RelatedNotesSection key={currentTaskId} taskId={currentTaskId} />
                   </Suspense>
                 )}
                 </NoteImageChatContext.Provider>

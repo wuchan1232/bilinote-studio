@@ -1,0 +1,9 @@
+{
+  "name": "BiliNote 手机伴侣",
+  "short_name": "BiliNote",
+  "start_url": "./mobile.html",
+  "display": "standalone",
+  "background_color": "#f4f5f8",
+  "theme_color": "#1a62d6",
+  "icons": [{ "src": "./studio-icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
