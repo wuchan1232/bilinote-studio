@@ -19,12 +19,30 @@ export function isCollectionOverview(task: { formData?: { kind?: string } | null
   return task?.formData?.kind === COLLECTION_OVERVIEW_KIND
 }
 
-/** The note id a `#note/<id>` link points to, or null for any other link. */
+export function parseNoteLinkTarget(href: string | undefined | null): {
+  taskId: string; timestamp?: number; sectionId?: string
+} | null {
+  if (!href?.startsWith(NOTE_LINK_PREFIX)) return null
+  const parts = /^([^?#]+)(?:\?t=(\d+(?:\.\d+)?))?(?:#([^?#]+))?$/.exec(href.slice(NOTE_LINK_PREFIX.length))
+  if (!parts) return null
+  try {
+    const taskId = decodeURIComponent(parts[1])
+    if (!NOTE_ID.test(taskId)) return null
+    const timestamp = parts[2] === undefined ? undefined : Number(parts[2])
+    if (timestamp !== undefined && !Number.isFinite(timestamp)) return null
+    const sectionId = parts[3] === undefined ? undefined : decodeURIComponent(parts[3])
+    if (sectionId !== undefined && !/^[\p{L}\p{N}_.:-]{1,160}$/u.test(sectionId)) return null
+    return {
+      taskId,
+      ...(timestamp === undefined ? {} : { timestamp }),
+      ...(sectionId === undefined ? {} : { sectionId }),
+    }
+  } catch { return null }
+}
+
+/** Keep the ID-only API for callers that do not navigate into the note. */
 export function noteLinkTarget(href: string | undefined | null): string | null {
-  if (!href || !href.startsWith(NOTE_LINK_PREFIX)) return null
-  let id = href.slice(NOTE_LINK_PREFIX.length)
-  try { id = decodeURIComponent(id) } catch { return null }
-  return NOTE_ID.test(id) ? id : null
+  return parseNoteLinkTarget(href)?.taskId ?? null
 }
 
 /** Finished episodes among the selection, oldest first, which is the order a collection was imported in. */

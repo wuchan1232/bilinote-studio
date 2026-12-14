@@ -14,6 +14,8 @@ def create_app(lifespan) -> FastAPI:
     from .routers import mcp_settings, mobile_companion
     app.include_router(mcp_settings.router, prefix="/api")
     app.include_router(mobile_companion.router, prefix="/api")
+    from .routers import audio_study
+    app.include_router(audio_study.router, prefix="/api")
     from .routers import ingestion
     app.include_router(ingestion.router, prefix="/api")
     app.include_router(note.router, prefix="/api")

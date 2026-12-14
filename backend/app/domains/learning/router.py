@@ -4,12 +4,36 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, StrictStr
 
 from app.utils.response import ResponseWrapper as R
 
 router = APIRouter(tags=["learning"])
+
+
+@router.get("/learning/notes/{task_id}/concepts")
+@router.get("/notes/{task_id}/concepts")
+def note_concepts(task_id: str, limit: str = "8"):
+    from app.services import concept_index
+
+    try:
+        return R.success(concept_index.get_note_backlinks(task_id, limit_concepts=int(limit)))
+    except FileNotFoundError as exc:
+        return R.error(str(exc), code=404)
+    except ValueError:
+        return R.error("笔记 ID 或数量无效", code=400)
+
+
+@router.get("/learning/concepts/search")
+def concept_search(term: str = Query(..., min_length=1, max_length=100),
+                   limit: int = Query(20, ge=1, le=50)):
+    from app.services import concept_index
+
+    try:
+        return R.success(concept_index.query_concept(term, limit=limit))
+    except ValueError as exc:
+        return R.error(str(exc), code=400)
 
 
 class LearningStateUpdateRequest(BaseModel):

@@ -125,6 +125,8 @@ class NoteGenerator:
         generation_options=None,
         request_id: Optional[str] = None,
         output_language: str = "zh-CN",
+        smart_visual_keyframes: bool = False,
+        bilibili_errata: bool = False,
     ) -> NoteResult | None:
         """
         主流程：按步骤依次下载、转写、GPT 总结、截图/链接处理、存库、返回 NoteResult。
@@ -151,6 +153,15 @@ class NoteGenerator:
             grid_size = []
         if frame_mode not in ('dynamic', 'fixed'):
             raise ValueError('frame_mode must be dynamic or fixed')
+        visual_enhanced = False
+        if smart_visual_keyframes:
+            from app.services import model_capabilities
+            visual_enhanced = model_capabilities.is_vision_supported(provider_id, model_name) is not False
+            video_understanding = visual_enhanced
+            if not visual_enhanced:
+                logger.warning("模型不支持视觉输入，改用文本生成")
+            elif not grid_size:
+                grid_size = [2, 2]
         screenshot = screenshot or 'screenshot' in (_format or [])
         self.video_img_urls = []
         self.video_image_ranges = []
@@ -280,13 +291,22 @@ class NoteGenerator:
             if (screenshot or video_understanding) and self.video_path:
                 self._update_status(task_id, TaskStatus.FORMATTING, message="选取视频证据帧")
                 self._prepare_video_evidence(transcript, task_id, frame_mode, video_interval,
-                                             grid_size, video_understanding)
+                                             grid_size, video_understanding,
+                                             **({'visual_enhanced': True} if visual_enhanced else {}))
             elif video_understanding and not self.video_img_urls and local_images:
                 # 纯图文/附带原帖配图场景：直接编码本地化配图传给多模态模型，零 FFmpeg 依赖
                 self._prepare_local_image_evidence(local_images)
 
             # 3. GPT 总结
             check_cancel()
+            errata_context = None
+            if bilibili_errata and platform == 'bilibili':
+                try:
+                    from app.downloaders.bilibili_errata import fetch_bilibili_errata
+                    errata_context = fetch_bilibili_errata(video_url).get('text') or None
+                except Exception:
+                    logger.debug("未取得可核验的勘误线索")
+                check_cancel()
             markdown = self._summarize_text(
                 audio_meta=audio_meta,
                 transcript=transcript,
@@ -299,6 +319,7 @@ class NoteGenerator:
                 extras=extras,
                 video_img_urls=self.video_img_urls,
                 output_language=output_language,
+                **({'errata_context': errata_context} if errata_context else {}),
             )
             note_diagnostics.record_event(task_id, 'model_completed')
             check_cancel()
@@ -697,7 +718,7 @@ class NoteGenerator:
             raise
 
     def _prepare_video_evidence(self, transcript, task_id, frame_mode='dynamic',
-                                video_interval=0, grid_size=None, video_understanding=False):
+                                video_interval=0, grid_size=None, video_understanding=False, visual_enhanced=False):
         """One local extraction; images reach a model only for explicit video understanding."""
         _vr = globals().get("VideoReader")
         if _vr is None:
@@ -708,9 +729,14 @@ class NoteGenerator:
         reader = _vr(video_path=str(self.video_path), grid_size=tuple(grid_size or [2, 2]),
                              frame_interval=video_interval if video_interval > 0 else 6,
                              frame_mode=frame_mode, subtitle_segments=transcript.segments,
-                             frame_budget=120, save_quality=80,
+                             frame_budget=24 if visual_enhanced else 120, save_quality=80,
                              frame_dir=str(run_dir / 'frames'), grid_dir=str(run_dir / 'grids'),
                              manifest_path=str(run_dir / 'frame_evidence.json'))
+        if video_understanding and visual_enhanced and frame_mode == 'dynamic' and hasattr(reader, 'extract_frames'):
+            reader.extract_frames()
+            if reader.evidence and all(item.get('path') for item in reader.evidence):
+                self._smart_select_visual_frames(reader, grid_size or [2, 2], transcript.segments)
+                return
         if video_understanding:
             urls = reader.run()
             if not urls:
@@ -722,6 +748,50 @@ class NoteGenerator:
             self.video_image_ranges = []
         self.frame_evidence = reader.evidence
         self.video_duration = reader.duration
+
+    def _smart_select_visual_frames(self, reader, grid_size, segments):
+        """Rank local candidates before constructing model inputs; never send discarded frames."""
+        import base64
+        from io import BytesIO
+        from PIL import Image
+        from app.utils.dynamic_frames import frame_information_density, frame_metrics, select_keyframes
+
+        rows, cols = grid_size
+        if not (1 <= rows <= 8 and 1 <= cols <= 8 and rows * cols <= 24):
+            raise ValueError("视觉网格尺寸超出范围")
+        samples, previous = [], None
+        for item in sorted(reader.evidence, key=lambda x: x['time']):
+            path = Path(item['path']).resolve()
+            path.relative_to((self.run_dir / 'frames').resolve())
+            with Image.open(path) as im:
+                gray = im.convert('L').resize((256, 144))
+            g, local, fraction = frame_metrics(previous, gray) if previous is not None else (0, 0, 0)
+            sample = dict(item, info_density=frame_information_density(gray))
+            sample.setdefault('global_change', g)
+            sample.setdefault('local_change', local)
+            sample.setdefault('changed_tile_fraction', fraction)
+            samples.append(sample)
+            previous = gray
+        frames = select_keyframes(samples, reader.duration, budget=24,
+                                  subtitle_segments=segments, visual_enhanced=True)
+        if not frames:
+            raise ValueError("未取得有效视觉证据")
+        urls, spans = [], []
+        size = rows * cols
+        for offset in range(0, len(frames), size):
+            batch = frames[offset:offset + size]
+            grid = Image.new('RGB', (640 * cols, 360 * ((len(batch) + cols - 1) // cols)))
+            for i, item in enumerate(batch):
+                with Image.open(item['path']) as image:
+                    image.thumbnail((640, 360))
+                    grid.paste(image.convert('RGB'), (640 * (i % cols), 360 * (i // cols)))
+            stream = BytesIO()
+            grid.save(stream, 'JPEG', quality=80)
+            urls.append('data:image/jpeg;base64,' + base64.b64encode(stream.getvalue()).decode('ascii'))
+            spans.append(dict(start=batch[0]['time'], end=min(reader.duration, batch[-1]['time'] + .001)))
+        self.video_img_urls, self.video_image_ranges = urls, spans
+        self.frame_evidence, self.video_duration = frames, reader.duration
+
 
     def _prepare_local_image_evidence(self, local_images: list[dict]) -> None:
         """将纯图文推文等来源的本地化配图直接编码注入多模态输入（零 FFmpeg 依赖）。"""
@@ -857,6 +927,7 @@ class NoteGenerator:
         extras: Optional[str],
         video_img_urls: List[str],
         output_language: str = "zh-CN",
+        errata_context: Optional[str] = None,
     ) -> str | None:
         """
         调用 GPT 对转写结果进行总结，生成 Markdown 文本并缓存。
@@ -901,6 +972,7 @@ class NoteGenerator:
             structured=True,
             output_language=output_language,
             post_context=post_context,
+            **({'errata_context': errata_context} if errata_context else {}),
         )
 
         try:

@@ -24,4 +24,5 @@ class GPTSource:
     structured: bool = False
     output_language: Optional[str] = "zh-CN"
     post_context: Optional[str] = None
+    errata_context: Optional[str] = None
 

@@ -199,6 +199,8 @@ def desktop(args, work):
     guide = ROOT / "docs/studio/USER_GUIDE.md"
     if guide.exists():
         shutil.copy2(guide, payload / "USER_GUIDE.md")
+    if (work / "frontend" / "mobile.html").is_file():
+        shutil.copytree(work / "frontend", payload / "mobile_dist", dirs_exist_ok=True)
     extra_licenses = work / "extra-licenses"
     if extra_licenses.exists():
         shutil.copytree(extra_licenses, payload / "licenses/Extra", dirs_exist_ok=True, ignore=shutil.ignore_patterns("*REFERENCE-ONLY*"))
@@ -229,6 +231,7 @@ def desktop(args, work):
                       '!macroend', '!macro NSIS_HOOK_PREUNINSTALL',
                       '  !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"',
                       '  RMDir /r "$INSTDIR\\_internal"', '  RMDir /r "$INSTDIR\\licenses"',
+                      '  RMDir /r "$INSTDIR\\mobile_dist"',
                       '  Delete "$INSTDIR\\LICENSE.txt"', '  Delete "$INSTDIR\\USER_GUIDE.md"', '!macroend']
     hooks.write_text('\n'.join(install_lines) + '\n', encoding="utf-8")
     updater_pubkey = read_updater_pubkey(args.updater_pubkey)

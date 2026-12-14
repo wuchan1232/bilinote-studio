@@ -38,6 +38,7 @@ schema_version resource_base columns column_modes steps caption language code or
 summary keywords value mode style model_name excerpt match_text match_kind char_offset locator
 returned offset limit has_more next_offset scope folder_id folder_name query warnings warning_count
 ok url total_count note_count
+track_id tracks provider voice duration_seconds size_bytes mime_type format item_count script
 """.split())
 _UNSAFE = re.compile(
     r"(?i)(?:(?<![A-Z])[A-Z]:[\\/]|\\\\|file:|(?<!\w)/(?:home|users|private|var|tmp|etc|opt|root|mnt|volumes|data|workspace|srv)/"
@@ -128,7 +129,18 @@ class _Guard:
                     (b"referrer-policy", b"no-referrer"), (b"x-content-type-options", b"nosniff")]
             await send(message)
 
-        if path.startswith(("/api", "/static/")) and not has_companion_access(scope):
+        if path.startswith("/api/audio-study"):
+            req = Request(scope)
+            listing = path == "/api/audio-study/tracks" and req.method == "GET"
+            streaming = (req.method in ("GET", "HEAD") and
+                         re.fullmatch(r"/api/audio-study/tracks/trk_[0-9a-f]{32}/stream", path))
+            tokens = req.headers.getlist("x-companion-token")
+            allowed = (bool(listing or streaming) and len(tokens) == 1 and bool(tokens[0])
+                       and all(k in ("scope", "task_id") for k in req.query_params)
+                       and pairing.verify_companion_token(tokens[0]))
+        else:
+            allowed = not path.startswith(("/api", "/static/")) or has_companion_access(scope)
+        if not allowed:
             return await JSONResponse(dict(code=403, msg="伴侣令牌或接口无效", data=None), 403)(
                 scope, receive, secured)
         await self.app(scope, receive, secured)
@@ -167,6 +179,16 @@ def create_companion_app():
     @app.exception_handler(RequestValidationError)
     async def invalid(request: Request, exc):
         return JSONResponse(dict(code=400, msg="请求参数无效", data=None), 400)
+
+    @app.get("/api/audio-study/tracks")
+    def audio_tracks(scope: str | None = None, task_id: str | None = None):
+        from app.services import audio_study
+        return _result(lambda: {"items": audio_study.list_tracks(scope, task_id)})
+
+    @app.api_route("/api/audio-study/tracks/{track_id}/stream", methods=["GET", "HEAD"])
+    def audio_stream(request: Request, track_id: str):
+        from app.routers.audio_study import stream
+        return stream(request, track_id)
 
     @app.get("/api/companion/ping")
     def ping():

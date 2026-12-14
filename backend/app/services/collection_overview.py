@@ -34,7 +34,53 @@ MAX_OUTPUT_TOKENS = 8000
 CHECK_DELAY_SECONDS = 1.0
 STATE_DIR: Path | None = None
 _LOCK = threading.RLock()
-_LINK_RE = re.compile(r"\[([^\]\n]*)\]\(#note/([^)\s]+)\)")
+_LINK_RE = re.compile(r"!?\[([^\]\n]*)\]\(((?:[^()]|\([^()]*\))*)\)")
+_NOTE_TARGET = re.compile(r"#note/([A-Za-z0-9_-]+)(?:\?t=[0-9]+(?:\.[0-9]+)?)?(?:#[\w-]+)?")
+
+
+def _safe_https(target):
+    # Validate the original text before urlsplit strips whitespace/controls.
+    from urllib.parse import unquote, urlsplit
+    from unicodedata import category
+
+    if not target.lower().startswith("https://") or re.search(r'[\\<>"\s]|%(?![0-9a-fA-F]{2})', target):
+        return False
+    if any(category(c) in ("Cc", "Cf", "Cs") for c in unquote(target)):
+        return False
+    try:
+        url = urlsplit(target)
+        if (not url.hostname or url.username is not None or url.netloc.endswith(":")
+                or "%" in url.netloc or url.port == 0):
+            return False
+        if ":" in url.hostname:
+            # urlsplit validates the bracketed IPv6 address itself.
+            return bool(re.fullmatch(r"\[[0-9a-fA-F:.]+\](?::[0-9]+)?", url.netloc))
+        host = url.hostname.encode("idna").decode("ascii").removesuffix(".")
+        return len(host) <= 253 and all(
+            re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", part)
+            for part in host.split("."))
+    except (ValueError, UnicodeError):
+        return False
+
+
+def _time_hint(node):
+    if isinstance(node, dict):
+        for key in ("timestamp", "start_seconds", "start_sec", "start_time", "start"):
+            value = str(node.get(key, ""))
+            if re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,9})?", value):
+                seconds = int(value.split(".")[0])
+                return f" [{seconds // 60:02d}:{seconds % 60:02d} t={value}]"
+        node = list(node.values())
+    if isinstance(node, list):
+        for item in node:
+            hint = _time_hint(item)
+            if hint:
+                return hint
+    return ""
+
+
+def _plain_title(title):
+    return re.sub(r"[\[\]<>\\\r\n]", " ", title).strip()
 
 
 # ------------------------------------------------------------------ sources
@@ -62,17 +108,23 @@ def _spans_text(spans: Any) -> str:
 
 
 def _structured_digest(structured: dict) -> str:
+    from app.services.concept_index import section_signals
     lines = []
     for section in structured.get("sections") or []:
         if not isinstance(section, dict):
             continue
         title = str(section.get("title") or "").strip()
-        if title:
-            lines.append(f"- {title}")
+        hint = _time_hint(section)
+        if title or hint:
+            lines.append(f"- {title}{hint}")
         for takeaway in section.get("core_takeaways") or []:
             text = _spans_text((takeaway or {}).get("spans")) if isinstance(takeaway, dict) else ""
             if text:
                 lines.append(f"  - {text}")
+        terms = dict.fromkeys(" ".join(value.split()) for _, value in section_signals(section)
+                              if value.strip() and len(value) <= 36)
+        if terms:
+            lines.append("  - 核心参数：" + "、".join(list(terms)[:12]))
     return "\n".join(lines)
 
 
@@ -151,8 +203,10 @@ def build_messages(collection_title: str, sources: list[dict], output_language: 
 两三句话说明这门课讲什么、适合谁、整体脉络。
 ## 各集要点
 每集一个三级标题，标题必须写成链接：### [第N集：标题](#note/ID)，其中 ID 原样使用上面给出的链接 ID；下面 2~4 条要点。
+## 跨集核心概念与参数对照表
+输出标准 Markdown 表格，列为概念或参数、各集取值或结论、差异与适用条件。在相关单元格标明 [第N集 MM:SS](#note/ID?t=SEC)，SEC 原样取该集提纲的 t 值；无时间证据用 [第N集](#note/ID)，不得猜测。
 ## 知识点依赖
-用列表写出“先学什么才能理解什么”，标注涉及的集数，例如“第2集的 X 是第5集 Y 的前提”。只写提纲能支持的关系。
+将章节先后依赖脉络写成精炼的 mermaid flowchart LR 或单行因果链 A → B → C，标注集数。仅使用有依据的关系，无依据则说明；只保留提纲里已有的 HTTPS 来源链接，不输出 HTML 或交互指令。
 ## 跨集重复内容
 列出在多集中重复出现的知识点和出现在哪几集；没有就写“没有明显重复”。
 ## 推荐复习顺序
@@ -171,11 +225,20 @@ def finalize_markdown(raw: str, collection_title: str, sources: list[dict]) -> s
 
     def keep_known(match: re.Match) -> str:
         label, target = match.group(1), match.group(2)
-        return match.group(0) if target in known else label
+        parsed = _NOTE_TARGET.fullmatch(target)
+        if not match.group(0).startswith("!") and ((parsed and parsed[1] in known) or _safe_https(target)):
+            return match.group(0)
+        return label
+    # Discard reference definitions and raw link/image tags; a UI renderer
+    # must still disable arbitrary HTML and unsafe URL schemes.
+    text = re.sub(r"(?m)^ {0,3}\[[^\]\n]+\]:[^\n]*$", "", text)
+    text = re.sub(r"(?i)</?(?:a|img)\b[^>]*>", "", text)
     text = _LINK_RE.sub(keep_known, text)
+    text = re.sub(r"<([a-zA-Z][a-zA-Z0-9+.-]*:[^>]+)>",
+                  lambda m: m[0] if _safe_https(m[1]) else "", text)
     if not text.lstrip().startswith("# "):
-        text = f"# {collection_title} · 课程总览\n\n{text}"
-    index = "\n".join(f"{position}. [{_title(task)}](#note/{task['id']})"
+        text = f"# {_plain_title(collection_title)} · 课程总览\n\n{text}"
+    index = "\n".join(f"{position}. [{_plain_title(_title(task))}](#note/{task['id']})"
                       for position, task in enumerate(sources, start=1))
     return f"{text}\n\n## 各集目录\n\n{index}\n"
 

@@ -7,6 +7,7 @@ import {
   ChevronDown,
   Clock,
   ExternalLink,
+  Headphones,
   Layers,
   Loader2,
   RotateCcw,
@@ -31,6 +32,7 @@ import ReviewReminderSettingsRow from '@/components/ReviewReminderSettingsRow'
 import { useNavigate } from 'react-router-dom'
 
 const TopicQuizDialog = lazy(() => import('@/components/TopicQuizDialog'))
+const AudioStudyBar = lazy(() => import('@/components/AudioStudyBar'))
 const FlashcardSessionModal = lazy(() => import('@/components/FlashcardSessionModal'))
 
 const FILTER_TABS: readonly ReviewFilterKind[] = ['all', 'wrong_quiz', 'pit']
@@ -78,6 +80,7 @@ export default function ReviewBankDialog({
   const [topicQuizOpen, setTopicQuizOpen] = useState(false)
   const [topicQuizMounted, setTopicQuizMounted] = useState(false)
   const [cardsOpen, setCardsOpen] = useState(false)
+  const [audioOpen, setAudioOpen] = useState(false)
   const cardsTrigger = useRef<HTMLButtonElement>(null)
   const [controller] = useState(() => createReviewBankController({
     fetchReviewBank,
@@ -100,6 +103,7 @@ export default function ReviewBankDialog({
   useEffect(() => {
     controller.setOpen(open)
     if (!open) setCardsOpen(false)
+    if (!open) setAudioOpen(false)
     if (wasOpenRef.current && !open) notifyReviewChanged()
     wasOpenRef.current = open
   }, [controller, open])
@@ -157,6 +161,10 @@ export default function ReviewBankDialog({
               </button>
               <button ref={cardsTrigger} type="button" className={REVIEW_ACTION_ACCENT_BTN}
                 onClick={() => setCardsOpen(true)}>开始刷卡</button>
+              <button type="button" className={REVIEW_ACTION_BTN} onClick={() => setAudioOpen(true)}>
+                <Headphones size={12} strokeWidth={1.7} aria-hidden="true" />
+                听今日错题
+              </button>
               <div
                 className="inline-flex items-center rounded-full border border-[var(--surface-hairline)] bg-[var(--surface-input)] p-[3px] text-[11px]"
                 role="radiogroup"
@@ -454,6 +462,12 @@ export default function ReviewBankDialog({
           )}
         </div>
         <ReviewReminderSettingsRow />
+        {open && audioOpen && (
+          <Suspense fallback={null}>
+            <AudioStudyBar open={audioOpen} scope="daily_review" title="今日错题听学"
+              onClose={() => setAudioOpen(false)} />
+          </Suspense>
+        )}
       </DialogContent>
       {open && cardsOpen && (
         <Suspense fallback={null}>

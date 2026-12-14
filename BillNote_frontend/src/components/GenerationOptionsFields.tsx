@@ -53,12 +53,6 @@ export default function GenerationOptionsFields({ value, onChange, disabled = fa
     return (
       <div className="generation-settings-fields generation-settings-fields--compact">
         <div className="generation-settings-grid generation-settings-grid--single">{reasoningField}</div>
-        <details className="generation-sub-details">
-          <summary>高级模型与分段参数</summary>
-          <div className="generation-settings-grid">{engineeringFields}</div>
-          {sourceLocked && <p className="generation-details-muted">分段参数沿用所选来源。</p>}
-          {priceSection}
-        </details>
       </div>
     )
   }

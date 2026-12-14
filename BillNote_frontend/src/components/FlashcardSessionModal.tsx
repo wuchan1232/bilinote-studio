@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'react-hot-toast'
+import ChoiceSelect from '@/components/ChoiceSelect'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import {
   fetchFlashcardDeck, rateFlashcard, resolveFlashcardImageUrl,
@@ -15,7 +16,7 @@ const sourceLabels = { all: '全部来源', wrong_quiz: '错题', pit: '避坑',
 const statusLabels = { due: '今日到期', pending: '待复习', all: '全部' }
 const ratings = [1, 2, 3, 4] as const
 const names = ['重来', '困难', '良好', '简单']
-const pill = 'rounded-full border border-[var(--surface-border)] px-3 py-1.5 text-xs hover:bg-[var(--surface-hover)] disabled:opacity-50'
+const pill = 'rounded-full border border-[var(--surface-border)] bg-[var(--surface-panel)]/70 px-3 py-1.5 text-xs transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50'
 const accent = 'var(--reading-accent,var(--primary))'
 type Props = { onClose: () => void; onOpenNote: (card: FlashcardDeckItem) => void }
 
@@ -78,79 +79,198 @@ export default function FlashcardSessionModal({ onClose, onOpenNote }: Props) {
   })
 
   const reload = () => { setPhase('loading'); setRetry(n => n + 1) }
+  const progressPct = phase === 'ready' && initialCount > 0
+    ? Math.min(100, Math.round((session.completedCount / initialCount) * 100))
+    : 0
   return (
     <Dialog open onOpenChange={open => { if (!open && !lock.current) onClose() }}>
-      <DialogContent className="sm:max-w-2xl backdrop-blur-xl overflow-hidden" style={{
-        background: 'var(--glass-bg-strong)', boxShadow: 'var(--glass-shadow)', border: 'var(--glass-border)',
-      }} onOpenAutoFocus={e => { e.preventDefault(); pane.current?.focus() }}>
-        <div className="flex flex-wrap items-center gap-2 pr-7">
-          <DialogTitle className="mr-auto text-base">刷卡</DialogTitle>
-          <select aria-label="复习范围" className={pill} disabled={saving} value={status}
-            onChange={e => { setPhase('loading'); setStatus(e.target.value as keyof typeof statusLabels) }}>
-            {Object.entries(statusLabels).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-          </select>
-          <select aria-label="卡片来源" className={pill} disabled={saving} value={source}
-            onChange={e => { setPhase('loading'); setSource(e.target.value as keyof typeof sourceLabels) }}>
-            {Object.entries(sourceLabels).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-          </select>
+      <DialogContent
+        className="!flex max-h-[90vh] w-[min(94vw,46rem)] flex-col gap-2.5 overflow-hidden p-4 backdrop-blur-xl sm:max-h-[88vh] sm:max-w-[46rem] sm:gap-3 sm:p-5"
+        style={{
+          background: 'var(--glass-bg-strong)', boxShadow: 'var(--glass-shadow)', border: 'var(--glass-border)',
+        }}
+        onOpenAutoFocus={e => { e.preventDefault(); pane.current?.focus() }}
+      >
+        <div className="flex shrink-0 flex-wrap items-center gap-2 pr-8">
+          <DialogTitle className="mr-auto text-base font-semibold">闪卡复习</DialogTitle>
+          <ChoiceSelect
+            label="复习范围"
+            disabled={saving}
+            value={status}
+            className="h-8 min-w-[96px] rounded-full px-3 text-xs"
+            onChange={next => { setPhase('loading'); setStatus(next as keyof typeof statusLabels) }}
+            options={Object.entries(statusLabels).map(([value, label]) => ({ value, label }))}
+          />
+          <ChoiceSelect
+            label="卡片来源"
+            disabled={saving}
+            value={source}
+            className="h-8 min-w-[104px] rounded-full px-3 text-xs"
+            onChange={next => { setPhase('loading'); setSource(next as 'all' | FlashcardSource) }}
+            options={Object.entries(sourceLabels).map(([value, label]) => ({ value, label }))}
+          />
         </div>
-        <DialogDescription className="text-xs">空格翻面 · 数字 1–4 评分 · O 打开原笔记</DialogDescription>
-        <div className="flex items-center gap-3">
-          <progress className="h-1.5 flex-1" style={{ accentColor: accent }} value={phase === 'ready' ? session.completedCount : 0} max={Math.max(initialCount, 1)} aria-label="刷卡进度" />
-          <span className="text-xs tabular-nums">{phase === 'ready' ? `${session.completedCount} / ${initialCount}` : '—'}</span>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+          <DialogDescription className="text-xs text-muted-foreground">空格翻面 · 数字 1–4 评分 · O 打开原笔记</DialogDescription>
+          <span className="text-xs font-medium tabular-nums text-muted-foreground">
+            {phase === 'ready' ? `${session.completedCount} / ${initialCount}` : '—'}
+          </span>
         </div>
-        <div ref={pane} tabIndex={-1} className="h-[min(45vh,410px)] overflow-y-auto overscroll-contain rounded-2xl bg-[var(--surface-raised)] p-5 outline-none" aria-live="polite">
-          {phase === 'loading' ? <p role="status">正在读取卡片…</p> : phase === 'error' ? (
-            <button className={pill} onClick={reload}>读取失败，重新加载</button>
+        <div
+          className="h-1.5 w-full shrink-0 overflow-hidden rounded-full bg-[var(--surface-border)]"
+          role="progressbar"
+          aria-label="刷卡进度"
+          aria-valuenow={phase === 'ready' ? session.completedCount : 0}
+          aria-valuemin={0}
+          aria-valuemax={Math.max(initialCount, 1)}
+        >
+          <div
+            className="h-full rounded-full transition-[width] duration-300"
+            style={{ width: `${progressPct}%`, backgroundColor: accent }}
+          />
+        </div>
+        <div
+          ref={pane}
+          tabIndex={-1}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-2xl border border-[var(--surface-hairline)] bg-[var(--surface-raised)] p-4 outline-none sm:p-5"
+          aria-live="polite"
+        >
+          {phase === 'loading' ? (
+            <div className="grid min-h-[160px] place-content-center text-sm text-muted-foreground" role="status">
+              正在读取卡片…
+            </div>
+          ) : phase === 'error' ? (
+            <div className="grid min-h-[160px] place-content-center">
+              <button type="button" className={pill} onClick={reload}>读取失败，重新加载</button>
+            </div>
           ) : isFlashcardSessionDone(session) || !card ? (
-            <div className="grid h-full place-content-center gap-3 text-center">
-              <strong>{initialCount ? '本组已完成' : '当前没有卡片'}</strong>
+            <div className="grid min-h-[160px] place-content-center gap-3 text-center">
+              <strong className="text-base">{initialCount ? '本组已完成' : '当前没有卡片'}</strong>
               {initialCount > 0 && <p className="text-sm text-muted-foreground">完成 {session.completedCount} 张 · 重来 {session.againCount} 次</p>}
-              <button className={pill} onClick={reload}>重新读取卡组</button>
+              <div>
+                <button type="button" className={pill} onClick={reload}>重新读取卡组</button>
+              </div>
             </div>
           ) : (
-            <article key={session.index} className="space-y-4 break-words text-sm">
+            <article key={session.index} className="space-y-3.5 break-words text-sm sm:space-y-4">
               <header className="flex flex-wrap items-center gap-2">
-                <span className={pill} style={{ color: accent }}>{sourceLabels[card.source_kind]}</span>
+                <span
+                  className="rounded-full px-2.5 py-1 text-xs font-medium"
+                  style={{
+                    color: accent,
+                    background: 'color-mix(in srgb, var(--reading-accent, var(--primary)) 14%, transparent)',
+                  }}
+                >
+                  {sourceLabels[card.source_kind]}
+                </span>
                 {card.timestamp_label && <span className={pill}>{card.timestamp_label}</span>}
-                <button className={pill + ' ml-auto'} disabled={saving} onClick={() => onOpenNote(card)}>原笔记 (O)</button>
-              </header>
-              <p className="text-xs text-muted-foreground">{[card.note_title, card.section_title].filter(Boolean).join(' · ')}</p>
-              <h3 className="whitespace-pre-wrap text-lg font-semibold">{card.front}</h3>
-              {card.source_kind === 'image_occlusion' && (image ? (
-                <div className="relative mx-auto w-fit max-w-full">
-                  <img src={image} alt="遮挡卡截图" className="block h-auto max-w-full" referrerPolicy="no-referrer" />
-                  {(card.occlusions ?? []).map((rect, i) => session.revealed[rect.id] === true ? null : (
-                    <button key={rect.id} aria-label={`揭开遮挡 ${i + 1}`}
-                      onClick={() => setSession(prev => toggleSessionOcclusion(prev, rect.id))}
-                      className="absolute grid place-content-center overflow-hidden rounded-sm bg-slate-800 text-xs text-white"
-                      style={{ left: rect.x * 100 + '%', top: rect.y * 100 + '%', width: rect.w * 100 + '%', height: rect.h * 100 + '%' }}>
-                      {i + 1}
-                    </button>
-                  ))}
-                </div>
-              ) : <p>截图暂不可用，请查看原笔记。</p>)}
-              {card.options?.map(option => {
-                const correct = session.flipped && option.key === card.correct_key
-                const wrong = session.flipped && !correct && option.key === session.picked
-                return <button key={option.key} disabled={session.flipped}
-                  onClick={() => setSession(prev => pickSessionQuizOption(prev, option.key))}
-                  className={`block w-full rounded-xl border p-3 text-left ${correct ? 'border-green-600 bg-green-500/10' : wrong ? 'border-red-500 bg-red-500/10' : 'border-[var(--surface-border)]'}`}>
-                  {option.key} · {option.text}{correct ? ' ✓ 正确答案' : wrong ? ' × 你的选择' : ''}
+                <button type="button" className={pill + ' ml-auto'} disabled={saving} onClick={() => onOpenNote(card)}>
+                  原笔记 (O)
                 </button>
-              })}
-              {session.flipped && <p className="whitespace-pre-wrap border-t pt-4">{card.back || '请根据回忆情况评分。'}</p>}
+              </header>
+              {(card.note_title || card.section_title) && (
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {[card.note_title, card.section_title].filter(Boolean).join(' · ')}
+                </p>
+              )}
+              <h3 className="whitespace-pre-wrap text-base leading-snug font-semibold text-foreground sm:text-lg sm:leading-relaxed">
+                {card.front}
+              </h3>
+              {card.source_kind === 'image_occlusion' && (image ? (
+                <div className="flex justify-center">
+                  <div className="relative inline-block max-w-full overflow-hidden rounded-xl border border-[var(--surface-hairline)] bg-[var(--surface-panel)]">
+                    <img
+                      src={image}
+                      alt="遮挡卡截图"
+                      className="block max-h-[min(38vh,340px)] w-auto max-w-full object-contain"
+                      referrerPolicy="no-referrer"
+                    />
+                    {(card.occlusions ?? []).map((rect, i) => session.revealed[rect.id] === true ? null : (
+                      <button
+                        type="button"
+                        key={rect.id}
+                        aria-label={`揭开遮挡 ${i + 1}`}
+                        onClick={() => setSession(prev => toggleSessionOcclusion(prev, rect.id))}
+                        className="absolute grid place-content-center overflow-hidden rounded-sm bg-slate-800/95 text-xs font-medium text-white shadow-sm ring-1 ring-white/20 transition-transform hover:scale-[1.02]"
+                        style={{ left: rect.x * 100 + '%', top: rect.y * 100 + '%', width: rect.w * 100 + '%', height: rect.h * 100 + '%' }}
+                      >
+                        {i + 1}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : <p className="text-xs text-muted-foreground">截图暂不可用，请查看原笔记。</p>)}
+              {card.options && card.options.length > 0 && (
+                <div className="space-y-2">
+                  {card.options.map(option => {
+                    const correct = session.flipped && option.key === card.correct_key
+                    const wrong = session.flipped && !correct && option.key === session.picked
+                    const dimmed = session.flipped && !correct && !wrong
+                    return (
+                      <button
+                        type="button"
+                        key={option.key}
+                        disabled={session.flipped}
+                        onClick={() => setSession(prev => pickSessionQuizOption(prev, option.key))}
+                        className={`block w-full rounded-xl border px-3.5 py-2.5 text-left leading-relaxed transition-colors ${
+                          correct
+                            ? 'border-green-500/60 bg-green-500/12 font-medium text-foreground'
+                            : wrong
+                              ? 'border-red-500/60 bg-red-500/12 text-foreground'
+                              : dimmed
+                                ? 'border-[var(--surface-hairline)] opacity-55'
+                                : 'border-[var(--surface-border)] hover:border-[var(--surface-border-strong)] hover:bg-[var(--surface-hover)]'
+                        }`}
+                      >
+                        <span>{option.key} · {option.text}</span>
+                        {correct && <span className="ml-2 text-xs text-green-600 dark:text-green-400">✓ 正确答案</span>}
+                        {wrong && <span className="ml-2 text-xs text-red-600 dark:text-red-400">× 你的选择</span>}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+              {session.flipped && (
+                <div className="rounded-xl border border-[var(--surface-hairline)] bg-[var(--surface-panel)]/70 p-4 text-sm leading-relaxed">
+                  <p className="whitespace-pre-wrap text-foreground">{card.back || '请根据回忆情况评分。'}</p>
+                </div>
+              )}
             </article>
           )}
         </div>
-        <div className="grid min-h-14 grid-cols-4 gap-2">
-          {phase === 'ready' && card && (session.flipped ? ratings.map(rating => (
-            <button key={rating} disabled={saving} className={pill + ' rounded-2xl'} onClick={() => void submit(rating)}>
-              <span className="block font-semibold">{rating} · {names[rating - 1]}</span>
-              <span className="block text-[11px] text-muted-foreground">{card.fsrs?.rating_previews?.[String(rating)]?.label ?? '—'}</span>
-            </button>
-          )) : <button onClick={() => setSession(flipFlashcardSession)} className={pill + ' col-span-4'} style={{ color: accent }}>翻面 · 空格</button>)}
-        </div>
+        {phase === 'ready' && card && (
+          <div className={`grid shrink-0 gap-2 ${session.flipped ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-1'}`}>
+            {session.flipped ? ratings.map(rating => (
+              <button
+                type="button"
+                key={rating}
+                disabled={saving}
+                className="flex flex-col items-center justify-center rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-panel)]/80 px-3 py-2 text-xs transition-colors hover:border-[var(--surface-border-strong)] hover:bg-[var(--surface-hover)] disabled:opacity-50"
+                style={rating === 3 ? {
+                  borderColor: 'color-mix(in srgb, var(--reading-accent, var(--primary)) 45%, var(--surface-border))',
+                  background: 'color-mix(in srgb, var(--reading-accent, var(--primary)) 12%, var(--surface-panel))',
+                } : undefined}
+                onClick={() => void submit(rating)}
+              >
+                <span className="block font-semibold text-foreground">{rating} · {names[rating - 1]}</span>
+                <span className="mt-0.5 block text-[11px] text-muted-foreground">{card.fsrs?.rating_previews?.[String(rating)]?.label ?? '—'}</span>
+              </button>
+            )) : (
+              <button
+                type="button"
+                onClick={() => setSession(flipFlashcardSession)}
+                className="flex min-h-11 items-center justify-center rounded-2xl border px-4 py-2 text-sm font-medium transition-colors hover:brightness-105"
+                style={{
+                  color: accent,
+                  borderColor: 'color-mix(in srgb, var(--reading-accent, var(--primary)) 45%, var(--surface-border))',
+                  background: 'color-mix(in srgb, var(--reading-accent, var(--primary)) 12%, var(--surface-panel))',
+                }}
+              >
+                翻面 · 空格
+              </button>
+            )}
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   )

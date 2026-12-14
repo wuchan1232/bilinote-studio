@@ -128,6 +128,7 @@ class UniversalGPT(GPT):
                 extras=kwargs.get('extras'),
                 output_language=output_language,
                 post_context=post_context,
+                **({'errata_context': kwargs['errata_context']} if kwargs.get('errata_context') else {}),
             )
         elif prompt_mode == 'knowledge_pass1' and callable(getattr(builder_mod, 'generate_knowledge_pass1_prompt', None)):
             content_text = builder_mod.generate_knowledge_pass1_prompt(
@@ -138,6 +139,7 @@ class UniversalGPT(GPT):
                 extras=kwargs.get('extras'),
                 output_language=output_language,
                 post_context=post_context,
+                **({'errata_context': kwargs['errata_context']} if kwargs.get('errata_context') else {}),
             )
         else:
             content_text = generate_base_prompt(
@@ -149,6 +151,7 @@ class UniversalGPT(GPT):
                 extras=kwargs.get('extras'),
                 output_language=output_language,
                 post_context=post_context,
+                **({'errata_context': kwargs['errata_context']} if kwargs.get('errata_context') else {}),
             )
 
         video_img_urls = kwargs.get('video_img_urls', [])
@@ -267,6 +270,7 @@ class UniversalGPT(GPT):
             "extras": source.extras,
             "output_language": getattr(source, 'output_language', 'zh-CN') or 'zh-CN',
             "post_context": getattr(source, 'post_context', None) or '',
+            **({'errata_context': source.errata_context} if getattr(source, 'errata_context', None) else {}),
             "video_img_urls": source.video_img_urls or [],
             "segments": [
                 {
@@ -589,6 +593,7 @@ class UniversalGPT(GPT):
         kwargs = dict(title=source.title, tags=source.tags, _format=source._format,
             style=source.style, extras=source.extras,
             output_language=getattr(source, 'output_language', None),
+            errata_context=getattr(source, 'errata_context', None),
             post_context=getattr(source, 'post_context', None),
             frame_evidence=getattr(source, 'frame_evidence', None))
         if prompt_mode:
@@ -953,6 +958,7 @@ class UniversalGPT(GPT):
             style=note_style,
             extras=source.extras,
             output_language=getattr(source, 'output_language', None),
+            errata_context=getattr(source, 'errata_context', None),
             post_context=getattr(source, 'post_context', None),
             frame_evidence=getattr(source, 'frame_evidence', None),
             prompt_mode='structured',
@@ -1063,6 +1069,7 @@ class UniversalGPT(GPT):
             style=source.style,
             extras=source.extras,
             output_language=getattr(source, 'output_language', None),
+            errata_context=getattr(source, 'errata_context', None),
             post_context=getattr(source, 'post_context', None),
             frame_evidence=getattr(source, 'frame_evidence', None),
         )

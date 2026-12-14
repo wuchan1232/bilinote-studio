@@ -63,6 +63,8 @@ class VideoRequest(BaseModel):
     style: str = None
     extras: Optional[str]=None
     video_understanding: Optional[bool] = False
+    smart_visual_keyframes: Optional[bool] = False
+    bilibili_errata: Optional[bool] = False
     video_interval: Optional[int] = 0
     grid_size: Optional[list] = []
     frame_mode: Literal['dynamic', 'fixed'] = 'dynamic'
@@ -150,7 +152,7 @@ def run_note_task(task_id: str, video_url: str, platform: str, quality: Download
                   link: bool = False, screenshot: bool = False, model_name: str = None, provider_id: str = None,
                   _format: list = None, style: str = None, extras: str = None, video_understanding: bool = False,
                   video_interval=0, grid_size=[], frame_mode='dynamic', generation_options=None, request_id=None,
-                  output_language: str = 'zh-CN'
+                  output_language: str = 'zh-CN', smart_visual_keyframes=False, bilibili_errata=False
                   ):
 
     run_dir = Path("Temp") / "note_jobs" / task_id / uuid.uuid4().hex
@@ -175,6 +177,8 @@ def run_note_task(task_id: str, video_url: str, platform: str, quality: Download
             extras=extras,
             screenshot=screenshot,
             video_understanding=video_understanding,
+            smart_visual_keyframes=smart_visual_keyframes,
+            bilibili_errata=bilibili_errata,
             video_interval=video_interval,
             grid_size=grid_size,
             frame_mode=frame_mode,
@@ -203,6 +207,7 @@ def run_note_task(task_id: str, video_url: str, platform: str, quality: Download
         with _active_lock:
             note_storage.check_cancellation(task_id, request_id)
             saved = note_storage.save_result(task_id, note, staging=run_dir)
+        _sync_concepts(task_id)
         if recorder:
             versions = saved.get('markdown') or []
             if versions and isinstance(versions[0], dict):
@@ -302,6 +307,8 @@ def resume_note_task(task_id: str, request_id: str) -> None:
         style=form.get("style"),
         extras=form.get("extras"),
         video_understanding=bool(form.get("video_understanding")),
+        smart_visual_keyframes=form.get("smart_visual_keyframes") is True,
+        bilibili_errata=form.get("bilibili_errata") is True,
         video_interval=form.get("video_interval") or 0,
         grid_size=form.get("grid_size") or [],
         frame_mode=form.get("frame_mode") or "dynamic",
@@ -404,6 +411,14 @@ def lookup_note_by_url(url: str):
                       "platform": platform, "video_id": video_id, "note": match})
 
 
+def _sync_concepts(task_id, *, remove=False):
+    try:
+        from app.services import concept_index
+        (concept_index.remove_note if remove else concept_index.index_note)(task_id)
+    except Exception:
+        logger.debug("概念索引刷新未完成")
+
+
 def _refresh_after_edit():
     try:
         from app.services import library_search, semantic_search
@@ -426,6 +441,7 @@ def _apply_content_change(task_id, operation, data, background_tasks):
         return R.error("笔记不存在", code=404)
     except ValueError as exc:
         return R.error(str(exc), code=400)
+    _sync_concepts(task_id)
     try:
         background_tasks.add_task(_refresh_after_edit)
     except Exception:
@@ -458,7 +474,9 @@ def archive_note(task_id: str):
         with _active_lock:
             if task_id in _active_tasks:
                 return R.error("正在生成，暂不能归档", code=409)
-            return R.success(note_storage.set_archived(task_id, True))
+            updated = note_storage.set_archived(task_id, True)
+        _sync_concepts(task_id, remove=True)
+        return R.success(updated)
     except (ValueError, FileNotFoundError) as exc:
         return R.error(str(exc), code=409)
 
@@ -475,7 +493,9 @@ def generation_runs(task_id: str):
 @router.post('/notes/{task_id}/restore')
 def restore_note(task_id: str):
     try:
-        return R.success(note_storage.set_archived(task_id, False))
+        updated = note_storage.set_archived(task_id, False)
+        _sync_concepts(task_id, remove=False)
+        return R.success(updated)
     except (ValueError, FileNotFoundError) as exc:
         return R.error(str(exc), code=409)
 
@@ -487,6 +507,7 @@ def permanently_delete_note(task_id: str):
             if task_id in _active_tasks:
                 return R.error("正在生成，暂不能删除", code=409)
             note_storage.delete_task(task_id)
+        _sync_concepts(task_id, remove=True)
         return R.success({"task_id": task_id})
     except (ValueError, FileNotFoundError) as exc:
         return R.error(str(exc), code=409)
@@ -652,7 +673,8 @@ def generate_note(data: VideoRequest, background_tasks: BackgroundTasks):
             background_tasks.add_task(run_note_task, task_id, data.video_url, data.platform, data.quality, data.link,
                                       data.screenshot, data.model_name, data.provider_id, data.format, data.style,
                                       data.extras, data.video_understanding, data.video_interval, data.grid_size, data.frame_mode,
-                                      getattr(data, 'generation_options', None), data.request_id, data.output_language)
+                                      getattr(data, 'generation_options', None), data.request_id, data.output_language,
+                                      data.smart_visual_keyframes, data.bilibili_errata)
         except Exception as admission_error:
             note_diagnostics.record_failure(task_id, admission_error)
             with _active_lock:

@@ -52,6 +52,7 @@ interface Props {
   onEditUserAnnotation?: (annotationId: string, payload: { title: string; detail: string }) => Promise<void> | void
   onDeleteUserAnnotation?: (annotationId: string) => Promise<void> | void
   onSaveDocument?: (nextDoc: StructuredNoteDocument) => Promise<void> | void
+  editMode?: boolean
 }
 
 const EMPTY_CHECKED_MAP: Readonly<Record<string, boolean>> = {}
@@ -103,6 +104,7 @@ function StructuredNoteReader({
   onEditUserAnnotation,
   onDeleteUserAnnotation,
   onSaveDocument,
+  editMode = false,
 }: Props) {
   const effectivePlatform = doc.platform || platform
   const effectiveVideoId = doc.video_id || videoId
@@ -139,9 +141,13 @@ function StructuredNoteReader({
   docRef.current = doc
   const onSaveDocumentRef = useRef(onSaveDocument)
   onSaveDocumentRef.current = onSaveDocument
-  const canEdit = Boolean(onSaveDocument)
+  const canEdit = Boolean(onSaveDocument && editMode)
   const activeEditTargetRef = useRef<InlineEditTarget | null>(activeEditTarget)
   activeEditTargetRef.current = activeEditTarget
+
+  useEffect(() => {
+    if (!editMode) setActiveEditTarget(null)
+  }, [editMode])
 
   const onAskAssistantRef = useRef(onAskAssistant)
   onAskAssistantRef.current = onAskAssistant
@@ -477,7 +483,7 @@ function StructuredNoteReader({
   const activeUserAnnoSection = activeAnnoKey ? userAnnotationsByPlacement.userKeyToSection.get(activeAnnoKey) : undefined
 
   return (
-    <div className="structured-note-shell">
+    <div className={`structured-note-shell${canEdit ? ' is-edit-mode' : ''}`}>
       <div
         className="stage-wrap"
         ref={stageRef}

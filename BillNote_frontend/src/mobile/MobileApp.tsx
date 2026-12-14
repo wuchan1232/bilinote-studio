@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { companionAssetUrl, extractAndCleanPairingToken, mobileApi, validToken, type MobileCard, type Rating } from './api'
+import { companionAssetUrl, extractAndCleanPairingToken, mobileApi, validToken, validTrackId, type AudioTrack, type MobileCard, type Rating } from './api'
+import { forgetAudioSession, getCachedAudio, listCachedAudioIds, removeCachedAudio, saveCachedAudio } from './audioCache'
 import { clearPendingRatings, enqueuePendingRating, flushPendingRatings, readPendingRatings, resolveUncertainRating } from './offlineQueue'
 
 const tokenKey = 'bilinote-mobile-session-v1'
-const tabs = ['刷卡', '笔记', '搜索'] as const
+const tabs = ['刷卡', '听学', '笔记', '搜索'] as const
 type Tab = typeof tabs[number]
 type Api = ReturnType<typeof mobileApi>
 type Row = Record<string, unknown>
@@ -144,6 +145,115 @@ function Practice({ card, token, onRate }: { card: MobileCard; token: string; on
   </article>
 }
 
+type ListenItem = Pick<AudioTrack, 'track_id' | 'title' | 'script'> & { localOnly?: boolean }
+
+function AudioDesk({ api }: { api: Api }) {
+  const [items, setItems] = useState<ListenItem[]>([])
+  const [saved, setSaved] = useState<string[]>([])
+  const [status, setStatus] = useState('正在读取…')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const [player, setPlayer] = useState<{ id: string; title: string; url: string } | null>(null)
+  const current = useRef(0)
+  const url = useRef('')
+  useEffect(() => {
+    const ticket = ++current.current
+    const load = async () => {
+      const ids = await listCachedAudioIds()
+      if (ticket !== current.current) return
+      setSaved(ids)
+      try {
+        const result = await api.tracks()
+        if (ticket !== current.current) return
+        const data = Array.isArray(result) ? result : result.items
+        const rows = data.filter(t => validTrackId(t?.track_id) && typeof t.title === 'string')
+        const known = new Set(rows.map(t => t.track_id))
+        setItems([...rows, ...ids.filter(id => !known.has(id)).map(track_id => ({ track_id, localOnly: true, title: '本机音频 · ' + track_id }))])
+        setStatus(rows.length || ids.length ? '' : '暂无听学内容')
+      } catch {
+        if (ticket !== current.current) return
+        setItems(ids.map(track_id => ({ track_id, localOnly: true, title: '本机音频 · ' + track_id })))
+        setStatus(ids.length ? '连接不可用，仅显示本机缓存。' : '连接不可用，暂无本机缓存。')
+      }
+    }
+    void load()
+    return () => {
+      current.current++
+      if (url.current) URL.revokeObjectURL(url.current)
+      url.current = ''
+    }
+  }, [api, revision])
+  const act = async (item: ListenItem, action: 'play' | 'save' | 'remove') => {
+    const ticket = current.current
+    const id = item.track_id
+    setBusy(true)
+    setError('')
+    try {
+      if (action === 'remove') {
+        if (!await removeCachedAudio(id)) throw new Error()
+        if (ticket !== current.current) return
+        if (player?.id === id) {
+          URL.revokeObjectURL(url.current)
+          url.current = ''
+          setPlayer(null)
+        }
+        setSaved(prev => prev.filter(key => key !== id))
+        if (item.localOnly) setItems(prev => prev.filter(t => t.track_id !== id))
+        return
+      }
+      const cached = await getCachedAudio(id)
+      if (ticket !== current.current) return
+      const blob = cached?.blob ?? await api.trackBlob(id)
+      if (ticket !== current.current) return
+      if (action === 'save') {
+        if (!await saveCachedAudio(item, blob)) throw new Error()
+        if (ticket === current.current) setSaved(prev => [...prev, id])
+      } else {
+        const next = URL.createObjectURL(blob)
+        if (url.current) URL.revokeObjectURL(url.current)
+        url.current = next
+        setPlayer({ id, url: next, title: cached?.title || item.title })
+      }
+    } catch {
+      if (ticket === current.current) setError(action === 'play' ? '音频不可用，请检查连接。' : '缓存操作失败，请检查网络和存储空间。')
+    } finally {
+      if (ticket === current.current) setBusy(false)
+    }
+  }
+  return <section aria-label="听学">
+    <button disabled={busy} onClick={() => {
+      setPlayer(null)
+      setItems([])
+      setStatus('正在读取…')
+      setError('')
+      setRevision(n => n + 1)
+    }}>刷新列表</button>
+    <small>仅本次配对可用，断开前可移除本机缓存。</small>
+    {status && <p role="status">{status}</p>}
+    {error && <p role="alert">{error}</p>}
+    {items.map(item => {
+      const cached = saved.includes(item.track_id)
+      return <article key={item.track_id} className="surface" style={{
+        background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', overflowWrap: 'anywhere',
+        backdropFilter: 'var(--glass-blur)', WebkitBackdropFilter: 'var(--glass-blur)',
+      }}>
+        <h2>{item.title}</h2>
+        {player?.id === item.track_id && <div className="surface"><strong>{player.title}</strong>
+          <audio controls autoPlay key={player.url} src={player.url} style={{ width: '100%', minHeight: 48 }}
+            onError={() => setError('无法播放此音频。')} /></div>}
+        <button className="primary" style={{ minHeight: 44, backgroundColor: 'var(--reading-accent)' }}
+          disabled={busy} onClick={() => void act(item, 'play')}>播放</button>
+        <button style={{ minHeight: 44 }} disabled={busy} onClick={() => void act(item, cached ? 'remove' : 'save')}>
+          {cached ? '移除离线' : '离线缓存'}
+        </button>
+        {typeof item.script === 'string' && item.script && <details><summary>朗读稿</summary>
+          <p style={{ whiteSpace: 'pre-wrap' }}>{item.script}</p></details>}
+      </article>
+    })}
+  </section>
+}
+
 function Desk({ token, disconnect }: { token: string; disconnect: () => void }) {
   const api = useMemo(() => mobileApi(token, disconnect), [token, disconnect])
   const [tab, setTab] = useState<Tab>('刷卡')
@@ -220,8 +330,8 @@ function Desk({ token, disconnect }: { token: string; disconnect: () => void }) 
     {tab === '刷卡' ? <>
       {cards.length ? <><p>剩余 {cards.length} 张</p><Practice key={cards[0].card_key} card={cards[0]} token={token} onRate={grade} /></>
         : <div className="surface"><p>{message}</p><button disabled={syncing} onClick={() => void load()}>刷新卡片</button></div>}
-    </> : <Browse key={tab} search={tab === '搜索'} api={api} token={token} />}
-    <nav aria-label="手机伴侣">{tabs.map(t => <button key={t} aria-pressed={t === tab}
+    </> : tab === '听学' ? <AudioDesk api={api} /> : <Browse key={tab} search={tab === '搜索'} api={api} token={token} />}
+    <nav style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }} aria-label="手机伴侣">{tabs.map(t => <button key={t} aria-pressed={t === tab}
       onClick={() => { setTab(t); window.scrollTo(0, 0) }}>{t}</button>)}</nav>
   </>
 }
@@ -238,7 +348,7 @@ export default function MobileApp({ initialToken }: { initialToken: string }) {
     setTyped('')
     setBusy(false)
     setError('连接已断开，请重新配对。')
-    try { sessionStorage.removeItem(tokenKey); clearPendingRatings() }
+    try { sessionStorage.removeItem(tokenKey); clearPendingRatings(); forgetAudioSession() }
     catch { setError('请清除站点会话数据后重新配对。') }
   }, [])
   const pair = useCallback(async (raw: string) => {
@@ -255,6 +365,7 @@ export default function MobileApp({ initialToken }: { initialToken: string }) {
       }
       if (!validToken(secret)) throw new Error()
       if (sessionStorage.getItem(tokenKey) !== secret) {
+        forgetAudioSession()
         sessionStorage.removeItem(tokenKey)
         clearPendingRatings()
       }

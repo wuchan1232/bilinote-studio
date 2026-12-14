@@ -110,4 +110,39 @@ const parsedIds = extMod.normalizeExtensionIdInput(`chrome-extension://${validId
 assert.deepEqual(parsedIds.ids, [validId, validId2])
 assert.deepEqual(parsedIds.invalid, ['bad-id'])
 
+// 5. 持久化撤销/重做历史栈与 Markdown 单栏分段
+const historyMod = await loadTs('../src/utils/noteEditHistory.ts')
+const storageMap = new Map()
+globalThis.window = {
+  localStorage: {
+    getItem: key => (storageMap.has(key) ? storageMap.get(key) : null),
+    setItem: (key, val) => { storageMap.set(key, String(val)) },
+  },
+}
+
+let h = historyMod.loadEditHistory('task-demo', 'markdown', '版本1', 'AI原版')
+assert.equal(h.entries.length, 2)
+assert.equal(h.index, 1)
+
+h = historyMod.pushEditHistory('task-demo', 'markdown', h, '版本2')
+assert.equal(h.entries.length, 3)
+assert.equal(h.index, 2)
+
+const back1 = historyMod.stepEditHistory('task-demo', 'markdown', h, -1)
+assert.equal(back1.value, '版本1')
+const back0 = historyMod.stepEditHistory('task-demo', 'markdown', back1.nextHistory, -1)
+assert.equal(back0.value, 'AI原版')
+assert.equal(historyMod.stepEditHistory('task-demo', 'markdown', back0.nextHistory, -1), null)
+const forward1 = historyMod.stepEditHistory('task-demo', 'markdown', back0.nextHistory, 1)
+assert.equal(forward1.value, '版本1')
+
+// 模拟页面刷新重新加载，持久化历史仍可继续前进/后退
+const reloaded = historyMod.loadEditHistory('task-demo', 'markdown', '版本1', 'AI原版')
+assert.equal(reloaded.entries.length, 3)
+assert.equal(reloaded.index, 1)
+
+const mdBlocks = historyMod.splitMarkdownBlocks('# 标题\n\n第一段文字\n\n```ts\nconst a = 1\n\nconst b = 2\n```\n\n第二段文字')
+assert.equal(mdBlocks.length, 4)
+assert.equal(historyMod.joinMarkdownBlocks(mdBlocks).includes('const a = 1\n\nconst b = 2'), true)
+
 console.log('check-note-editor: ok')

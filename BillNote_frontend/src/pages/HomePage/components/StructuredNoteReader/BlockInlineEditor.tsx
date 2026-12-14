@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Check, X } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
 import type { InlineSpan, StructuredBlock } from '@/types/structuredNote'
 import { inlineMarkupToSpans, spansToInlineMarkup } from '@/utils/structuredNoteEdit'
 
@@ -19,6 +18,7 @@ interface Props {
     | { kind: 'insert_paragraph'; spans: InlineSpan[] },
   ) => Promise<void> | void
   onCancel: () => void
+  onDelete?: () => void
 }
 
 function initialTextForTarget(target: InlineEditTarget): string {
@@ -33,104 +33,196 @@ function initialTextForTarget(target: InlineEditTarget): string {
   return ''
 }
 
-export default function BlockInlineEditor({ target, saving, onSave, onCancel }: Props) {
-  const isTable = target.kind === 'block' && target.block.type === 'table'
-  const [text, setText] = useState(() => initialTextForTarget(target))
-  const [tableRows, setTableRows] = useState<string[][]>(() => {
-    if (target.kind === 'block' && target.block.type === 'table') {
-      const colCount = target.block.columns.slice(0, 4).length
-      return target.block.rows.map(row =>
-        Array.from({ length: colCount }, (_, cIdx) => spansToInlineMarkup(row[cIdx])),
-      )
-    }
-    return []
-  })
+function initialTableForTarget(target: InlineEditTarget): string[][] {
+  if (target.kind === 'block' && target.block.type === 'table') {
+    const colCount = target.block.columns.slice(0, 4).length
+    return target.block.rows.map(row =>
+      Array.from({ length: colCount }, (_, cIdx) => spansToInlineMarkup(row[cIdx])),
+    )
+  }
+  return []
+}
 
+export default function BlockInlineEditor({ target, saving, onSave, onCancel, onDelete }: Props) {
+  const isTable = target.kind === 'block' && target.block.type === 'table'
+  const initialText = initialTextForTarget(target)
+  const [text, setText] = useState(initialText)
+  const [tableRows, setTableRows] = useState<string[][]>(() => initialTableForTarget(target))
+
+  const containerRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | HTMLInputElement | null>(null)
+  const settledRef = useRef(false)
 
   useEffect(() => {
-    inputRef.current?.focus()
+    const el = inputRef.current
+    if (!el) return
+    el.focus()
+    if ('setSelectionRange' in el) {
+      const end = el.value.length
+      el.setSelectionRange(end, end)
+    }
   }, [])
 
-  const submit = async () => {
-    if (saving) return
+  // 多行编辑框按内容自动撑开高度，视觉无缝贴合原段落
+  useLayoutEffect(() => {
+    const el = inputRef.current
+    if (el instanceof HTMLTextAreaElement) {
+      el.style.height = 'auto'
+      el.style.height = `${Math.max(el.scrollHeight, 36)}px`
+    }
+  }, [text])
+
+  const commitAndExit = useCallback(async () => {
+    if (saving || settledRef.current) return
+    settledRef.current = true
+
     if (target.kind === 'title') {
       const trimmed = text.trim()
-      if (!trimmed) return
+      if (!trimmed || trimmed === initialText.trim()) {
+        onCancel()
+        return
+      }
       await onSave({ kind: 'title', title: trimmed })
       return
     }
+
     if (target.kind === 'takeaway') {
-      if (!text.trim()) return
-      await onSave({ kind: 'takeaway', spans: inlineMarkupToSpans(text.trim(), target.spans) })
+      const trimmed = text.trim()
+      if (!trimmed) {
+        if (onDelete) onDelete()
+        else onCancel()
+        return
+      }
+      if (trimmed === initialText.trim()) {
+        onCancel()
+        return
+      }
+      await onSave({ kind: 'takeaway', spans: inlineMarkupToSpans(trimmed, target.spans) })
       return
     }
+
     if (target.kind === 'insert_paragraph') {
-      if (!text.trim()) return
-      await onSave({ kind: 'insert_paragraph', spans: inlineMarkupToSpans(text.trim()) })
+      const trimmed = text.trim()
+      if (!trimmed) {
+        onCancel()
+        return
+      }
+      await onSave({ kind: 'insert_paragraph', spans: inlineMarkupToSpans(trimmed) })
       return
     }
 
     const blk = target.block
-    if (blk.type === 'paragraph') {
-      if (!text.trim()) return
-      await onSave({
-        kind: 'block',
-        block: { ...blk, spans: inlineMarkupToSpans(text.trim(), blk.spans) },
-      })
-    } else if (blk.type === 'list') {
-      const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
-      if (!lines.length) return
-      const items = lines.map((line, idx) => inlineMarkupToSpans(line, blk.items[idx]))
-      await onSave({ kind: 'block', block: { ...blk, items } })
-    } else if (blk.type === 'flow_chain') {
-      const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
-      if (!lines.length) return
-      const steps = lines.map((line, idx) => inlineMarkupToSpans(line, blk.steps[idx]))
-      await onSave({ kind: 'block', block: { ...blk, steps } })
-    } else if (blk.type === 'code_block') {
-      await onSave({ kind: 'block', block: { ...blk, code: text } })
-    } else if (blk.type === 'table') {
+    if (blk.type === 'table') {
+      const hasAnyText = tableRows.some(row => row.some(cell => cell.trim().length > 0))
+      if (!hasAnyText) {
+        if (onDelete) onDelete()
+        else onCancel()
+        return
+      }
+      const orig = initialTableForTarget(target)
+      const changed = tableRows.some((row, rIdx) =>
+        row.some((cell, cIdx) => cell.trim() !== (orig[rIdx]?.[cIdx] ?? '').trim()),
+      )
+      if (!changed) {
+        onCancel()
+        return
+      }
       const nextRows = tableRows.map((row, rIdx) =>
         row.map((cellText, cIdx) => inlineMarkupToSpans(cellText.trim(), blk.rows[rIdx]?.[cIdx])),
       )
       await onSave({ kind: 'block', block: { ...blk, rows: nextRows } })
+      return
     }
+
+    const trimmed = text.trim()
+    if (!trimmed) {
+      if (onDelete) onDelete()
+      else onCancel()
+      return
+    }
+
+    if (blk.type === 'paragraph') {
+      if (trimmed === initialText.trim()) {
+        onCancel()
+        return
+      }
+      await onSave({
+        kind: 'block',
+        block: { ...blk, spans: inlineMarkupToSpans(trimmed, blk.spans) },
+      })
+    } else if (blk.type === 'list') {
+      const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+      if (!lines.length) {
+        if (onDelete) onDelete()
+        else onCancel()
+        return
+      }
+      if (lines.join('\n') === initialText.trim()) {
+        onCancel()
+        return
+      }
+      const items = lines.map((line, idx) => inlineMarkupToSpans(line, blk.items[idx]))
+      await onSave({ kind: 'block', block: { ...blk, items } })
+    } else if (blk.type === 'flow_chain') {
+      const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+      if (!lines.length) {
+        if (onDelete) onDelete()
+        else onCancel()
+        return
+      }
+      if (lines.join('\n') === initialText.trim()) {
+        onCancel()
+        return
+      }
+      const steps = lines.map((line, idx) => inlineMarkupToSpans(line, blk.steps[idx]))
+      await onSave({ kind: 'block', block: { ...blk, steps } })
+    } else if (blk.type === 'code_block') {
+      if (text === initialText) {
+        onCancel()
+        return
+      }
+      await onSave({ kind: 'block', block: { ...blk, code: text } })
+    }
+  }, [initialText, onCancel, onDelete, onSave, saving, tableRows, target, text])
+
+  const handleContainerBlur = (event: FocusEvent<HTMLDivElement>) => {
+    const nextFocus = event.relatedTarget as Node | null
+    if (nextFocus && containerRef.current?.contains(nextFocus)) return
+    if (nextFocus instanceof Element && nextFocus.closest('.reader-edit-pill')) {
+      settledRef.current = true
+      onCancel()
+      return
+    }
+    void commitAndExit()
   }
 
   const handleKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
+      settledRef.current = true
       onCancel()
       return
     }
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault()
       event.stopPropagation()
-      void submit()
+      void commitAndExit()
       return
     }
     if (target.kind === 'title' && event.key === 'Enter') {
       event.preventDefault()
       event.stopPropagation()
-      void submit()
+      void commitAndExit()
     }
   }
 
-  const placeholder = (() => {
-    if (target.kind === 'title') return '输入章节标题'
-    if (target.kind === 'insert_paragraph') return '输入新增笔记段落（支持 ==高亮==、`代码`）'
-    if (target.kind === 'block' && target.block.type === 'list') return '每行一项（支持 ==高亮==、`代码`）'
-    if (target.kind === 'block' && target.block.type === 'flow_chain') return '每行一个节点，将按 → 串联'
-    if (target.kind === 'block' && target.block.type === 'code_block') return '输入代码内容'
-    return '编辑正文（支持 ==高亮==、`代码`、__下划线__、~~波浪~~）'
-  })()
-
   return (
     <div
-      className="block-inline-editor glass-surface"
+      ref={containerRef}
+      className="block-inline-editor"
       onClick={e => e.stopPropagation()}
+      onBlur={handleContainerBlur}
       onKeyDown={handleKeyDown}
     >
       {target.kind === 'title' ? (
@@ -141,7 +233,6 @@ export default function BlockInlineEditor({ target, saving, onSave, onCancel }: 
           aria-label="编辑章节标题"
           value={text}
           disabled={saving}
-          placeholder={placeholder}
           onChange={e => setText(e.target.value)}
         />
       ) : isTable && target.kind === 'block' && target.block.type === 'table' ? (
@@ -183,37 +274,12 @@ export default function BlockInlineEditor({ target, saving, onSave, onCancel }: 
           ref={el => { inputRef.current = el }}
           className={`block-inline-textarea${target.kind === 'block' && target.block.type === 'code_block' ? ' is-mono' : ''}`}
           aria-label={target.kind === 'insert_paragraph' ? '新增笔记段落' : '编辑正文块'}
-          rows={target.kind === 'block' && (target.block.type === 'list' || target.block.type === 'flow_chain' || target.block.type === 'code_block') ? 5 : 3}
+          rows={1}
           value={text}
           disabled={saving}
-          placeholder={placeholder}
           onChange={e => setText(e.target.value)}
         />
       )}
-
-      <div className="block-inline-actions">
-        <span className="block-inline-hint">Ctrl+Enter 保存 · Esc 取消</span>
-        <div className="block-inline-btns">
-          <button
-            type="button"
-            className="block-inline-btn"
-            disabled={saving}
-            onClick={onCancel}
-          >
-            <X size={13} strokeWidth={1.8} aria-hidden="true" />
-            <span>取消</span>
-          </button>
-          <button
-            type="button"
-            className="block-inline-btn is-primary"
-            disabled={saving || (!isTable && target.kind !== 'block' && !text.trim())}
-            onClick={() => void submit()}
-          >
-            <Check size={13} strokeWidth={1.9} aria-hidden="true" />
-            <span>{saving ? '保存中…' : '保存'}</span>
-          </button>
-        </div>
-      </div>
     </div>
   )
 }
