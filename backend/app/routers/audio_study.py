@@ -28,9 +28,7 @@ class _Desktop(APIRoute):
         async def guarded(request: Request):
             if (not os.getenv("STUDIO_IPC_TOKEN", "").strip()
                     or len(request.headers.getlist("x-studio-token")) != 1
-                    or not has_studio_header(request.scope)
-                    or "x-companion-token" in request.headers
-                    or any(k.lower() == "companion_token" for k in request.query_params)):
+                    or not has_studio_header(request.scope)):
                 return _error(403, "需要桌面授权")
             try:
                 return _no_store(await handler(request))

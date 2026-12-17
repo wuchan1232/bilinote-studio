@@ -14,6 +14,8 @@ import Downloader from '@/pages/SettingPage/Downloader'
 import DownloaderForm from '@/components/Form/DownloaderForm/Form'
 import Transcriber from '@/pages/SettingPage/transcriber'
 import Monitor from '@/pages/SettingPage/Monitor'
+import Integrations from '@/pages/SettingPage/Integrations'
+import StoragePage from '@/pages/SettingPage/Storage'
 import SettingsLanding from '@/pages/SettingPage/SettingsLanding'
 import Organizer from '@/pages/OrganizerPage'
 import StandaloneWorkspace from '@/layouts/StandaloneWorkspace'
@@ -64,7 +66,7 @@ export default function PreviewApp() {
                 <Route path="purposes" element={<Purposes />} /><Route path="appearance" element={<Appearance />} />
         <Route path="model" element={<Model />}><Route path="new" element={<ProviderForm isCreate />} /><Route path=":id" element={<ProviderForm />} /></Route>
         <Route path="download" element={<Downloader />}><Route path=":id" element={<DownloaderForm />} /></Route>
-        <Route path="transcriber" element={<Transcriber />} /><Route path="monitor" element={<Monitor />} /><Route path="about" element={<About />} />
+        <Route path="transcriber" element={<Transcriber />} /><Route path="integrations" element={<Integrations />} /><Route path="storage" element={<StoragePage />} /><Route path="monitor" element={<Monitor />} /><Route path="about" element={<About />} />
       </Route><Route path="*" element={<Navigate to="/" replace />} />
     </Route></Routes></HashRouter>}
   </div>

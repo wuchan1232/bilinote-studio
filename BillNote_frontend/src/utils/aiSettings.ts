@@ -1,6 +1,6 @@
 export type ReasoningEffort = 'auto' | 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export interface AISettings { reasoning_effort: ReasoningEffort; context_limit: number; web_search?: boolean; web_search_mode?: 'native' | 'external' }
-export interface ContextUsage { input_tokens: number; estimated: boolean; limit: number; warning?: boolean; compacted?: boolean; compacted_messages?: number; web_search_used?: boolean; trace_id?: string; request_id?: string | null; protocol?: string; model_context?: import('@/services/modelContext').ModelContextBudget }
+export interface ContextUsage { input_tokens: number; estimated: boolean; limit: number; warning?: boolean; compacted?: boolean; compacted_messages?: number; web_search_used?: boolean; web_search_mode?: 'native' | 'external' | null; web_search_fallback?: boolean; trace_id?: string; request_id?: string | null; protocol?: string; model_context?: import('@/services/modelContext').ModelContextBudget }
 export const defaultAISettings: AISettings = { reasoning_effort: 'auto', context_limit: 272000, web_search: true, web_search_mode: 'native' }
 export const defaultReadingSettings: AISettings = { ...defaultAISettings, web_search: true, web_search_mode: 'native' }
 export function automaticSearchSettings(settings?: AISettings): AISettings {

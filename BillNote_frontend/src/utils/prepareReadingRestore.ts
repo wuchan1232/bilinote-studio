@@ -8,7 +8,10 @@ export function prepareReadingRestore(viewport: HTMLElement, article: HTMLElemen
   let deadlineReached = false
   let fontsReady = !document.fonts || document.fonts.status === 'loaded'
   const placeholders = new Map<HTMLImageElement, string>()
-  const images = () => Array.from(article.querySelectorAll('img'))
+  // Only track content images that can shift scroll height; exclude fixed-size header thumbnails.
+  const isTrackedImage = (image: HTMLImageElement) =>
+    image.dataset.restoreIgnore !== 'true' && !image.closest('.video-source-row')
+  const images = () => Array.from(article.querySelectorAll('img')).filter(isTrackedImage)
   const reservePendingImages = () => {
     // A stalled request must not hide the note forever. Keep a usable image box
     // until load/error; the position tracker compensates when it is replaced.

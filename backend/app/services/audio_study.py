@@ -72,7 +72,7 @@ def _checked(cfg):
     if not isinstance(cfg, dict) or set(cfg) - _DEFAULT.keys():
         raise Invalid("未知听学配置项")
     cfg = {**_DEFAULT, **cfg}
-    if cfg["provider_mode"] not in ("auto", "system", "openai_compatible") or cfg["default_mode"] not in ("quick", "podcast"):
+    if cfg["provider_mode"] not in ("auto", "system", "openai_compatible", "deepseek") or cfg["default_mode"] not in ("quick", "podcast"):
         raise Invalid("听学模式无效")
     for key in ("provider_id", "tts_model", "voice"):
         v = cfg[key]
@@ -108,8 +108,18 @@ def _text(v):
     return v.strip() if isinstance(v, str) else ""
 
 
+def _join_sentences(parts) -> str:
+    cleaned = []
+    for part in parts:
+        text = str(part or "").strip()
+        if not text:
+            continue
+        cleaned.append(text.rstrip("。"))
+    return "。".join(cleaned)
+
+
 def _script(text):
-    text = text.strip()
+    text = re.sub(r"。{2,}", "。", text.strip())
     if not text or len(text) > 28000 or "\x00" in text:
         raise Invalid("朗读内容为空、过长或含无效字符")
     if re.search(r"(?i)(?:\b[a-z]:[\\/]|\\\\|file:|(?:^|[\s（(])/(?:[^/\s]+/)+|"
@@ -181,9 +191,11 @@ def build_note_script(task_id: str) -> dict:
                       if b.get("type") not in ("code", "screenshot") and _text(b)][:2]
         for anno in section.get("annotations") or []:
             if anno.get("kind") == "pit":
-                points.append("避坑：" + _text(anno.get("short_hint")) + "。" + _text(anno.get("full_detail")))
+                pit_body = _join_sentences([_text(anno.get("short_hint")), _text(anno.get("full_detail"))])
+                if pit_body:
+                    points.append("避坑：" + pit_body)
         if points:
-            rows.append("。".join([_text(section.get("title")), *points]).strip("。"))
+            rows.append(_join_sentences([_text(section.get("title")), *points]))
     if not rows:
         fenced, heading, budget = False, "", 360
         for line in _text(version.get("content")).splitlines():
@@ -258,6 +270,82 @@ def _opener():
     if proxy and urlsplit(proxy).scheme not in ("http", "https"):
         raise Invalid("语音服务代理配置无效")
     return request.build_opener(request.ProxyHandler({"https": proxy} if proxy else {}), _NoRedirect())
+
+
+def _deepseek_tts_provider(provider_id=None):
+    from app.services.deepseek_official import get_official_deepseek_provider
+    return get_official_deepseek_provider(provider_id)
+
+
+def synthesize_deepseek_tts(text, *, provider_id=None, voice="stella", out_path):
+    from app.services.deepseek_official import DEEPSEEK_TTS_URL
+    out = _safe(out_path.with_suffix(".wav"))
+    voice_id = voice if voice in ("stella", "tide") else "stella"
+    _checked(dict(voice=voice_id, provider_id=provider_id))
+    cfg = _deepseek_tts_provider(provider_id)
+    if not cfg:
+        raise Invalid("尚未启用官方 DeepSeek 模型服务商，请先在「设置 → 模型与 API」配置并启用 DeepSeek 官方密钥")
+    try:
+        opener = _opener()
+        with tempfile.TemporaryDirectory(dir=out.parent) as folder:
+            tmp = Path(folder) / "speech.wav"
+            fmt, count = None, 0
+            with wave.open(str(tmp), "wb") as target:
+                for idx, part in enumerate(_chunks(text)):
+                    # Keep each chunk <= 3000 chars so CJK (2 billed chars/char) stays well under DeepSeek's 10,000 limit.
+                    sub_parts = [part[i:i + 3000] for i in range(0, len(part), 3000)]
+                    for sub_idx, piece in enumerate(sub_parts):
+                        body = json.dumps(dict(text=piece, voice_id=voice_id, format="wav", filter_markdown=True), ensure_ascii=False).encode("utf-8")
+                        req = request.Request(DEEPSEEK_TTS_URL, data=body, method="POST", headers={"Content-Type": "application/json"})
+                        req.add_unredirected_header("Authorization", "Bearer " + cfg["api_key"])
+                        part_file = Path(folder) / f"part_{idx}_{sub_idx}.wav"
+                        written = 0
+                        with opener.open(req, timeout=120) as response:
+                            if response.status != 200:
+                                raise RuntimeError()
+                            header = response.read(12)
+                            if len(header) < 12 or header[:4] != b"RIFF" or header[8:12] != b"WAVE":
+                                raise RuntimeError()
+                            with part_file.open("wb") as sink:
+                                sink.write(header)
+                                written += len(header)
+                                while chunk := response.read(65536):
+                                    written += len(chunk)
+                                    if count + written > _MAX:
+                                        raise RuntimeError()
+                                    sink.write(chunk)
+                        with wave.open(str(part_file), "rb") as src:
+                            params = src.getparams()[:3]
+                            declared_frames = src.getnframes()
+                            frame_width = src.getsampwidth() * src.getnchannels()
+                            if fmt is None:
+                                fmt = params
+                                target.setnchannels(src.getnchannels())
+                                target.setsampwidth(src.getsampwidth())
+                                target.setframerate(src.getframerate())
+                            if params != fmt or frame_width <= 0:
+                                raise RuntimeError()
+                            part_bytes = 0
+                            while frames := src.readframes(16384):
+                                part_bytes += len(frames)
+                                count += len(frames)
+                                if count > _MAX:
+                                    raise RuntimeError()
+                                target.writeframesraw(frames)
+                            declared_bytes = declared_frames * frame_width
+                            streaming_wav = declared_frames <= 0 or declared_bytes >= 0x7FFFFFF0
+                            if part_bytes <= 0 or part_bytes % frame_width != 0:
+                                raise RuntimeError()
+                            if not streaming_wav and part_bytes != declared_bytes:
+                                raise RuntimeError()
+            if not count:
+                raise RuntimeError()
+            tmp.replace(_safe(out))
+        return out
+    except Invalid:
+        raise
+    except Exception:
+        raise RuntimeError("DeepSeek 语音合成失败，请检查官方密钥、余额与网络") from None
 
 
 def synthesize_openai_compatible(text, *, provider_id, model, voice, speed, out_path):
@@ -399,7 +487,12 @@ def generate_audio_track(*, scope, task_id=None, mode=None, limit=8, provider_id
     text = result["script"]
     provider = cfg["provider_mode"]
     if provider == "auto":
-        provider = "openai_compatible" if cfg["provider_id"] and _provider(cfg["provider_id"]) else "system"
+        selected_cfg = _provider(cfg["provider_id"]) if cfg["provider_id"] else None
+        if selected_cfg:
+            from app.services.deepseek_official import is_official_deepseek_base_url
+            provider = "deepseek" if is_official_deepseek_base_url(selected_cfg.get("base_url")) else "openai_compatible"
+        else:
+            provider = "system"
     if provider == "openai_compatible" and not cfg["provider_id"]:
         raise Invalid("请先配置语音供应商")
     if mode == "podcast":
@@ -408,11 +501,13 @@ def generate_audio_track(*, scope, task_id=None, mode=None, limit=8, provider_id
     folder.mkdir(parents=True, exist_ok=True)
     tid = "trk_" + uuid.uuid4().hex
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
-        path = Path(tmp) / (tid + (".wav" if provider == "system" else ".mp3"))
+        path = Path(tmp) / (tid + (".wav" if provider in ("system", "deepseek") else ".mp3"))
         if synthesizer:
             path = Path(synthesizer(text, path, cfg.copy()) or path)
         elif provider == "system":
             path = synthesize_system_tts(text, speed=cfg["speed"], out_path=path)
+        elif provider == "deepseek":
+            path = synthesize_deepseek_tts(text, provider_id=cfg["provider_id"], voice=cfg["voice"], out_path=path)
         else:
             path = synthesize_openai_compatible(text, provider_id=cfg["provider_id"],
                                                 model=cfg["tts_model"], voice=cfg["voice"],
@@ -420,8 +515,9 @@ def generate_audio_track(*, scope, task_id=None, mode=None, limit=8, provider_id
         if path.parent != Path(tmp) or path.suffix not in (".wav", ".mp3"):
             raise Invalid("合成结果无效")
         duration = _duration(path)
+        resolved_voice = "system" if provider == "system" else (cfg["voice"] if cfg["voice"] in ("stella", "tide") else "stella") if provider == "deepseek" else cfg["voice"]
         meta = dict(track_id=tid, scope=scope, task_id=task_id, title=result["title"], mode=mode,
-                    provider=provider, voice="system" if provider == "system" else cfg["voice"],
+                    provider=provider, voice=resolved_voice,
                     duration_seconds=round(duration, 3), size_bytes=path.stat().st_size,
                     mime_type="audio/wav" if path.suffix == ".wav" else "audio/mpeg",
                     format=path.suffix[1:], script=text, item_count=result["item_count"],

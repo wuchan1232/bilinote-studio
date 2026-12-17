@@ -112,13 +112,11 @@ pub fn run() {
 
             let exe_path = env::current_exe().expect("无法获取当前可执行文件路径");
 
-            // 安装路径诊断：PyInstaller sidecar 在含非 ASCII / 空格的路径下经常炸（README 已警告但缺主动防御）
-            // 命中时把诊断信息 emit 给前端，由顶端横幅展示，不阻断启动
+            // 安装路径诊断：仅在数据目录确实不可写时主动预警；空格/中文路径改为启动失败时按需诊断，
+            // 避免默认安装目录（含空格）或正常启动的中文目录被误报横幅打扰。
             let diag = analyze_install_path(&exe_path);
-            if diag.path_has_non_ascii || diag.path_has_space || !diag.parent_writable {
+            if !diag.parent_writable {
                 let app_handle = app.handle().clone();
-                // 等前端首屏挂载好 listener；setup 阶段 window 已存在但 React 还没 render
-                // 用独立线程 + 标准 sleep，不引入 tokio 依赖
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(1500));
                     if let Some(window) = app_handle.get_webview_window("main") {
@@ -411,13 +409,22 @@ async fn run_command_with_env(
     let mut cmd = Command::new(&program);
     cmd.args(&args);
 
-    // 设置所有环境变量
+    // 设置所有环境变量（Windows 下 PATH 键名常为 "Path"，须按大小写不敏感合并，避免清空用户系统 PATH）
+    let mut current_path = String::new();
     for (key, value) in env::vars() {
+        if key.eq_ignore_ascii_case("PATH") {
+            if !value.is_empty() {
+                if !current_path.is_empty() {
+                    current_path.push_str(if cfg!(target_os = "windows") { ";" } else { ":" });
+                }
+                current_path.push_str(&value);
+            }
+            continue;
+        }
         cmd.env(key, value);
     }
 
     // 增强 PATH
-    let current_path = env::var("PATH").unwrap_or_default();
     let mut additional_paths = get_additional_binary_paths();
     if let Some(bin) = edition::packaged_bin() {
         additional_paths.insert(0, bin.to_string_lossy().to_string());
@@ -452,18 +459,29 @@ fn spawn_backend_sidecar(app_handle: &tauri::AppHandle) -> Result<CommandChild, 
         .ok_or("无法获取可执行文件父目录")?
         .to_path_buf();
 
-    // 收集所有系统环境变量并增强 PATH（含 ffmpeg 常见安装位置）
+    // 收集所有系统环境变量并增强 PATH（Windows 环境变量键名常为 "Path"，按大小写不敏感合并避免抹空系统 PATH）
     let mut all_env_vars = HashMap::new();
+    let mut current_path = String::new();
     for (key, value) in env::vars() {
+        if key.eq_ignore_ascii_case("PATH") {
+            if !value.is_empty() {
+                if !current_path.is_empty() {
+                    current_path.push_str(if cfg!(target_os = "windows") { ";" } else { ":" });
+                }
+                current_path.push_str(&value);
+            }
+            continue;
+        }
         all_env_vars.insert(key, value);
     }
-    let current_path = all_env_vars.get("PATH").cloned().unwrap_or_default();
     let mut additional_paths = get_additional_binary_paths();
     if let Some(bin) = edition::packaged_bin() {
         additional_paths.insert(0, bin.to_string_lossy().to_string());
     }
     let enhanced_path = enhance_path_variable(&current_path, &additional_paths);
     all_env_vars.insert("PATH".to_string(), enhanced_path);
+    all_env_vars.insert("PYTHONUTF8".to_string(), "1".to_string());
+    all_env_vars.insert("PYTHONIOENCODING".to_string(), "utf-8".to_string());
     if let Some(token_state) = app_handle.try_state::<BackendAuthToken>() {
         if !token_state.0.is_empty() {
             all_env_vars.insert(STUDIO_IPC_TOKEN_ENV.to_string(), token_state.0.clone());

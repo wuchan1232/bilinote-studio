@@ -144,6 +144,13 @@ class PortableEditionTests(unittest.TestCase):
         for engine in ("fast-whisper", "mlx-whisper"):
             capabilities.require_local_transcriber(engine)
 
+    def test_build_editions_includes_all_lazy_platform_downloaders(self):
+        constant_mod = load_source("constant_test", BACKEND / "app/services/constant.py")
+        build_script = (BACKEND.parent / "tools/build_editions.py").read_text(encoding="utf-8")
+        for platform_key, (module_name, _cls_name) in constant_mod._PLATFORM_FACTORIES.items():
+            with self.subTest(platform=platform_key, module=module_name):
+                self.assertIn(f'"{module_name}"', build_script)
+
 
 if __name__ == "__main__":
     unittest.main()

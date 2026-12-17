@@ -128,19 +128,26 @@ export default function PurposeModelPicker({
       {effort && onControlsChange && <div className="purpose-model-effort"><span>思考等级</span><div role="radiogroup" aria-label="思考等级">{efforts.map(item => <button type="button" role="radio" aria-checked={effort.reasoning_effort === item} key={item} onClick={() => onControlsChange({ ...effort, reasoning_effort: item })}>{effortLabels[item]}</button>)}</div>{efforts.length === 1 && <small>当前协议使用自动思考。</small>}</div>}
     </div>, document.body)}
   </div>
+  const selectOptions = [
+    ...(allowFollowPrimary ? [{ value: '', label: followLabel }] : []),
+    ...(notListed ? [{ value: selected, label: `${modelDisplayName(value!)}${missing ? '（配置已不可用）' : ''}`, disabled: true }] : []),
+    ...options.map(model => ({ value: identity(model), label: `${modelDisplayName(model)} · ${providers.find(provider => String(provider.id) === String(model.provider_id))?.name || '服务商'}` })),
+  ]
+  const emptyUnselectable = !loading && selectOptions.length === 0
+  const triggerDisplay = loading
+    ? '加载中…'
+    : !value
+      ? (allowFollowPrimary ? undefined : (emptyUnselectable ? '暂无可用模型' : '选择模型'))
+      : undefined
   return <div className={`purpose-model-picker ${compact ? 'is-compact' : ''} ${inline ? 'is-inline' : ''}`}>
-    <div className="purpose-model-field"><span className="purpose-model-label">{label}</span><ChoiceSelect label={label} value={selected} disabled={loading || disabled} displayValue={!value ? (loading ? '加载中…' : (allowFollowPrimary ? followLabel : '选择模型')) : undefined} onChange={nextVal => {
+    <div className="purpose-model-field"><span className="purpose-model-label">{label}</span><ChoiceSelect label={label} value={selected} disabled={loading || disabled || emptyUnselectable} displayValue={triggerDisplay} onChange={nextVal => {
       if (allowFollowPrimary && !nextVal) {
         onChange(null)
         return
       }
       const model = options.find(option => identity(option) === nextVal)
       onChange(model ? { provider_id: String(model.provider_id), model_name: model.model_name } : null)
-    }} options={[
-      ...(allowFollowPrimary ? [{ value: '', label: followLabel }] : []),
-      ...(notListed ? [{ value: selected, label: `${modelDisplayName(value!)}${missing ? '（配置已不可用）' : ''}`, disabled: true }] : []),
-      ...options.map(model => ({ value: identity(model), label: `${modelDisplayName(model)} · ${providers.find(provider => String(provider.id) === String(model.provider_id))?.name || '服务商'}` })),
-    ]} /></div>
+    }} options={selectOptions} /></div>
     {error ? <button type="button" onClick={() => void load()}>加载失败，重试</button> : !loading && !options.length ? <small>请先在模型服务商中添加并启用模型。</small> : missing ? <small>请重新选择可用模型，不会自动切换其他模型。</small> : null}
   </div>
 }

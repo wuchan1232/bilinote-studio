@@ -12,6 +12,7 @@ export interface TranscriberConfig {
   mlx_whisper_model_size?: string
   groq_model?: string
   groq_connection?: GroqConnection
+  deepseek_ready?: boolean
   available_types: { value: string; label: string }[]
   whisper_model_sizes: string[]
   /** 内置模型映射：size → HF repo_id */

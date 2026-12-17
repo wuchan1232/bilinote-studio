@@ -13,6 +13,7 @@ from threading import RLock
 
 _lock = RLock()
 _PREFIX = "chrome-extension://"
+OFFICIAL_EXTENSION_ID = "anpglefhaoedippfpgjmjkeoefnpaloa"
 
 
 def _path():
@@ -98,6 +99,48 @@ def update_pairing_config(enabled=None, allowed_extension_ids=None):
 def rotate_pairing_token():
     with _lock:
         return _save(dict(read_pairing_config(), token=generate_extension_token()))
+
+
+def ensure_native_pairing_ready():
+    """Bootstrap pairing for the fixed official extension when Native Messaging is registered.
+
+    Never overrides an existing pairing file so a user's explicit disable choice is always respected.
+    """
+    with _lock:
+        if _path().is_file():
+            return read_pairing_config()
+        cfg = dict(
+            enabled=True,
+            token=generate_extension_token(),
+            allowed_extension_ids=[OFFICIAL_EXTENSION_ID],
+            updated_at="",
+        )
+        return _save(cfg)
+
+
+def assert_official_native_pairing_slot():
+    """Raise ValueError when the 5-slot whitelist is full without the official extension ID."""
+    with _lock:
+        cfg = read_pairing_config()
+        ids = cfg["allowed_extension_ids"]
+        if OFFICIAL_EXTENSION_ID not in ids and len(ids) >= 5:
+            raise ValueError("扩展白名单已满（最多 5 个），请先移除一个现有扩展 ID 后再启用免配直连")
+
+
+def enable_official_native_pairing():
+    """Ensure pairing is enabled and includes the official fixed extension ID."""
+    with _lock:
+        cfg = read_pairing_config()
+        ids = list(cfg["allowed_extension_ids"])
+        if OFFICIAL_EXTENSION_ID not in ids:
+            if len(ids) >= 5:
+                raise ValueError("扩展白名单已满（最多 5 个），请先移除一个现有扩展 ID 后再启用免配直连")
+            ids.insert(0, OFFICIAL_EXTENSION_ID)
+        cfg["enabled"] = True
+        cfg["allowed_extension_ids"] = ids
+        if not cfg["token"]:
+            cfg["token"] = generate_extension_token()
+        return _save(cfg)
 
 
 def _allowed(cfg, origin):

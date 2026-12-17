@@ -111,51 +111,6 @@ def _extract_query_token(scope: Scope) -> str:
     return values[0].strip()
 
 
-COMPANION_TOKEN_HEADER = "X-Companion-Token"
-COMPANION_TOKEN_HEADER_BYTES = b"x-companion-token"
-COMPANION_TOKEN_QUERY = "companion_token"
-_COMPANION_ROUTES = frozenset({
-    ("GET", "/api/companion/ping"), ("GET", "/api/notes"),
-    ("GET", "/api/library/search"), ("GET", "/api/learning/flashcards/deck"),
-    ("POST", "/api/learning/flashcards/rate"), ("POST", "/api/learning/review-bank/practice"),
-    ("POST", "/api/learning/review-bank/pit-status"),
-})
-
-
-def _companion_media(method, path):
-    return method in ("GET", "HEAD") and bool(re.fullmatch(
-        r"(?:/api/notes/[A-Za-z0-9._-]+/assets/|/static/screenshots/).+", path))
-
-
-def is_companion_allowed_route(method: str, path: str) -> bool:
-    if any(piece in (".", "..") for piece in path.split("/")) or "\\" in path:
-        return False
-    if (method, path) in _COMPANION_ROUTES:
-        return True
-    if method == "GET" and re.fullmatch(r"/api/notes/[A-Za-z0-9._-]+", path):
-        return path != "/api/notes/lookup-by-url"
-    return _companion_media(method, path)
-
-
-def _companion_query(scope):
-    return parse_qs(scope.get("query_string", b"").decode("latin-1"),
-                    keep_blank_values=True).get(COMPANION_TOKEN_QUERY)
-
-
-def has_companion_access(scope):
-    from app.services.mobile_companion import verify_companion_token
-    method, path = scope["method"], scope["path"]
-    if not is_companion_allowed_route(method, path):
-        return False
-    query = _companion_query(scope)
-    if query is not None:
-        if (not _companion_media(method, path) or len(query) != 1
-                or any(k.lower() == COMPANION_TOKEN_HEADER_BYTES for k, _ in scope["headers"])):
-            return False
-        return verify_companion_token(query[0])
-    return verify_companion_token(_one(scope, COMPANION_TOKEN_HEADER_BYTES))
-
-
 EXTENSION_TOKEN_HEADER = "X-Extension-Token"
 EXTENSION_TOKEN_HEADER_BYTES = b"x-extension-token"
 _EXTENSION_ROUTES = frozenset({
@@ -237,6 +192,14 @@ class StudioCORSMiddleware:
             verb = _one(scope, b"access-control-request-method")
             if not is_extension_allowed_route(verb, scope["path"]):
                 return await Response(status_code=400, headers={"Vary": "Origin"})(scope, receive, send)
+            if _one(scope, b"access-control-request-private-network").lower() == "true":
+                async def send_with_pna(message):
+                    if message.get("type") == "http.response.start":
+                        headers = list(message.get("headers", []))
+                        headers.append((b"access-control-allow-private-network", b"true"))
+                        message = {**message, "headers": headers}
+                    await send(message)
+                return await self.extension(scope, receive, send_with_pna)
         return await self.extension(scope, receive, send)
 
 
@@ -255,19 +218,8 @@ class StudioAuthMiddleware:
         path = scope.get("path", "")
         has_ext = any(k.lower() == EXTENSION_TOKEN_HEADER_BYTES for k, _ in scope["headers"])
         if not has_studio_header(scope):
-            if scope["method"] != "OPTIONS" and (
-                path.startswith("/api/mcp/") or path.rstrip("/") in
-                ("/api/companion/config", "/api/companion/rotate")
-            ):
+            if scope["method"] != "OPTIONS" and path.startswith("/api/mcp/"):
                 return await _denied("需要桌面会话令牌")(scope, receive, send)
-            if _companion_query(scope) is not None or any(
-                k.lower() == COMPANION_TOKEN_HEADER_BYTES for k, _ in scope["headers"]
-            ):
-                if has_ext or not has_companion_access(scope):
-                    return await _denied("无权访问该伴侣接口")(scope, receive, send)
-                # Never forward mobile credentials to the unrestricted desktop routers.
-                from app.services.mobile_companion_server import companion_gateway
-                return await companion_gateway()(scope, receive, send)
         if has_ext and not has_studio_header(scope):
             if not _paired(scope):
                 return await _denied("扩展令牌或来源无效")(scope, receive, send)

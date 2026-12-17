@@ -19,7 +19,7 @@ class TestRequest(StrictInput):
 
 
 class SearchSettings(StrictInput):
-    provider: Literal['searxng', 'tavily'] = 'searxng'
+    provider: Literal['searxng', 'tavily', 'deepseek'] = 'searxng'
     enabled: bool = False
     base_url: str = Field(default='', max_length=2000)
     api_key: str = Field(default='********', max_length=4000)
@@ -32,7 +32,7 @@ class SearchProfile(StrictInput):
 
 class SearchSelection(StrictInput):
     enabled: bool | None = None
-    provider: Literal['searxng', 'tavily'] | None = None
+    provider: Literal['searxng', 'tavily', 'deepseek'] | None = None
 
     @model_validator(mode='before')
     @classmethod
@@ -45,7 +45,7 @@ class SearchSelection(StrictInput):
 class ModelContextSettings(StrictInput):
     model_window: int | None = Field(default=None, ge=8192, le=4000000, strict=True)
     user_limit: int = Field(default=272000, ge=8192, le=272000, strict=True)
-    output_reserve: int = Field(default=4096, ge=512, le=65536, strict=True)
+    output_reserve: int = Field(default=8192, ge=512, le=65536, strict=True)
 
 
 def call(fn, *args, **kwargs):
@@ -107,10 +107,15 @@ def save_search_settings(data: SearchSettings):
 
 
 @router.put('/web_search/profiles/{provider}')
-def save_search_profile(provider: Literal['searxng', 'tavily'], data: SearchProfile):
+def save_search_profile(provider: Literal['searxng', 'tavily', 'deepseek'], data: SearchProfile):
     return call(web_search.save_profile, provider, **data.model_dump())
 
 
 @router.put('/web_search/selection')
 def save_search_selection(data: SearchSelection):
     return call(web_search.save_selection, **data.model_dump(exclude_unset=True))
+
+
+@router.delete('/web_search/fallback')
+def clear_search_fallback(provider_id: str, model_name: str, protocol: Protocol = 'openai-chat'):
+    return call(lambda: {'cleared': web_search.clear_native_search_fallback(provider_id, model_name, protocol)})

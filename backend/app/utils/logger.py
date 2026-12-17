@@ -2,6 +2,15 @@ import logging
 import sys
 from pathlib import Path
 
+# PyInstaller 冻结版在 Windows 管道模式下默认 stdout/stderr 为本地代码页（如 GBK），
+# 显式重配为 UTF-8，避免桌面端运行日志面板读取中文日志时出现乱码。
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 # 日志目录
 LOG_DIR = Path("logs")
 LOG_DIR.mkdir(exist_ok=True)

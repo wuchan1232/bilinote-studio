@@ -420,16 +420,18 @@ function NoteSection({
       noteText = `![${caption}](${block.image_url})`
       node = (
         <figure className="note-screenshot-figure">
-          <NoteImage src={resolvedSrc} alt={caption} />
-          {imageUrl && onCreateImageOcclusion && (
-            <button type="button" className="screenshot-occlusion-btn"
-              onClick={e => {
-                e.stopPropagation()
-                onCreateImageOcclusion({ sectionId, sectionTitle: section.title, imageUrl, resolvedImageUrl: resolvedSrc, caption })
-              }}>
-              制作遮挡卡
-            </button>
-          )}
+          <div className="note-screenshot-frame">
+            <NoteImage src={resolvedSrc} alt={caption} />
+            {imageUrl && onCreateImageOcclusion && (
+              <button type="button" className="screenshot-occlusion-btn"
+                onClick={e => {
+                  e.stopPropagation()
+                  onCreateImageOcclusion({ sectionId, sectionTitle: section.title, imageUrl, resolvedImageUrl: resolvedSrc, caption })
+                }}>
+                制作遮挡卡
+              </button>
+            )}
+          </div>
           {caption && <figcaption className="note-screenshot-caption">{caption}</figcaption>}
         </figure>
       )

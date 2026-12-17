@@ -7,23 +7,118 @@
   <script type="module" src="popup.js"></script>
 </head>
 <body>
-  <header><strong>BiliNote Studio</strong><span id="jobs">未连接</span></header>
-  <section>
-    <h1 id="title">读取当前视频…</h1>
-    <p id="parts"></p><p id="lookup"></p>
-    <label><input type="checkbox" id="sub" disabled> <span id="caption">未预取字幕</span></label>
-    <button id="submit" disabled>加入生成队列</button>
-  </section>
-  <p role="status" id="notice"></p>
-  <details id="settings">
-    <summary>本机配对</summary>
-    <code id="ext"></code><button id="copy">复制扩展 ID</button>
-    <form id="pair">
-      <label>Studio 地址<input id="base" type="url" placeholder="http://127.0.0.1:端口" required></label>
-      <label>配对令牌<input id="token" type="password" autocomplete="off" placeholder="bne_…" required></label>
-      <button>验证并保存</button>
-    </form>
-    <button id="clear">清除本机配对</button>
-  </details>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">B</span>
+      <strong>BiliNote Studio</strong>
+    </div>
+    <div class="topbar-actions">
+      <span id="conn-badge" class="status-pill" data-state="idle">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="conn-text">检测中</span>
+      </span>
+      <button id="toggle-pair" type="button" class="icon-btn" hidden>配对</button>
+    </div>
+  </header>
+
+  <p id="notice" class="notice" role="status" hidden></p>
+
+  <main>
+    <section id="video-view" class="card" hidden>
+      <div id="video-ready" hidden>
+        <div class="meta-row">
+          <span id="platform-tag" class="tag"></span>
+          <span id="lookup-tag" class="tag"></span>
+          <span id="parts-tag" class="tag tag-subtle" hidden></span>
+        </div>
+        <h1 id="title" class="video-title">读取当前视频…</h1>
+        <label class="option-row" id="sub-row">
+          <input type="checkbox" id="sub" disabled>
+          <span id="caption">未检测到可预取字幕</span>
+        </label>
+        <button id="submit" type="button" class="btn-primary" disabled>加入蒸馏队列</button>
+        <div class="foot-meta">
+          <span id="model-info" class="foot-item"></span>
+          <span id="jobs-info" class="foot-item"></span>
+        </div>
+      </div>
+
+      <div id="video-empty" class="state-box" hidden>
+        <p class="state-title">打开视频页即可一键提交</p>
+        <p class="state-desc">支持 Bilibili 与 YouTube 视频播放页</p>
+        <div class="foot-meta foot-meta-center">
+          <span id="empty-model-info" class="foot-item"></span>
+          <span id="empty-jobs-info" class="foot-item"></span>
+        </div>
+      </div>
+
+      <div id="video-offline" class="state-box" hidden>
+        <p class="state-title">未连接到本机 Studio</p>
+        <p id="offline-desc" class="state-desc">请先打开 BiliNote Studio 桌面端</p>
+        <div class="btn-row">
+          <button id="retry-conn" type="button" class="btn-primary">重试连接</button>
+          <button id="open-pair-from-offline" type="button" class="btn-secondary">修改配对</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="pair-view" class="card" hidden>
+      <p id="native-mode-tip" class="step-hint" hidden></p>
+      <div class="step-block">
+        <div class="step-head">
+          <span class="step-num">1</span>
+          <h2>在桌面端添加扩展 ID</h2>
+        </div>
+        <p class="step-hint">在桌面端设置开启「浏览器扩展配对」，填入并保存下方 ID</p>
+        <div class="copy-field">
+          <code id="ext" class="ext-id"></code>
+          <button id="copy" type="button" class="btn-inline">复制</button>
+        </div>
+      </div>
+
+      <div class="divider"></div>
+
+      <form id="pair" class="step-block">
+        <div class="step-head">
+          <span class="step-num">2</span>
+          <h2>粘贴配对码或令牌</h2>
+        </div>
+        <input
+          id="token"
+          type="password"
+          class="text-input"
+          autocomplete="off"
+          placeholder="粘贴桌面端「配对码」或 bne_ 令牌"
+          required
+        >
+
+        <div class="base-row">
+          <span id="base-summary" class="base-summary">默认接口：127.0.0.1:38484</span>
+          <button id="toggle-base" type="button" class="link-btn">修改端口</button>
+        </div>
+        <div id="base-editor" class="base-editor" hidden>
+          <input
+            id="base"
+            type="url"
+            class="text-input"
+            placeholder="http://127.0.0.1:38484"
+            value="http://127.0.0.1:38484"
+            required
+          >
+          <div class="port-presets">
+            <button type="button" class="preset-btn" data-base="http://127.0.0.1:38484">38484 安装版</button>
+            <button type="button" class="preset-btn" data-base="http://127.0.0.1:8483">8483 本地版</button>
+          </div>
+        </div>
+
+        <button id="save-pair" type="submit" class="btn-primary">验证并连接</button>
+      </form>
+
+      <div id="pair-footer" class="pair-footer" hidden>
+        <button id="back-main" type="button" class="link-btn">返回当前视频</button>
+        <button id="clear" type="button" class="link-btn link-danger">恢复自动直连</button>
+      </div>
+    </section>
+  </main>
 </body>
 </html>

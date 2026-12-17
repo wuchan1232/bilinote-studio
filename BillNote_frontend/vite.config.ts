@@ -46,7 +46,6 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         input: {
           main: path.resolve(__dirname, 'index.html'),
-          mobile: path.resolve(__dirname, 'mobile.html'),
         },
         output: {
           manualChunks: {

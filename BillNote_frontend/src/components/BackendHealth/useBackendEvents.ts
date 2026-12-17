@@ -17,7 +17,15 @@ function update(patch: Partial<typeof snapshot>) {
 function append(level: LogLevel, text: string) {
   update({ logs: [...snapshot.logs, { level, text: redactLog(text), ts: Date.now() }].slice(-200) })
 }
-/** 常见凭据脱敏；分享前仍需检查日志中的业务内容。 */
+export function classifyStderrLevel(text: string): LogLevel {
+  const trimmed = text.trim()
+  if (!trimmed) return 'info'
+  if (/^(?:INFO|DEBUG):/i.test(trimmed) || /\[INFO\]/i.test(trimmed)) return 'info'
+  if (/(?:UserWarning|DeprecationWarning|FutureWarning):/i.test(trimmed) && !/(?:ERROR|CRITICAL|Traceback|Exception)/i.test(trimmed)) {
+    return 'info'
+  }
+  return 'error'
+}
 export function redactLog(text: string): string {
   return text
     .replace(/((?:set-cookie|cookie)\s*["']?\s*[:=]\s*)[^\r\n]+/gi, '$1[已隐藏]')
@@ -40,7 +48,13 @@ function startListening() {
       else offs.push(off)
     }
     await add<string>('backend-message', text => append('info', stripQuotes(text)))
-    await add<string>('backend-error', text => append('error', stripQuotes(text)))
+    await add<string>('backend-error', text => {
+      const cleaned = stripQuotes(text)
+      append(classifyStderrLevel(cleaned), cleaned)
+    })
+    await add('backend-ready', () => {
+      if (snapshot.status !== 'restarting') update({ status: 'running', exitCode: null })
+    })
     await add('backend-restarting', () => {
       ignoreTerminationUntil = Date.now() + 3000
       update({ status: 'restarting' })

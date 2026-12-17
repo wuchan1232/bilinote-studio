@@ -23,6 +23,7 @@ import {
 } from '@/services/organizer'
 import type { PurposeModelSelection } from '@/store/purposeModelStore'
 import type { ChatErrorDetails, ChatSource, ToolEvent } from '@/services/chat'
+import { useModelWebSearchStore } from '@/store/modelWebSearchStore'
 
 export interface OrganizerMessage {
   id: string
@@ -357,6 +358,10 @@ export const useOrganizerStore = create<OrganizerStore>()(persist((set, get) => 
         onEvent,
         controller.signal,
       )
+      if (finalSession.context?.web_search_fallback && finalSession.context?.web_search_mode === 'external') {
+        useModelWebSearchStore.getState().setMode(request.provider_id, request.model_name, 'external')
+        window.dispatchEvent(new Event('bilinote-capabilities-updated'))
+      }
       apply(finalSession, token)
     } finally {
       if (activeStreamAbort === controller) {

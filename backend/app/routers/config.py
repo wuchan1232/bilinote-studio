@@ -63,6 +63,7 @@ AVAILABLE_TRANSCRIBER_TYPES = [
     {"value": "bcut", "label": "必剪（在线）"},
     {"value": "kuaishou", "label": "快手（在线）"},
     {"value": "groq", "label": "Groq（在线）"},
+    {"value": "deepseek", "label": "DeepSeek（在线）"},
     {"value": "mlx-whisper", "label": "MLX Whisper（仅macOS）"},
 ]
 
@@ -77,11 +78,13 @@ def get_transcriber_config():
     registry = get_registry()
     config = transcriber_config_manager.get_config()
     from app.services.transcriber_settings import groq_connection
+    from app.services.deepseek_official import get_official_deepseek_provider
     return R.success(data={
         **config,
         "groq_connection": groq_connection(),
+        "deepseek_ready": bool(get_official_deepseek_provider()),
         "available_types": [item for item in AVAILABLE_TRANSCRIBER_TYPES
-                            if has_local_whisper() or item["value"] in ("bcut", "kuaishou", "groq")],
+                            if has_local_whisper() or item["value"] in ("bcut", "kuaishou", "groq", "deepseek")],
         # 内置可见档位 + 用户自定义模型，供前端下拉
         "whisper_model_sizes": registry.visible_model_names(),
         "whisper_builtin_models": BUILTIN_WHISPER_MODELS,
@@ -124,7 +127,7 @@ def delete_whisper_model(name: str):
 
 @router.post("/transcriber_config")
 def update_transcriber_config(data: TranscriberConfigRequest):
-    if is_quick() and data.transcriber_type not in ("bcut", "kuaishou", "groq"):
+    if is_quick() and data.transcriber_type not in ("bcut", "kuaishou", "groq", "deepseek"):
         return R.error(msg="快捷版仅支持在线转写，本地 Whisper 请使用完整版。")
     from app.services.transcriber_settings import save_transcriber_settings, groq_connection
     try:

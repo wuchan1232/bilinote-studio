@@ -50,7 +50,8 @@ interface PreviewSettings { groq_model: string; transcriber_type: string; whispe
 // Network configuration is inert and session-only in the UI sandbox.
 let previewProxy = { enabled: false, url: '', effective: '' }
 let previewGroqConnection: GroqConnection = { base_url: 'https://api.groq.com/openai/v1', api_key: '', enabled: true }
-const previewSearch = { provider: 'tavily' as 'tavily' | 'searxng', enabled: true, profiles: {
+const previewSearch = { provider: 'tavily' as 'deepseek' | 'tavily' | 'searxng', enabled: true, profiles: {
+  deepseek: { base_url: 'https://api.deepseek.com/v1/tools/search', api_key: '' },
   tavily: { base_url: 'https://api.tavily.com', api_key: '********' },
   searxng: { base_url: 'http://127.0.0.1:38485', api_key: '' },
 } }
@@ -61,11 +62,11 @@ const previewContextProfiles: Record<string, PreviewContextProfile> = (() => {
   try { return JSON.parse(localStorage.getItem(contextStorageKey) || '{}') } catch { return {} }
 })()
 const previewContext = (providerId: string, modelName: string, requestLimit?: number) => {
-  const profile = previewContextProfiles[JSON.stringify([providerId, modelName])] || { model_window: null, user_limit: 272000, output_reserve: 4096 }
-  const inputLimit = Math.min(profile.model_window || 65536, profile.user_limit, requestLimit || profile.user_limit) - profile.output_reserve
+  const profile = previewContextProfiles[JSON.stringify([providerId, modelName])] || { model_window: null, user_limit: 272000, output_reserve: 8192 }
+  const inputLimit = Math.min(profile.model_window || 131072, profile.user_limit, requestLimit || profile.user_limit) - profile.output_reserve
   return { provider_id: providerId, model_name: modelName, ...profile,
-    effective_window: profile.model_window || 65536, input_limit: inputLimit, compact_threshold: Math.floor(inputLimit * .8),
-    source: profile.model_window ? 'manual' : 'unknown', source_label: profile.model_window ? '手动声明（未核实）' : '容量未知（按 65,536 处理）', verified: false }
+    effective_window: profile.model_window || 131072, input_limit: inputLimit, compact_threshold: Math.floor(inputLimit * .8),
+    source: profile.model_window ? 'manual' : 'unknown', source_label: profile.model_window ? '手动声明（未核实）' : '容量未知（按 131,072 处理）', verified: false }
 }
 const previewCookies = new Set<string>()
 export type PreviewChatScenario = 'normal' | 'slow' | 'upstream-error' | 'timeout'
@@ -77,6 +78,7 @@ const previewTypes = [
   { value: 'bcut', label: '必剪（在线模拟）' },
   { value: 'kuaishou', label: '快手（在线模拟）' },
   { value: 'groq', label: 'Groq（在线模拟）' },
+  { value: 'deepseek', label: 'DeepSeek（在线模拟）' },
   { value: 'mlx-whisper', label: 'MLX Whisper（当前模拟环境不可用）' },
 ]
 const isPreviewModelName = (name: string) => /^[\w.-]{1,80}$/.test(name) && !['__proto__', 'constructor', 'prototype'].includes(name)
@@ -675,27 +677,30 @@ export const previewAdapter: AxiosAdapter = async config => {
       const providerId = String(config.params?.provider_id || ''), modelName = String(config.params?.model_name || '')
       if (!providerId || !modelName) throw new Error('请选择示例模型')
       if (method === 'put') {
-        const profile = { model_window: body.model_window ?? null, user_limit: body.user_limit ?? 272000, output_reserve: body.output_reserve ?? 4096 }
+        const profile = { model_window: body.model_window ?? null, user_limit: body.user_limit ?? 272000, output_reserve: body.output_reserve ?? 8192 }
         if ((profile.model_window !== null && (!Number.isInteger(profile.model_window) || profile.model_window < 8192 || profile.model_window > 4000000))
           || !Number.isInteger(profile.user_limit) || profile.user_limit < 8192 || profile.user_limit > 272000
           || !Number.isInteger(profile.output_reserve) || profile.output_reserve < 512 || profile.output_reserve > 65536
-          || Math.min(profile.model_window || 65536, profile.user_limit) - profile.output_reserve < 4096) throw new Error('上下文预算无效，输入预算至少需要 4,096 tokens')
+          || Math.min(profile.model_window || 131072, profile.user_limit) - profile.output_reserve < 4096) throw new Error('上下文预算无效，输入预算至少需要 4,096 tokens')
         previewContextProfiles[JSON.stringify([providerId, modelName])] = profile
         localStorage.setItem(contextStorageKey, JSON.stringify(previewContextProfiles))
       }
       data = previewContext(providerId, modelName)
     }
-    else if (url === '/web_search/settings' && method === 'get') data = { ...previewSearch, ...previewSearch.profiles[previewSearch.provider] }
+    else if (url === '/web_search/settings' && method === 'get') data = { ...previewSearch, ...previewSearch.profiles[previewSearch.provider], deepseek_inherited: true }
     else if (url.startsWith('/web_search/profiles/') && method === 'put') {
-      const provider = url.split('/').at(-1) as 'tavily' | 'searxng'
+      const provider = url.split('/').at(-1) as 'deepseek' | 'tavily' | 'searxng'
       if (!(provider in previewSearch.profiles)) throw new Error('未知示例搜索服务')
-      previewSearch.profiles[provider] = { base_url: provider === 'tavily' ? 'https://api.tavily.com' : body.base_url || '', api_key: body.api_key ? '********' : '' }
+      previewSearch.profiles[provider] = {
+        base_url: provider === 'tavily' ? 'https://api.tavily.com' : provider === 'deepseek' ? 'https://api.deepseek.com/v1/tools/search' : body.base_url || '',
+        api_key: body.api_key ? '********' : '',
+      }
       if (provider === 'tavily') previewUsageAt = 0
-      data = { ...previewSearch, ...previewSearch.profiles[previewSearch.provider] }
+      data = { ...previewSearch, ...previewSearch.profiles[previewSearch.provider], deepseek_inherited: true }
     } else if (url === '/web_search/selection' && method === 'put') {
       if (body.provider) previewSearch.provider = body.provider
       if (body.enabled !== undefined) previewSearch.enabled = Boolean(body.enabled)
-      data = { ...previewSearch, ...previewSearch.profiles[previewSearch.provider] }
+      data = { ...previewSearch, ...previewSearch.profiles[previewSearch.provider], deepseek_inherited: true }
     } else if (url === '/web_search/tavily/usage' && method === 'get') {
       const configured = Boolean(previewSearch.profiles.tavily.api_key)
       const elapsed = Date.now() - previewUsageAt
@@ -705,6 +710,10 @@ export const previewAdapter: AxiosAdapter = async config => {
         cached, stale: false, error: null, retry_after_seconds: configured ? Math.max(0, Math.ceil((65000 - (Date.now() - previewUsageAt)) / 1000)) : 0,
         account: configured ? { plan: '示例套餐', used: 120, limit: 1000, remaining: 880, paygo_used: 0, paygo_limit: null } : null,
         key: configured ? { used: 45, limit: null, remaining: null } : null }
+    } else if (url === '/audio-study/config' && method === 'get') {
+      data = { provider_mode: 'auto', provider_id: null, tts_model: 'gpt-4o-mini-tts', voice: 'stella', speed: 1.0, default_mode: 'quick' }
+    } else if (url === '/audio-study/config' && method === 'put') {
+      data = { provider_mode: body.provider_mode || 'auto', provider_id: body.provider_id ?? null, tts_model: body.tts_model || 'gpt-4o-mini-tts', voice: body.voice || 'stella', speed: Number(body.speed) || 1.0, default_mode: body.default_mode || 'quick' }
     }
     else if (url === '/notes') data = state.tasks
     else if (url === '/notes/import') data = state.tasks // Persisted business-store snapshots cannot overwrite synthetic server data.

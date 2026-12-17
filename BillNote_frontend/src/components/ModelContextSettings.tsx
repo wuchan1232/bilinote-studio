@@ -6,13 +6,12 @@ import './model-context-settings.css'
 
 const tokens = (value: number) => `${(value / 1000).toFixed(value < 100000 ? 1 : 0).replace(/\.0$/, '')}K`
 const presets = [
-  { id: '64k', label: '64K · 日常', window: 65536, reserve: 4096 },
   { id: '128k', label: '128K · 长篇', window: 131072, reserve: 8192 },
   { id: '256k', label: '256K · 超长', window: 262144, reserve: 8192 },
 ]
 
-export default function ModelContextSettings({ providerId, modelName, disabled = false, onChange }: {
-  providerId?: string; modelName?: string; disabled?: boolean; onChange?: (budget: ModelContextBudget) => void
+export default function ModelContextSettings({ providerId, modelName, disabled = false, compact = false, onChange }: {
+  providerId?: string; modelName?: string; disabled?: boolean; compact?: boolean; onChange?: (budget: ModelContextBudget) => void
 }) {
   const { budget, loading, error, reload } = useModelContext(providerId, modelName)
   const [busy, setBusy] = useState(false)
@@ -38,6 +37,30 @@ export default function ModelContextSettings({ providerId, modelName, disabled =
     ...(!selected && !loading ? [{ value: 'custom', label: `自定义 · ${tokens(budget.input_limit)}` }] : []),
     ...presets.map(preset => ({ value: preset.id, label: preset.label })),
   ]
+
+  if (compact) {
+    return (
+      <div className="api-dialogue-cell model-context-row" data-setting-target="model-context-window" title={budget.source_label}>
+        <div className="api-purpose-head">
+          <h2>上下文容量</h2>
+          {(loading || busy) && <span className="api-purpose-hint">{loading ? '读取中…' : '保存中…'}</span>}
+        </div>
+        <ChoiceSelect
+          label="上下文容量档位"
+          value={selected ? selected.id : 'custom'}
+          disabled={disabled || !providerId || !modelName || loading || busy || Boolean(error)}
+          onChange={value => { if (value !== 'custom') void save(value) }}
+          options={options}
+        />
+        {(message || error) && (
+          <div className="model-context-error" role="alert">
+            {message || error}
+            {error && <button type="button" disabled={disabled || busy} onClick={reload}>重新读取</button>}
+          </div>
+        )}
+      </div>
+    )
+  }
 
   return <div className="settings-row model-context-row">
     <div>

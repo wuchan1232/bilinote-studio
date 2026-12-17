@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {detectPageInfo as detect,normalizeBilibiliSubtitle as bili,normalizeYoutubeJson3 as yt,
-  buildPrefetchedTranscript as transcript,studio,terminalState} from '../lib/extractors.js'
+  buildPrefetchedTranscript as transcript,parsePairingInput,DEFAULT_STUDIO_BASE,studio,terminalState} from '../lib/extractors.js'
 
 const video = 'https://www.bilibili.com/video/BV1xx411c7mD'
 const config = {base:'http://127.0.0.1:8000',token:'bne_'+'1'.repeat(48)}
@@ -45,16 +45,31 @@ test('loopback-only token, no redirects, strict response envelope',async () => {
 test('only explicit task completion can notify', () => {
   const job = {task_id:'a',status:'SUCCESS'}
   assert.equal(terminalState({jobs:[job]},'a'),'success')
+  assert.equal(terminalState({active:[],recent:[job]},'a'),'success')
   assert.equal(terminalState({items:[{task_id:'a',state:'failed'}]},'a'),'failure')
   for (const payload of [[],[job,job],[{id:'a',status:'success'}],{unknown:[job]},[{task_id:'a',status:'running'}]]) {
     assert.equal(terminalState(payload,'a'),null)
   }
 })
+test('pairing input parses plain token and combined base|token', () => {
+  const token = 'bne_' + 'a'.repeat(48)
+  assert.deepEqual(parsePairingInput(token), {base: DEFAULT_STUDIO_BASE, token})
+  assert.deepEqual(parsePairingInput(`http://127.0.0.1:28484|${token}`), {base: 'http://127.0.0.1:28484', token})
+  assert.deepEqual(parsePairingInput(`http://127.0.0.1:28484\n${token}`), {base: 'http://127.0.0.1:28484', token})
+  assert.throws(() => parsePairingInput('bad-token'))
+  assert.throws(() => parsePairingInput(`http://localhost:38484|${token}`))
+})
 test('MV3 entry points are present and no inline scripts',async () => {
   const read = name => readFile(new URL('../'+name,import.meta.url),'utf8')
   const manifest = JSON.parse(await read('manifest.json'))
   assert.equal(manifest.manifest_version,3)
-  assert.deepEqual(manifest.host_permissions,['http://127.0.0.1/*'])
+  assert.equal(manifest.host_permissions,undefined)
+  assert.ok(manifest.permissions.includes('nativeMessaging'))
+  assert.ok(!manifest.permissions.includes('tabs'))
+  assert.ok(typeof manifest.key === 'string' && manifest.key.length > 200)
+  const bg = await read(manifest.background.service_worker)
+  assert.match(bg, /task_id\s*:\s*crypto\.randomUUID\(\)/)
+  assert.match(bg, /request_id\s*:\s*crypto\.randomUUID\(\)/)
   const popup = await read(manifest.action.default_popup)
   assert.equal(popup.match(/<script[^>]*>[^<]*<\/script>/g)?.join(''),'<script type="module" src="popup.js"></script>')
   for (const file of [manifest.background.service_worker,'popup.js','popup.css','content.js']) assert.ok(await read(file))

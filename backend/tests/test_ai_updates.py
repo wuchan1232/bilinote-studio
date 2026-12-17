@@ -180,9 +180,9 @@ class AIUpdatesTest(unittest.TestCase):
         call = self.client.client.chat.completions.create.call_args.kwargs
         self.assertEqual(call['reasoning_effort'], 'high')
         self.assertNotIn('temperature', call)
-        expected = {'input_tokens': 2345, 'estimated': False, 'limit': 61440, 'warning': False}
+        expected = {'input_tokens': 2345, 'estimated': False, 'limit': 122880, 'warning': False}
         self.assertEqual({key: result['context'][key] for key in expected}, expected)
-        self.assertEqual(call['max_completion_tokens'], 4096)
+        self.assertEqual(call['max_completion_tokens'], 8192)
         self.assertEqual(result['context']['model_context']['source'], 'unknown')
         self.assertRegex(result['context']['trace_id'], r'^[a-f0-9]{32}$')
         self.assertEqual(result['context']['protocol'], 'openai-chat')
@@ -240,8 +240,8 @@ class AIUpdatesTest(unittest.TestCase):
         self.client.client.chat.completions.create.side_effect = [completion('压缩摘要：必须保留UV目标，禁止归档。'), completion('回答当前问题')]
         result = chat_service.chat('one', 'CURRENT_QUESTION', history, 'provider', 'explicit-model', context_mode='selection')
         self.assertEqual(result['compaction']['consumed_messages'], 4)
-        self.assertEqual(result['compaction']['context']['limit'], 267904)
-        self.assertEqual(result['context']['limit'], 267904)
+        self.assertEqual(result['compaction']['context']['limit'], 263808)
+        self.assertEqual(result['context']['limit'], 263808)
         self.assertEqual(result['answer'], '回答当前问题')
         messages = self.client.client.chat.completions.create.call_args.kwargs['messages']
         self.assertEqual(messages[-1]['content'], 'CURRENT_QUESTION')
@@ -250,7 +250,7 @@ class AIUpdatesTest(unittest.TestCase):
         self.assertNotIn('压缩摘要', messages[0]['content'])
 
     def test_unknown_model_rejects_oversize_history_without_modifying_original(self):
-        history = [{'role': 'user' if i % 2 == 0 else 'assistant', 'content': 'x' * 80000} for i in range(8)]
+        history = [{'role': 'user' if i % 2 == 0 else 'assistant', 'content': '中' * 50000} for i in range(8)]
         original = copy.deepcopy(history)
         with self.assertRaisesRegex(ValueError, '原记录已保留'):
             chat_service.chat('one', 'CURRENT_QUESTION', history, 'provider', 'explicit-model', context_mode='selection')
@@ -265,7 +265,7 @@ class AIUpdatesTest(unittest.TestCase):
             response = self.http.post('/api/chat/compact', json={'task_id': 'one', 'provider_id': 'provider', 'model_name': 'explicit-model', 'history': history}).json()
         self.assertEqual(response['code'], 0)
         self.assertEqual(response['data']['consumed_messages'], 4)
-        self.assertEqual(response['data']['context']['limit'], 61440)
+        self.assertEqual(response['data']['context']['limit'], 122880)
         self.assertEqual(AskRequest(task_id='one', question='x', provider_id='p', model_name='m', context_limit=64000).context_limit, 64000)
         for invalid in (8191, 272001):
             with self.assertRaises(ValidationError):

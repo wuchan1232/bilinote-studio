@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArchiveRestore, Download, Loader2, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react'
 import { toast } from 'react-hot-toast'
+import ChoiceSelect from '@/components/ChoiceSelect'
 import {
   clearTempMediaCache,
   downloadLibraryBackup,
+  getPlaybackCachePolicy,
   getSystemStorage,
   restoreLibraryBackup,
+  updatePlaybackCachePolicy,
+  type PlaybackCachePolicy,
   type StorageSummary,
 } from '@/services/system'
 
@@ -51,6 +55,10 @@ export default function StoragePage() {
   const [pendingRestoreFile, setPendingRestoreFile] = useState<File | null>(null)
   const [lastPreBackup, setLastPreBackup] = useState('')
   const [hoveredCatId, setHoveredCatId] = useState<string | null>(null)
+  const [playbackPolicy, setPlaybackPolicy] = useState<PlaybackCachePolicy | null>(null)
+  const [playbackError, setPlaybackError] = useState(false)
+  const [playbackBusy, setPlaybackBusy] = useState(false)
+  const playbackSeqRef = useRef(0)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const refresh = useCallback(async () => {
@@ -68,6 +76,39 @@ export default function StoragePage() {
   useEffect(() => {
     void refresh()
   }, [refresh])
+
+  const loadPlaybackPolicy = useCallback(async () => {
+    const seq = ++playbackSeqRef.current
+    setPlaybackError(false)
+    try {
+      const data = await getPlaybackCachePolicy()
+      if (seq === playbackSeqRef.current) setPlaybackPolicy(data)
+    } catch {
+      if (seq === playbackSeqRef.current) setPlaybackError(true)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadPlaybackPolicy()
+    return () => { playbackSeqRef.current += 1 }
+  }, [loadPlaybackPolicy])
+
+  const savePlaybackPolicy = async (patch: Partial<PlaybackCachePolicy>) => {
+    const seq = ++playbackSeqRef.current
+    setPlaybackBusy(true)
+    try {
+      const updated = await updatePlaybackCachePolicy(patch)
+      if (seq === playbackSeqRef.current) {
+        setPlaybackPolicy(updated)
+        setPlaybackError(false)
+        toast.success('回看缓存策略已保存')
+      }
+    } catch {
+      if (seq === playbackSeqRef.current) toast.error('保存回看缓存策略失败')
+    } finally {
+      if (seq === playbackSeqRef.current) setPlaybackBusy(false)
+    }
+  }
 
   const handleClearCache = async () => {
     setClearing(true)
@@ -151,7 +192,7 @@ export default function StoragePage() {
       </header>
 
       <h2 className="settings-section-title">本地空间占用</h2>
-      <section className="settings-card">
+      <section className="settings-card" data-setting-target="storage-usage">
         {loading && !summary ? (
           <div className="flex items-center gap-2 p-4 text-xs text-muted-foreground">
             <Loader2 size={14} className="animate-spin" />
@@ -300,8 +341,54 @@ export default function StoragePage() {
         ) : null}
       </section>
 
+      <h2 className="settings-section-title">回看缓存策略</h2>
+      <section className="settings-card" data-setting-target="storage-playback">
+        <div className="settings-row">
+          <div>
+            <h2>低码率本地视频回看缓存</h2>
+            <p>{playbackError ? '读取回看缓存策略失败，请重试' : '为在线视频缓存回看副本，支持悬浮播放与字幕同步'}</p>
+          </div>
+          {playbackError ? (
+            <button type="button" className="settings-button" onClick={() => void loadPlaybackPolicy()}>重新读取</button>
+          ) : (
+            <ChoiceSelect
+              label="低码率回看缓存"
+              disabled={playbackBusy || !playbackPolicy}
+              value={playbackPolicy?.enabled ? 'on' : 'off'}
+              displayValue={!playbackPolicy ? '读取中…' : undefined}
+              onChange={value => void savePlaybackPolicy({ enabled: value === 'on' })}
+              options={[{ value: 'off', label: '关闭（默认）' }, { value: 'on', label: '开启' }]}
+            />
+          )}
+        </div>
+        {playbackPolicy?.enabled && (
+          <div className="settings-row">
+            <div>
+              <h2>自动清理规则</h2>
+              <p>超期或超容量时按最旧文件自动清理，不影响笔记正文</p>
+            </div>
+            <div className="settings-row-group">
+              <ChoiceSelect
+                label="保留时长"
+                disabled={playbackBusy}
+                value={String(playbackPolicy.retention_days)}
+                onChange={value => void savePlaybackPolicy({ retention_days: Number(value) as PlaybackCachePolicy['retention_days'] })}
+                options={[{ value: '7', label: '7 天' }, { value: '30', label: '30 天' }, { value: '0', label: '不限时长' }]}
+              />
+              <ChoiceSelect
+                label="容量上限"
+                disabled={playbackBusy}
+                value={String(playbackPolicy.max_size_mb)}
+                onChange={value => void savePlaybackPolicy({ max_size_mb: Number(value) })}
+                options={[{ value: '512', label: '512 MB' }, { value: '1024', label: '1 GB' }, { value: '2048', label: '2 GB' }, { value: '5120', label: '5 GB' }]}
+              />
+            </div>
+          </div>
+        )}
+      </section>
+
       <h2 className="settings-section-title">整库备份与恢复</h2>
-      <section className="settings-card">
+      <section className="settings-card" data-setting-target="storage-backup">
         <div className="settings-row">
           <div>
             <h2>导出整库 .zip 备份</h2>

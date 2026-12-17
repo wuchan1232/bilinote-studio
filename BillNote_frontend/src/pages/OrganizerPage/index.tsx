@@ -36,9 +36,9 @@ import PlanActionCard from './PlanActionCard'
 import { noteTitle } from '@/utils/noteTitle'
 
 const suggestions = [
-  '对比我笔记里同一主题的不同做法',
-  '搜几个最新的 Python 异步编程实战视频',
-  '梳理我库里这个主题的学习顺序与要点',
+  '对比我笔记里同一主题的不同观点与做法',
+  '围绕我最近关注的主题，找几个值得延伸看的视频',
+  '梳理我库里这个主题的学习顺序与核心要点',
   '读一下最近的笔记，帮我按主题整理文件夹和标签',
 ]
 
@@ -323,7 +323,7 @@ export default function OrganizerPage() {
   const [savingMessageId, setSavingMessageId] = useState<string | null>(null)
   const protocol = useEffectiveProviderProtocol(model?.provider_id)
   const { capabilities } = useModelCapabilities(model?.provider_id, model?.model_name, protocol)
-  const controls = useModelWebSearchSettings(model, storeControls, true, capabilities?.external_search_available)
+  const controls = useModelWebSearchSettings(model, storeControls, true, capabilities?.external_search_available, capabilities?.native_search_fallback)
   const { budget: contextBudget } = useModelContext(model?.provider_id, model?.model_name)
   const bottom = useRef<HTMLDivElement>(null)
   const busy = Boolean(busyState) || session?.status === 'executing' || session?.status === 'undoing'

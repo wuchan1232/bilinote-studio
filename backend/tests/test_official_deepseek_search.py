@@ -204,7 +204,7 @@ class OfficialDeepSeekSearchTests(unittest.TestCase):
         self.assertEqual(body['model'], 'deepseek-flash')
         self.assertEqual(body['max_tokens'], 8192)
         self.assertEqual(body['thinking'], {'type': 'disabled'})
-        self.assertEqual(body['tools'], [{'type': 'web_search_20250305', 'name': 'web_search', 'max_uses': 1}])
+        self.assertEqual(body['tools'], [{'type': 'deepseek_web_search', 'name': 'deepseek_web_search'}])
         self.assertNotIn('web_search_options', body)
         self.assertEqual(len(captured), 1)
         ai_client.close_client(wrapper.client)

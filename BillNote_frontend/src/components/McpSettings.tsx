@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Check, Copy } from 'lucide-react'
 import toast from 'react-hot-toast'
 import ChoiceSelect from '@/components/ChoiceSelect'
 import { getMcpConfig, updateMcpConfig, type McpConfig } from '@/services/mcp'
@@ -14,6 +15,7 @@ const knownTools = new Set([
 export default function McpSettings() {
   const [cfg, setCfg] = useState<McpConfig | null>(null)
   const [busy, setBusy] = useState(false)
+  const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
     let live = true
@@ -43,6 +45,17 @@ export default function McpSettings() {
       setBusy(false)
     }
   }
+  const copyConfigJson = async () => {
+    if (!cfg) return
+    try {
+      await navigator.clipboard.writeText(cfg.client_config_json)
+      setCopied(true)
+      toast.success('已复制配置 JSON')
+      window.setTimeout(() => setCopied(false), 1800)
+    } catch {
+      toast.error('复制失败，请手动选中代码复制')
+    }
+  }
   return <>
     <div className="settings-row">
       <div>
@@ -57,21 +70,36 @@ export default function McpSettings() {
         onChange={value => void toggleEnqueue(value === 'on')}
       />
     </div>
-    {cfg && <>
-      <div className="settings-row"><div style={{ flex: 1, minWidth: 0 }}>
-        <h2>客户端配置</h2>
-        <p>包含本机路径，仅复制到可信客户端。</p>
-        <textarea aria-label="MCP 配置 JSON" rows={6} readOnly value={cfg.client_config_json}
-          style={{ width: '100%', resize: 'vertical', fontFamily: 'monospace', background: 'var(--surface-input)', borderRadius: 12, padding: 12 }} />
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
-          {cfg.tools.map(tool => <span key={tool.name} title={tool.name} className="settings-status">{tool.description || tool.name}</span>)}
+    {cfg && (
+      <details className="settings-search-advanced">
+        <summary>客户端配置 JSON（{cfg.tools.length} 个工具）</summary>
+        <div className="settings-mcp-panel">
+          <div className="settings-code-panel">
+            <div className="settings-code-panel-head">
+              <span className="settings-code-panel-note">包含本机路径，仅复制到可信客户端</span>
+              <button
+                type="button"
+                className="settings-button is-primary settings-button-sm"
+                onClick={() => void copyConfigJson()}
+              >
+                {copied ? <><Check size={13} /> 已复制</> : <><Copy size={13} /> 复制配置 JSON</>}
+              </button>
+            </div>
+            <pre className="settings-code-pre" aria-label="MCP 配置 JSON">
+              <code>{cfg.client_config_json}</code>
+            </pre>
+          </div>
+          <ul className="settings-mcp-tools" aria-label="可用 MCP 工具">
+            {cfg.tools.map(tool => (
+              <li key={tool.name} className="settings-mcp-tool">
+                <code>{tool.name}</code>
+                <span>{tool.description || tool.name}</span>
+              </li>
+            ))}
+          </ul>
         </div>
-      </div></div>
-      <div className="settings-row"><button type="button" onClick={async () => {
-        try { await navigator.clipboard.writeText(cfg.client_config_json); toast.success('已复制配置 JSON') }
-        catch { toast.error('请在文本框内手动复制') }
-      }}>复制配置 JSON</button></div>
-    </>}
+      </details>
+    )}
     {error && <p className="organizer-error" role="alert">{error}</p>}
   </>
 }

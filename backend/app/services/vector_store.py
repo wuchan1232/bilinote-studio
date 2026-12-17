@@ -226,6 +226,9 @@ def _build_meta_chunk(audio_meta: dict) -> list[dict]:
     }]
 
 
+from app.utils.win_paths import to_ascii_safe_path
+
+
 class VectorStoreManager:
     """基于 ChromaDB 的笔记向量存储管理器。"""
 
@@ -234,7 +237,7 @@ class VectorStoreManager:
         chroma_config = lazy_import("chromadb.config", feature_hint="笔记语义检索与对话索引")
         os.makedirs(VECTOR_DB_DIR, exist_ok=True)
         self._client = chromadb.PersistentClient(
-            path=VECTOR_DB_DIR,
+            path=to_ascii_safe_path(VECTOR_DB_DIR),
             settings=chroma_config.Settings(anonymized_telemetry=False),
         )
 

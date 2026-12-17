@@ -92,10 +92,57 @@ def test_proxy_blocks_redirect_non_image_and_size(response, limit, status):
 
 
 def test_proxy_rejects_private_dns_and_hides_error():
-    with patch.object(media_io, 'resolve_public', side_effect=ValueError('SECRET private address')):
+    with patch('app.services.proxy_config_manager.ProxyConfigManager.get_proxy_url', return_value=None), \
+         patch.object(media_io, 'resolve_public', side_effect=ValueError('SECRET private address')):
         with pytest.raises(HTTPException) as error:
             asyncio.run(media_io.fetch_cover('https://i.ytimg.com/a'))
     assert 'SECRET' not in error.value.detail
+
+
+def test_proxy_skips_local_dns_when_explicit_proxy_configured():
+    original = httpx.AsyncClient
+    captured = {}
+
+    def handle(request):
+        captured['url'] = str(request.url)
+        return httpx.Response(200, content=b'pngdata', headers={'content-type': 'image/png'})
+
+    def client(**kwargs):
+        captured['proxy'] = kwargs.get('proxy')
+        kwargs.pop('proxy', None)
+        return original(transport=httpx.MockTransport(handle), **kwargs)
+
+    with patch('app.services.proxy_config_manager.ProxyConfigManager.get_proxy_url', return_value='http://127.0.0.1:7890'), \
+         patch.object(media_io, 'resolve_public') as resolve, \
+         patch.object(media_io.httpx, 'AsyncClient', side_effect=client):
+        result = asyncio.run(media_io.fetch_cover('https://pbs.twimg.com/media/sample.png'))
+    assert result == (b'pngdata', 'image/png')
+    assert captured['proxy'] == 'http://127.0.0.1:7890'
+    assert captured['url'] == 'https://pbs.twimg.com/media/sample.png'
+    resolve.assert_not_called()
+
+
+def test_non_proxy_domain_keeps_direct_dns_pinning_even_with_proxy():
+    original = httpx.AsyncClient
+    captured = {}
+
+    def handle(request):
+        captured['host'] = request.url.host
+        captured['hdr_host'] = request.headers['host']
+        captured['sni'] = request.extensions.get('sni_hostname')
+        return httpx.Response(200, content=b'jpgdata', headers={'content-type': 'image/jpeg'})
+
+    def client(**kwargs):
+        captured['has_proxy'] = 'proxy' in kwargs
+        return original(transport=httpx.MockTransport(handle), **kwargs)
+
+    with patch('app.services.proxy_config_manager.ProxyConfigManager.get_proxy_url', return_value='http://127.0.0.1:7890'), \
+         patch.object(media_io, 'resolve_public', return_value=['8.8.8.8']) as resolve, \
+         patch.object(media_io.httpx, 'AsyncClient', side_effect=client):
+        result = asyncio.run(media_io.fetch_cover('https://i0.hdslb.com/bfs/archive/cover.jpg'))
+    assert result == (b'jpgdata', 'image/jpeg')
+    assert captured == {'has_proxy': False, 'host': '8.8.8.8', 'hdr_host': 'i0.hdslb.com', 'sni': 'i0.hdslb.com'}
+    resolve.assert_called_once()
 
 
 def test_raw_upload_body_is_bounded_before_file_parsing(tmp_path, monkeypatch):

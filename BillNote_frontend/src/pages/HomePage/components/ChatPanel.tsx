@@ -27,6 +27,7 @@ import { useComposerTextarea } from '@/hooks/useComposerTextarea'
 import { useModelCapabilities } from '@/hooks/useModelCapabilities'
 import { webSearchState } from '@/utils/webSearch'
 import { useModelWebSearchSettings } from '@/hooks/useModelWebSearchSettings'
+import { useModelWebSearchStore } from '@/store/modelWebSearchStore'
 import WorkProgress from '@/components/WorkProgress'
 import useModelContext from '@/hooks/useModelContext'
 import { openNoteSource } from '@/utils/openNoteSource'
@@ -68,7 +69,7 @@ export default function ChatPanel({ taskId, mode, onModeChange, temporary = fals
     setReadingHydrated(useReadingAssistantStore.persist.hasHydrated())
     return useReadingAssistantStore.persist.onFinishHydration(() => setReadingHydrated(true))
   }, [])
-  const modelSettings = useModelWebSearchSettings(model, { ...defaultReadingSettings, ...session.controls }, active && readingHydrated, capabilities?.external_search_available)
+  const modelSettings = useModelWebSearchSettings(model, { ...defaultReadingSettings, ...session.controls }, active && readingHydrated, capabilities?.external_search_available, capabilities?.native_search_fallback)
   const search = webSearchState(settingsForModel(modelSettings, controlModel, requestEffortChoices(controlModel, protocol)), capabilities)
   const controls = search.settings
   const { budget: contextBudget } = useModelContext(model?.provider_id, model?.model_name)
@@ -235,9 +236,16 @@ export default function ChatPanel({ taskId, mode, onModeChange, temporary = fals
         const latest = useReadingAssistantStore.getState().sessions[sessionKey]
         if (!latest) return
         const memory = result.compaction?.compacted ? compactedMemory(latest, sent, result.compaction) : latest.memory
+        const effectiveWebMode = result.context?.web_search_mode === 'external' || result.context?.web_search_mode === 'native'
+          ? result.context.web_search_mode
+          : requestSnapshot.web_search_mode
+        if (result.context?.web_search_fallback && effectiveWebMode === 'external') {
+          useModelWebSearchStore.getState().setMode(requestSnapshot.provider_id, requestSnapshot.model_name, 'external')
+          window.dispatchEvent(new Event('bilinote-capabilities-updated'))
+        }
         const next = updateReadingTurn(latest, userMessageId, { content: result.answer, sources: result.sources,
           tool_events: result.tool_events || traced, work_log: result.work_log || work,
-          request: { ...requestSnapshot, context_limit: result.context?.model_context?.input_limit ?? requestSnapshot.context_limit,
+          request: { ...requestSnapshot, web_search_mode: effectiveWebMode, context_limit: result.context?.model_context?.input_limit ?? requestSnapshot.context_limit,
             output_reserve: result.context?.model_context?.output_reserve ?? requestSnapshot.output_reserve,
             protocol: result.context?.protocol || requestSnapshot.protocol, web_search_used: result.context?.web_search_used === true, trace_id: result.context?.trace_id, request_id: result.context?.request_id },
           elapsed_seconds: Math.max(1, Math.ceil((performance.now() - startedAt) / 1000)) }, 'complete')

@@ -14,6 +14,7 @@ import {
   Link2,
   ListChecks,
   Loader2,
+  MessagesSquare,
   RefreshCw,
   ScanEye,
   SlidersHorizontal,
@@ -111,6 +112,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
   const uploadProgress = creating ? draft.uploadProgress : localUploadProgress
   const setUploadProgress = (value: number | null) => creating ? draft.update({ uploadProgress: value }) : setLocalUploadProgress(value)
   const [localFileName, setLocalFileName] = useState('')
+  const [uploadingFileName, setUploadingFileName] = useState('')
   const fileName = creating ? draft.fileName : localFileName
   const setFileName = (value: string) => creating ? draft.update({ fileName: value }) : setLocalFileName(value)
   const [localNotice, setLocalNotice] = useState('')
@@ -129,13 +131,19 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
   const submittedAt = creating ? draft.submittedAt : localSubmittedAt
   const setSubmittedAt = (value: number) => creating ? draft.update({ submittedAt: value }) : setLocalSubmittedAt(value)
   const [now, setNow] = useState(Date.now())
+  const [localAdvancedOpen, setLocalAdvancedOpen] = useState(false)
+  const advancedOpen = creating ? draft.advancedOpen : localAdvancedOpen
+  const setAdvancedOpen = (open: boolean) => {
+    if (creating) draft.update({ advancedOpen: open })
+    else setLocalAdvancedOpen(open)
+  }
   const submitGuard = useRef(false)
   const uploadGuard = useRef(false)
   const alive = useRef(true)
   const uploadController = useRef<AbortController | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const form = useForm<FormInput, unknown, NoteFormValues>({ resolver: zodResolver(schema), defaultValues: {
-    video_url: '', platform: 'bilibili', model_name: generationModel?.model_name || '', style: 'knowledge', quality: 'medium',
+    video_url: '', platform: 'auto', model_name: generationModel?.model_name || '', style: 'knowledge', quality: 'medium',
     format: ['link', 'screenshot'], extras: '', video_understanding: false, frame_mode: 'dynamic', video_interval: 6, grid_size: [2, 2],
     smart_visual_keyframes: false, bilibili_errata: false,
     ...initialDraft?.values,
@@ -154,7 +162,6 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
   const frameMode = useWatch({ control: form.control, name: 'frame_mode' })
   const modelName = useWatch({ control: form.control, name: 'model_name' })
   const quality = useWatch({ control: form.control, name: 'quality' })
-  const extras = useWatch({ control: form.control, name: 'extras' })
   const editing = Boolean(currentTask)
   const generating = Boolean(currentTask && !['SUCCESS', 'FAILED'].includes(currentTask.status))
   const locked = submitting || checking || uploading || generating || Boolean(pending) || Boolean(currentTask?.archived_at)
@@ -207,17 +214,34 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
     if (uploadGuard.current || locked || editing) return
     uploadGuard.current = true
     const controller = new AbortController(); uploadController.current = controller
-    setUploading(true); setUploadProgress(null); setFileName(file.name); setNotice('')
+    const prevProgress = uploadProgress
+    setUploading(true); setUploadProgress(null); setUploadingFileName(file.name); setNotice('')
     try {
       const data = new FormData(); data.append('file', file)
       const result = await uploadFile(data, { signal: controller.signal, suppressToast: true, onUploadProgress: event => {
         if ((alive.current || creating) && event.total) setUploadProgress(Math.min(100, Math.round(event.loaded / event.total * 100)))
       } })
-      if (alive.current) form.setValue('video_url', result.url, { shouldValidate: true })
-      else if (creating) useCreateNoteDraftStore.getState().update({ values: { ...useCreateNoteDraftStore.getState().values, video_url: result.url } })
+      if (alive.current) {
+        form.setValue('video_url', result.url, { shouldValidate: true })
+        setFileName(file.name)
+      } else if (creating) {
+        useCreateNoteDraftStore.getState().update({
+          fileName: file.name,
+          values: { ...useCreateNoteDraftStore.getState().values, video_url: result.url },
+        })
+      }
       if (alive.current || creating) setUploadProgress(100)
-    } catch (error) { if ((alive.current || creating) && !controller.signal.aborted) setNotice(`上传未完成：${errorText(error)}`) }
-    finally { uploadGuard.current = false; if (alive.current || creating) setUploading(false) }
+    } catch (error) {
+      if (alive.current || creating) {
+        setUploadProgress(prevProgress)
+        if (!controller.signal.aborted) setNotice(`上传未完成：${errorText(error)}`)
+      }
+    }
+    finally {
+      uploadGuard.current = false
+      if (alive.current) setUploadingFileName('')
+      if (alive.current || creating) setUploading(false)
+    }
   }
   const accepted = (payload: GenerateNotePayload) => {
     const store = useTaskStore.getState()
@@ -305,7 +329,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
   const invalid = (errors: FieldErrors<FormInput>) => {
     setNotice(Object.values(errors).find(value => value?.message)?.message?.toString() || '请检查输入内容')
   }
-  const switchSource = (local: boolean) => { if (!editing && !locked) { setPathRequested(false); setCollectionResolution(null); form.setValue('platform', local ? 'local' : 'bilibili'); form.setValue('video_url', ''); setFileName(''); setNotice('') } }
+  const switchSource = (local: boolean) => { if (!editing && !locked) { setPathRequested(false); setCollectionResolution(null); form.setValue('platform', local ? 'local' : 'auto'); form.setValue('video_url', ''); setFileName(''); setNotice('') } }
   const pickModel = (value: string) => { const [provider, model] = JSON.parse(value); setProviderId(provider); form.setValue('model_name', model, { shouldDirty: true, shouldValidate: true }) }
 
   const triggerResolveCollection = useCallback(async (rawUrl: string, { silentSingle = false }: { silentSingle?: boolean } = {}) => {
@@ -477,6 +501,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
     { value: 'dynamic', label: '动态关键帧' },
     { value: 'fixed', label: '固定间隔' },
   ] as const
+  const frameModeIndex = Math.max(0, frameModeOptions.findIndex(item => item.value === frameMode))
   const reasoningLabels: Record<string, string> = {
     auto: '思考自动',
     none: '关闭思考',
@@ -485,15 +510,20 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
     high: '思考高',
     max: '思考最高',
   }
+  const smartKeyframes = useWatch({ control: form.control, name: 'smart_visual_keyframes' })
   const advancedSummary = [
     !isLocal ? `${qualityOptions[qualityIndex]?.label || '标准'}画质` : null,
+    frameMode === 'fixed' ? '固定间隔取帧' : (smartKeyframes ? '动态 · 关键帧精选' : '动态取帧'),
     reasoningLabels[generationOptions.reasoning_effort] || '思考自动',
-    extras?.trim() ? '已填补充要求' : null,
   ].filter(Boolean).join(' · ')
   const currentModelMeta = modelList.find(model => model.provider_id === providerId && model.model_name === modelName)
   const currentModelLabel = modelName
     ? modelDisplayName(currentModelMeta || { model_name: modelName })
     : (modelsLoading ? '加载模型…' : '选择模型')
+  const resolvedPlatformForUrl = platform === 'auto' ? normalizeSubmissionSource(videoUrl || '', platform).platform : platform
+  const platformSupportsCollection = platform === 'auto'
+    ? !['x', 'xiaoyuzhou', 'web', 'kuaishou'].includes(resolvedPlatformForUrl)
+    : platforms.find(item => item.value === platform)?.supportsCollection !== false
 
   return (
     <Form {...form}>
@@ -515,7 +545,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                 <div
                   className="codex-segmented composer-source-segmented"
                   role="group"
-                  aria-label="视频来源"
+                  aria-label="内容来源"
                   style={{ '--segment-count': 2, '--segment-index': isLocal ? 1 : 0 } as CSSProperties}
                 >
                   <span className="codex-segmented-thumb" aria-hidden="true" />
@@ -549,10 +579,13 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                       render={({ field }) => (
                         <FormItem>
                           <Select value={field.value} onValueChange={field.onChange} disabled={locked}>
-                            <SelectTrigger aria-label="视频平台" className="composer-mini-select rounded-full">
-                              <SelectValue />
+                            <SelectTrigger aria-label="来源平台" className="composer-mini-select rounded-full">
+                              <SelectValue>
+                                {field.value === 'auto' ? '自动识别' : (platformLabels[field.value] || '自动识别')}
+                              </SelectValue>
                             </SelectTrigger>
                             <SelectContent>
+                              <SelectItem value="auto">自动识别</SelectItem>
                               {platforms.map(item => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
                             </SelectContent>
                           </Select>
@@ -563,11 +596,11 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                 ) : (
                   <button
                     type="button"
-                    className="composer-head-link"
+                    className={`composer-head-pill ${pathOpen ? 'is-active' : ''}`}
                     disabled={locked}
                     onClick={() => setPathRequested(open => !open)}
                   >
-                    {pathOpen ? '隐藏路径输入' : '填写本地路径'}
+                    {pathOpen ? '收起路径' : '本地路径'}
                   </button>
                 )}
               </div>
@@ -585,7 +618,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                               {...field}
                               className="composer-url-input"
                               disabled={locked}
-                              aria-label="视频链接"
+                              aria-label="内容链接"
                               autoCorrect="off"
                               autoCapitalize="none"
                               spellCheck={false}
@@ -607,7 +640,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                            </FormControl>
                            {Boolean(field.value) && !locked && (
                              <div className="composer-url-actions">
-                               {platforms.find(item => item.value === platform)?.supportsCollection !== false && (
+                               {platformSupportsCollection && (
                                  <button
                                    type="button"
                                    className="composer-collection-trigger"
@@ -628,7 +661,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                                  className="composer-url-clear"
                                  aria-label="清空链接"
                                  title="清空链接"
-                                 onClick={() => { field.onChange(''); setExtractHint(''); setCollectionResolution(null) }}
+                                 onClick={() => { field.onChange(''); form.setValue('platform', 'auto'); setExtractHint(''); setCollectionResolution(null) }}
                                >
                                  <X size={13} strokeWidth={1.75} aria-hidden="true" />
                                </button>
@@ -670,7 +703,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                       }}
                     />
                     <button
-                      className={`composer-upload ${draggingFile ? 'is-dragging' : ''} ${fileName && !uploading && uploadProgress === 100 ? 'is-ready' : ''}`}
+                      className={`composer-upload ${draggingFile ? 'is-dragging' : ''} ${fileName && videoUrl && !uploading && uploadProgress === 100 ? 'is-ready' : ''}`}
                       type="button"
                       disabled={locked}
                       onClick={() => fileInput.current?.click()}
@@ -686,13 +719,13 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                         {uploading ? <Loader2 size={18} className="generation-spin" /> : (isSubtitleSource || isDocumentSource) ? <FileText size={18} strokeWidth={1.65} /> : <UploadCloud size={18} strokeWidth={1.65} />}
                       </span>
                       <span className="composer-upload-copy">
-                        <strong>{uploading ? `正在上传${uploadProgress === null ? '…' : ` · ${uploadProgress}%`}` : fileName || '拖入音视频、字幕或文档，或点击选择'}</strong>
+                        <strong>{uploading ? `正在上传${uploadingFileName ? ` ${uploadingFileName}` : ''}${uploadProgress === null ? '…' : ` · ${uploadProgress}%`}` : fileName || '拖入音视频、字幕或文档，或点击选择'}</strong>
                         <span>
                           {isSubtitleSource
                             ? '已识别字幕文件，将跳过转写直接生成'
                             : isDocumentSource
                               ? '已识别本地文档，将跳过转写直接生成'
-                              : fileName && !uploading && uploadProgress === 100
+                              : fileName && videoUrl && !uploading && uploadProgress === 100
                                 ? '文件已就绪，可直接开始生成'
                                 : '支持 MP4、MKV、MP3、M4A、SRT、VTT、PDF、MD、TXT'}
                         </span>
@@ -705,35 +738,62 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                         <span>{isDocumentSource ? '已识别本地文档，将跳过转写直接生成' : '已识别字幕文件，将跳过转写直接生成'}</span>
                       </p>
                     )}
-                    {pathOpen && (
-                      <FormField
-                        control={form.control}
-                        name="video_url"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormControl>
-                              <Input
-                                {...field}
-                                className="composer-path-input"
-                                disabled={locked}
-                                aria-label="本地视频路径"
-                                autoCorrect="off"
-                                autoCapitalize="none"
-                                spellCheck={false}
-                                placeholder="填写本机文件完整路径，例如 D:\Videos\lesson.mp4"
-                                onChange={event => handleUrlInput(event.target.value, field.onChange)}
-                              />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                    )}
+                    <div className={`composer-collapse ${pathOpen ? 'is-open' : ''}`} aria-hidden={!pathOpen} inert={!pathOpen}>
+                      <div className="composer-collapse-inner">
+                        <FormField
+                          control={form.control}
+                          name="video_url"
+                          render={({ field }) => (
+                            <FormItem className="composer-path-field">
+                              <FormControl>
+                                <Input
+                                  {...field}
+                                  className="composer-path-input"
+                                  disabled={locked || !pathOpen}
+                                  tabIndex={pathOpen ? 0 : -1}
+                                  aria-label="本地视频路径"
+                                  autoCorrect="off"
+                                  autoCapitalize="none"
+                                  spellCheck={false}
+                                  placeholder="填写本机文件完整路径，例如 D:\Videos\lesson.mp4"
+                                  onChange={event => handleUrlInput(event.target.value, field.onChange)}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
             </>
           )}
+
+          <div className="composer-extras-block">
+            <FormField
+              control={form.control}
+              name="extras"
+              render={({ field }) => (
+                <FormItem className="composer-extras-item">
+                  <div className="composer-section-head">
+                    <FormLabel className="composer-field-label">补充要求</FormLabel>
+                    <span className="composer-field-tag">可选</span>
+                  </div>
+                  <FormControl>
+                    <Textarea
+                      {...field}
+                      className="composer-textarea composer-extras-input"
+                      disabled={locked}
+                      placeholder="例如：重点整理参数配置、对比结论、案例细节或避坑要点…"
+                      rows={2}
+                    />
+                  </FormControl>
+                </FormItem>
+              )}
+            />
+          </div>
 
           <div className="composer-card-foot">
             <div className="composer-controls-left">
@@ -747,7 +807,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                         value={providerId && field.value ? JSON.stringify([providerId, field.value]) : ''}
                         onValueChange={pickModel}
                         onOpenChange={open => { if (open) void loadModels() }}
-                        disabled={locked || (!modelList.length && modelsLoading)}
+                        disabled={locked || !modelList.length}
                       >
                         <FormControl>
                           <SelectTrigger aria-label="生成模型" className="composer-model-trigger rounded-full">
@@ -785,7 +845,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                 </button>
               </div>
 
-              <div className="composer-toggle-chips" role="group" aria-label="视觉增强选项">
+              <div className="composer-toggle-chips" role="group" aria-label="增强选项">
                 <FormField
                   control={form.control}
                   name="format"
@@ -804,7 +864,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                             checked={checked}
                             onChange={event => field.onChange(event.target.checked ? ['link', 'screenshot'] : ['link'])}
                           />
-                          <ImageIcon size={13} strokeWidth={1.7} aria-hidden="true" />
+                          <ImageIcon size={13} strokeWidth={1.8} aria-hidden="true" />
                           <span>自动配图</span>
                         </label>
                       </FormItem>
@@ -829,27 +889,25 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                             checked={checked}
                             onChange={event => field.onChange(event.target.checked)}
                           />
-                          <ScanEye size={13} strokeWidth={1.7} aria-hidden="true" />
+                          <ScanEye size={13} strokeWidth={1.8} aria-hidden="true" />
                           <span>画面理解</span>
                         </label>
                       </FormItem>
                     )
                   }}
                 />
-                {([
-                  ['smart_visual_keyframes', '关键帧精选', '优先挑选含 PPT/代码的高信息密度画面帧'],
-                  ['bilibili_errata', '评论/弹幕勘误', '结合 B站高赞评论与弹幕线索补充避坑详注'],
-                ] as const).map(([name, label, title]) => name === 'bilibili_errata' && !showErrata ? null : (
-                  <FormField key={name} control={form.control} name={name} render={({ field }) => (
+                {showErrata && (
+                  <FormField control={form.control} name="bilibili_errata" render={({ field }) => (
                     <FormItem>
-                      <label title={title} className={`composer-chip-toggle ${field.value ? 'is-checked' : ''} ${locked ? 'is-disabled' : ''}`}>
+                      <label title="结合 B 站高赞评论与弹幕线索补充避坑详注" className={`composer-chip-toggle ${field.value ? 'is-checked' : ''} ${locked ? 'is-disabled' : ''}`}>
                         <input type="checkbox" className="sr-only" disabled={locked} checked={Boolean(field.value)}
                           onChange={event => field.onChange(event.target.checked)} />
-                        <span>{label}</span>
+                        <MessagesSquare size={13} strokeWidth={1.8} aria-hidden="true" />
+                        <span>评论/弹幕勘误</span>
                       </label>
                     </FormItem>
                   )} />
-                ))}
+                )}
               </div>
             </div>
 
@@ -892,198 +950,247 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
               {!submitting && !uploading && generating && <p className="generation-submit-state">这篇笔记正在生成，可返回查看进度</p>}
             </div>
           )}
-        </div>
 
-        <FormField
-          control={form.control}
-          name="style"
-          render={({ field }) => (
-            <FormItem className="composer-style-section">
-              <div className="composer-style-grid" role="radiogroup" aria-label="笔记类型">
-                {([
-                  { value: 'knowledge', title: '知识笔记', description: '打破时间流水账，按概念体系重组', Icon: BookOpen },
-                  { value: 'tutorial', title: '教程笔记', description: '保留实操顺序，前置关键避坑', Icon: ListChecks },
-                ] as const).map(item => {
-                  const active = field.value === item.value
-                  const Icon = item.Icon
-                  return (
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      key={item.value}
-                      className={`composer-style-card ${active ? 'is-active' : ''}`}
-                      disabled={locked}
-                      onClick={() => field.onChange(item.value)}
-                    >
-                      <span className="composer-style-icon" aria-hidden="true">
-                        <Icon size={15} strokeWidth={1.7} />
-                      </span>
-                      <span className="composer-style-copy">
-                        <strong>{item.title}</strong>
-                        <span>{item.description}</span>
-                      </span>
-                      <span className="composer-style-check" aria-hidden="true">
-                        {active && <Check size={12} strokeWidth={2.2} />}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+          <FormField
+            control={form.control}
+            name="style"
+            render={({ field }) => (
+              <FormItem className="composer-style-section">
+                <div className="composer-section-head">
+                  <FormLabel className="composer-field-label">笔记类型</FormLabel>
+                </div>
+                <div className="composer-style-grid" role="radiogroup" aria-label="笔记类型">
+                  {([
+                    { value: 'knowledge', title: '知识笔记', description: '打破时间流水账，按概念体系重组', Icon: BookOpen },
+                    { value: 'tutorial', title: '教程笔记', description: '保留实操顺序，前置关键避坑', Icon: ListChecks },
+                  ] as const).map(item => {
+                    const active = field.value === item.value
+                    const Icon = item.Icon
+                    return (
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        key={item.value}
+                        className={`composer-style-card ${active ? 'is-active' : ''}`}
+                        disabled={locked}
+                        onClick={() => field.onChange(item.value)}
+                      >
+                        <span className="composer-style-icon" aria-hidden="true">
+                          <Icon size={15} strokeWidth={1.7} />
+                        </span>
+                        <span className="composer-style-copy">
+                          <strong>{item.title}</strong>
+                          <span>{item.description}</span>
+                        </span>
+                        <span className="composer-style-check" aria-hidden="true">
+                          <Check size={12} strokeWidth={2.3} className="composer-style-check-icon" />
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
 
-        <details
-          className="composer-advanced"
-          open={creating ? draft.advancedOpen : undefined}
-          onToggle={event => { if (creating) draft.update({ advancedOpen: event.currentTarget.open }) }}
-        >
-          <summary className="composer-advanced-summary">
-            <span className="composer-advanced-title">
-              <SlidersHorizontal size={13} strokeWidth={1.7} aria-hidden="true" />
-              <span>进阶设置与补充要求</span>
-            </span>
-            <span className="composer-advanced-meta">
-              {advancedSummary && <span className="composer-advanced-pill">{advancedSummary}</span>}
-              <ChevronDown size={14} strokeWidth={1.75} className="composer-advanced-chevron" aria-hidden="true" />
-            </span>
-          </summary>
+          <div className={`composer-advanced ${advancedOpen ? 'is-open' : ''}`}>
+            <button
+              type="button"
+              className="composer-advanced-summary"
+              aria-expanded={advancedOpen}
+              onClick={() => setAdvancedOpen(!advancedOpen)}
+            >
+              <span className="composer-advanced-title">
+                <SlidersHorizontal size={13} strokeWidth={1.8} aria-hidden="true" />
+                <span>进阶设置</span>
+              </span>
+              <span className="composer-advanced-meta">
+                {advancedSummary && <span className="composer-advanced-pill">{advancedSummary}</span>}
+                <ChevronDown size={14} strokeWidth={1.8} className="composer-advanced-chevron" aria-hidden="true" />
+              </span>
+            </button>
 
-          <div className="composer-advanced-body">
-            <FormField
-              control={form.control}
-              name="extras"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="composer-field-label">补充要求</FormLabel>
-                  <FormControl>
-                    <Textarea
-                      {...field}
-                      className="composer-textarea"
-                      disabled={locked}
-                      placeholder="例如：重点记录参数、菜单路径与避坑细节"
-                      rows={2}
+            <div className={`composer-collapse ${advancedOpen ? 'is-open' : ''}`} aria-hidden={!advancedOpen} inert={!advancedOpen}>
+              <div className="composer-collapse-inner">
+                <div className="composer-advanced-body">
+                  <div className="composer-option-groups">
+                    <FormField
+                      control={form.control}
+                      name="quality"
+                      render={({ field }) => {
+                        const disabledQuality = locked || isLocal
+                        return (
+                          <FormItem className={`composer-option-group ${disabledQuality ? 'is-disabled' : ''}`}>
+                            <div className="composer-option-head">
+                              <FormLabel className="composer-field-label">下载质量</FormLabel>
+                              <span className="composer-option-hint">
+                                {isLocal ? '本地文件无需下载' : ''}
+                              </span>
+                            </div>
+                            <div
+                              className="codex-segmented composer-param-segmented"
+                              role="radiogroup"
+                              aria-label="下载质量"
+                              style={{ '--segment-count': qualityOptions.length, '--segment-index': qualityIndex } as CSSProperties}
+                            >
+                              <span className="codex-segmented-thumb" aria-hidden="true" />
+                              {qualityOptions.map(opt => {
+                                const active = field.value === opt.value
+                                return (
+                                  <button
+                                    key={opt.value}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={active}
+                                    disabled={disabledQuality}
+                                    tabIndex={advancedOpen ? 0 : -1}
+                                    className={`codex-segmented-tab ${active ? 'is-active' : ''}`}
+                                    onClick={() => field.onChange(opt.value)}
+                                  >
+                                    <span>{opt.label}</span>
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </FormItem>
+                        )
+                      }}
                     />
-                  </FormControl>
-                </FormItem>
-              )}
-            />
 
-            <div className="composer-option-groups">
-              {!isLocal && (
-                <FormField
-                  control={form.control}
-                  name="quality"
-                  render={({ field }) => (
-                    <FormItem className="composer-option-group">
-                      <FormLabel className="composer-field-label">下载质量</FormLabel>
-                      <div className="composer-option-pills" role="radiogroup" aria-label="下载质量">
-                        {qualityOptions.map(opt => {
-                          const active = field.value === opt.value
-                          return (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              role="radio"
-                              aria-checked={active}
-                              disabled={locked}
-                              className={`composer-option-pill ${active ? 'is-active' : ''}`}
-                              onClick={() => field.onChange(opt.value)}
+                    <FormField
+                      control={form.control}
+                      name="frame_mode"
+                      render={({ field }) => {
+                        const disabledFrame = locked || (!vision && !format?.includes('screenshot'))
+                        const showFixedInterval = frameMode === 'fixed'
+                        return (
+                          <FormItem className={`composer-option-group ${disabledFrame ? 'is-disabled' : ''}`}>
+                            <div className="composer-option-head">
+                              <FormLabel className="composer-field-label">取帧方式</FormLabel>
+                              <span className="composer-option-hint">
+                                {disabledFrame && !locked ? '需开启配图或画面理解' : ''}
+                              </span>
+                            </div>
+                            <div
+                              className="codex-segmented composer-param-segmented"
+                              role="radiogroup"
+                              aria-label="取帧方式"
+                              style={{ '--segment-count': frameModeOptions.length, '--segment-index': frameModeIndex } as CSSProperties}
                             >
-                              {active && <Check size={12} strokeWidth={2.2} aria-hidden="true" />}
-                              <span>{opt.label}</span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </FormItem>
-                  )}
-                />
-              )}
+                              <span className="codex-segmented-thumb" aria-hidden="true" />
+                              {frameModeOptions.map(opt => {
+                                const active = field.value === opt.value
+                                return (
+                                  <button
+                                    key={opt.value}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={active}
+                                    disabled={disabledFrame}
+                                    tabIndex={advancedOpen ? 0 : -1}
+                                    className={`codex-segmented-tab ${active ? 'is-active' : ''}`}
+                                    onClick={() => field.onChange(opt.value)}
+                                  >
+                                    <span>{opt.label}</span>
+                                  </button>
+                                )
+                              })}
+                            </div>
 
-              <FormField
-                control={form.control}
-                name="frame_mode"
-                render={({ field }) => {
-                  const disabledFrame = locked || (!vision && !format?.includes('screenshot'))
-                  return (
-                    <FormItem className="composer-option-group">
-                      <div className="composer-option-head">
-                        <FormLabel className="composer-field-label">取帧方式</FormLabel>
-                        {disabledFrame && !locked && (
-                          <span className="composer-option-hint">需开启截图或画面理解</span>
-                        )}
-                      </div>
-                      <div className={`composer-option-pills ${disabledFrame ? 'is-disabled' : ''}`} role="radiogroup" aria-label="取帧方式">
-                        {frameModeOptions.map(opt => {
-                          const active = field.value === opt.value
-                          return (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              role="radio"
-                              aria-checked={active}
-                              disabled={disabledFrame}
-                              className={`composer-option-pill ${active ? 'is-active' : ''}`}
-                              onClick={() => field.onChange(opt.value)}
-                            >
-                              {active && <Check size={12} strokeWidth={2.2} aria-hidden="true" />}
-                              <span>{opt.label}</span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </FormItem>
-                  )
-                }}
-              />
+                            <div className="composer-frame-subrow">
+                              <FormField
+                                control={form.control}
+                                name="smart_visual_keyframes"
+                                render={({ field: smartField }) => (
+                                  <label
+                                    title="优先挑选含 PPT/代码的高信息密度画面帧"
+                                    className={`composer-inline-check ${smartField.value ? 'is-checked' : ''} ${disabledFrame ? 'is-disabled' : ''}`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      className="sr-only"
+                                      disabled={disabledFrame}
+                                      tabIndex={advancedOpen ? 0 : -1}
+                                      checked={Boolean(smartField.value)}
+                                      onChange={event => smartField.onChange(event.target.checked)}
+                                    />
+                                    <span className="composer-inline-check-box" aria-hidden="true">
+                                      <Check size={11} strokeWidth={2.5} />
+                                    </span>
+                                    <span>关键帧精选</span>
+                                  </label>
+                                )}
+                              />
 
-              {frameMode === 'fixed' && (
-                <FormField
-                  control={form.control}
-                  name="video_interval"
-                  render={({ field }) => (
-                    <FormItem className="composer-interval-item">
-                      <FormLabel className="composer-field-label">间隔（秒）</FormLabel>
-                      <Input {...field} type="number" min={1} max={30} disabled={locked} />
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              )}
-            </div>
+                              <div className={`composer-interval-inline ${showFixedInterval ? 'is-visible' : ''}`} aria-hidden={!showFixedInterval}>
+                                <FormField
+                                  control={form.control}
+                                  name="video_interval"
+                                  render={({ field: intervalField }) => (
+                                    <FormItem className="composer-interval-field">
+                                      <FormLabel className="composer-interval-label">间隔</FormLabel>
+                                      <div className="composer-interval-control">
+                                        <Input
+                                          {...intervalField}
+                                          type="number"
+                                          min={1}
+                                          max={30}
+                                          disabled={locked || disabledFrame || !showFixedInterval}
+                                          tabIndex={advancedOpen && showFixedInterval ? 0 : -1}
+                                          className="composer-interval-input"
+                                        />
+                                        <span>秒</span>
+                                      </div>
+                                    </FormItem>
+                                  )}
+                                />
+                              </div>
+                            </div>
+                          </FormItem>
+                        )
+                      }}
+                    />
+                  </div>
 
-            <GenerationOptionsFields value={generationOptions} onChange={setGenerationOptions} disabled={locked} compactMode />
-
-            <div className="generation-details-actions">
-              <button
-                type="button"
-                className="generation-secondary"
-                disabled={locked || !providerId || !modelName}
-                onClick={() => {
-                  try {
-                    saveGenerationDefaults(providerId, modelName || '', generationOptions)
-                    toast.success('已保存该模型的生成默认值')
-                  } catch {
-                    toast.error('未能保存默认值，请检查本地存储')
-                  }
-                }}
-              >
-                存为该模型默认
-              </button>
-              <button
-                type="button"
-                className="generation-secondary"
-                disabled={locked}
-                onClick={() => setGenerationOptions(readGenerationDefaults(providerId, modelName || ''))}
-              >
-                恢复默认
-              </button>
+                  <div className="composer-advanced-bottom">
+                    <div className="composer-reasoning-slot">
+                      <GenerationOptionsFields value={generationOptions} onChange={setGenerationOptions} disabled={locked} compactMode />
+                    </div>
+                    <div className="generation-details-actions">
+                      <button
+                        type="button"
+                        className="generation-secondary"
+                        disabled={locked || !providerId || !modelName}
+                        tabIndex={advancedOpen ? 0 : -1}
+                        onClick={() => {
+                          try {
+                            saveGenerationDefaults(providerId, modelName || '', generationOptions)
+                            toast.success('已保存该模型的生成默认值')
+                          } catch {
+                            toast.error('未能保存默认值，请检查本地存储')
+                          }
+                        }}
+                      >
+                        存为该模型默认
+                      </button>
+                      <button
+                        type="button"
+                        className="generation-secondary"
+                        disabled={locked}
+                        tabIndex={advancedOpen ? 0 : -1}
+                        onClick={() => setGenerationOptions(readGenerationDefaults(providerId, modelName || ''))}
+                      >
+                        恢复默认
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
-        </details>
+        </div>
       </form>
     </Form>
   )

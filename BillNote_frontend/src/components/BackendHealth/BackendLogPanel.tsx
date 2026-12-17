@@ -62,7 +62,7 @@ const BackendLogPanel = ({ status, exitCode, logs, health, restarting, checking,
       <div className="backend-health-summary">
         <div><span>连接检查</span><strong>{detail}</strong></div>
         <div><span>最近检查</span><strong>{checkedAt ? new Date(checkedAt).toLocaleTimeString() : '尚未完成'}</strong></div>
-        <div><span>进程状态</span><strong>{status === 'terminated' ? `已退出 · ${exitCode ?? '未知退出码'}` : status === 'restarting' ? '正在重启' : status === 'running' ? '重启事件已确认' : '尚未收到进程事件'}</strong></div>
+        <div><span>进程状态</span><strong>{status === 'terminated' ? `已退出 · ${exitCode ?? '未知退出码'}` : status === 'restarting' ? '正在重启' : status === 'running' || health === 'green' || health === 'yellow' ? '运行中' : '等待启动'}</strong></div>
       </div>
       <div className="backend-actions">
         <Button size="sm" variant="outline" onClick={() => { void onCheck() }} disabled={checking || restarting || restartPending}><RefreshCw size={14} className={checking ? 'animate-spin' : ''} />{checking ? '检查中' : '重新检查'}</Button>

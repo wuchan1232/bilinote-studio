@@ -148,9 +148,10 @@ export const normalizeSubmissionSource = (
   }
   const { url: extractedUrl, platform: detected, extracted } = extractShareInput(trimmed)
   const normalizedUrl = extractedUrl ? withScheme(extractedUrl) : ''
+  const resolvedPlatform = detected || (platform === 'auto' ? 'web' : platform)
   return {
     url: normalizedUrl,
-    platform: detected || platform,
+    platform: resolvedPlatform,
     extracted: extracted || normalizedUrl !== trimmed,
   }
 }

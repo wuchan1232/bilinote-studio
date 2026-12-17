@@ -4,6 +4,7 @@ import threading
 from enum import Enum
 
 from app.transcriber.groq import GroqTranscriber
+from app.transcriber.deepseek_asr import DeepSeekASRTranscriber
 from app.edition import require_local_transcriber
 from app.transcriber.bcut import BcutTranscriber
 from app.transcriber.kuaishou import KuaishouTranscriber
@@ -17,6 +18,7 @@ class TranscriberType(str, Enum):
     BCUT = "bcut"
     KUAISHOU = "kuaishou"
     GROQ = "groq"
+    DEEPSEEK = "deepseek"
 
 # 在 Apple 平台尝试导入 MLX Whisper（不再依赖环境变量，支持前端动态切换）
 MLX_WHISPER_AVAILABLE = False
@@ -37,6 +39,7 @@ _transcribers = {
     TranscriberType.BCUT: None,
     TranscriberType.KUAISHOU: None,
     TranscriberType.GROQ: None,
+    TranscriberType.DEEPSEEK: None,
 }
 
 # Cache instances together with their constructor configuration. The
@@ -66,6 +69,9 @@ def _init_transcriber(key: TranscriberType, cls, *args, **kwargs):
 # 各类型获取方法
 def get_groq_transcriber():
     return _init_transcriber(TranscriberType.GROQ, GroqTranscriber)
+
+def get_deepseek_transcriber():
+    return _init_transcriber(TranscriberType.DEEPSEEK, DeepSeekASRTranscriber)
 
 def get_whisper_transcriber(model_size="base", device="cuda"):
     require_local_transcriber("fast-whisper")
@@ -129,6 +135,9 @@ def get_transcriber(transcriber_type="fast-whisper", model_size=None, device="cu
 
     elif transcriber_enum == TranscriberType.GROQ:
         return get_groq_transcriber()
+
+    elif transcriber_enum == TranscriberType.DEEPSEEK:
+        return get_deepseek_transcriber()
 
     # fallback
     logger.warning(f'未识别转录器类型 "{transcriber_type}"，使用 fast-whisper 作为默认')

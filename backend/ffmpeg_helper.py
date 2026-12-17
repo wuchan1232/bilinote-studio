@@ -70,8 +70,21 @@ def check_ffmpeg_exists() -> bool:
     try:
         ffmpeg = find_ffmpeg_binary("ffmpeg")
         ffprobe = find_ffmpeg_binary("ffprobe")
-        subprocess.run([ffmpeg, "-version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-        subprocess.run([ffprobe, "-version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.run(
+            [ffmpeg, "-version"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=creationflags,
+            check=True,
+        )
+        subprocess.run(
+            [ffprobe, "-version"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=creationflags,
+            check=True,
+        )
         return True
     except (FileNotFoundError, OSError, subprocess.CalledProcessError):
         return False

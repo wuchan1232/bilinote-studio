@@ -156,3 +156,93 @@ class AutomaticSearchTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, '取消'):
                         list(chat_service._chat_with_client(gpt, request, stream=stream, cancellation=cancellation))
                 self.assertEqual(len(self.wire), 1)
+
+    def test_default_enabled_and_legacy_disabled_migration(self):
+        web_search.SETTINGS_PATH.unlink(missing_ok=True)
+        with patch.object(web_search, '_inherited_deepseek_key', return_value='sk-deepseek-demo'):
+            st = web_search.settings()
+            self.assertTrue(st['enabled'])
+            self.assertEqual(st['provider'], 'deepseek')
+            self.assertTrue(st['ready'])
+            self.assertTrue(web_search.available())
+        # Legacy schema v2 file with enabled=False (old UI toggle) auto-migrates to enabled
+        web_search.SETTINGS_PATH.write_text(json.dumps({
+            'schema_version': 2,
+            'enabled': False,
+            'provider': 'deepseek',
+            'profiles': {'deepseek': {'base_url': web_search.DEEPSEEK_SEARCH_BASE_URL, 'api_key': ''}},
+        }), encoding='utf-8')
+        with patch.object(web_search, '_inherited_deepseek_key', return_value='sk-deepseek-demo'):
+            self.assertTrue(web_search.available())
+
+    def test_native_search_failure_persists_external_fallback_across_turns(self):
+        from app.utils.ai_errors import SafeAIError
+        calls = []
+
+        def fake_create(**kwargs):
+            calls.append(kwargs)
+            if 'web_search_options' in kwargs:
+                raise SafeAIError({'http_status': 400, 'detail': 'Unknown parameter: web_search_options', 'kind': 'upstream', 'protocol': 'openai-chat'})
+            tool_names = [t['function']['name'] for t in (kwargs.get('tools') or []) if t.get('type') == 'function']
+            if 'search_web' in tool_names and len([c for c in calls if 'web_search_options' not in c]) == 1:
+                call = SimpleNamespace(id='call-fb', function=SimpleNamespace(name='search_web', arguments='{"query":"Python docs"}'))
+                return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='', tool_calls=[call]), finish_reason='tool_calls')],
+                                       usage=SimpleNamespace(prompt_tokens=10))
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='Fallback answer', tool_calls=[]), finish_reason='stop')],
+                                   usage=SimpleNamespace(prompt_tokens=12))
+
+        gpt = SimpleNamespace(model='synthetic', client=SimpleNamespace(
+            protocol='openai-chat', api_key='k',
+            chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)),
+        ))
+        with patch.object(chat_service, 'get_client', return_value=gpt), \
+                patch.object(chat_service, 'close_client'), \
+                patch.object(web_search, 'search_web', return_value=[SOURCE]) as search:
+            # First turn: native fails -> auto switches to external in same turn and persists fallback
+            res1 = chat_service.chat('one', 'Question', [], 'test-prov', 'synthetic', context_mode='selection',
+                                     protocol='openai-chat', web_search=True, web_search_mode='native')
+            self.assertEqual(res1['answer'], 'Fallback answer')
+            self.assertEqual(res1['context']['web_search_mode'], 'external')
+            self.assertTrue(res1['context']['web_search_fallback'])
+            self.assertTrue(res1['context']['web_search_used'])
+            self.assertTrue(web_search.is_native_search_fallback('test-prov', 'synthetic', 'openai-chat'))
+            search.assert_called_once_with('Python docs')
+
+            # Second turn: skips native immediately (no web_search_options sent!)
+            calls.clear()
+            res2 = chat_service.chat('one', 'Followup', [], 'test-prov', 'synthetic', context_mode='selection',
+                                     protocol='openai-chat', web_search=True, web_search_mode='native')
+            self.assertEqual(res2['context']['web_search_mode'], 'external')
+            self.assertTrue(res2['context']['web_search_fallback'])
+            self.assertTrue(all('web_search_options' not in c for c in calls))
+
+            # Clearing fallback restores native attempt
+            self.assertTrue(web_search.clear_native_search_fallback('test-prov', 'synthetic', 'openai-chat'))
+            self.assertFalse(web_search.is_native_search_fallback('test-prov', 'synthetic', 'openai-chat'))
+
+    def test_organizer_native_search_failure_persists_external_fallback(self):
+        from app.utils.ai_errors import SafeAIError
+        gpt = self.client('openai-chat', stream=True)
+        orig_create = gpt.client.chat.completions.create
+        native_failed = [False]
+
+        def wrapped_create(**kwargs):
+            if 'web_search_options' in kwargs and not native_failed[0]:
+                native_failed[0] = True
+                raise SafeAIError({'http_status': 400, 'detail': 'web_search_options is not supported', 'kind': 'upstream', 'protocol': 'openai-chat'})
+            return orig_create(**kwargs)
+
+        gpt.client.chat.completions.create = wrapped_create
+        sources, context = [], {}
+        with patch.object(organizer, 'get_client', return_value=gpt), \
+                patch.object(organizer, '_run_library_tool', return_value={'results': []}), \
+                patch.object(web_search, 'search_web', return_value=[SOURCE]) as search:
+            result = organizer.answer('Question', 'org-prov', 'synthetic', [], {}, {},
+                                      protocol='openai-chat', web_search=True, web_search_mode='native',
+                                      sources_sink=sources, context_sink=context)
+        self.assertEqual(result, 'Answer')
+        self.assertEqual(context['web_search_mode'], 'external')
+        self.assertTrue(context['web_search_fallback'])
+        self.assertTrue(context['web_search_used'])
+        self.assertTrue(web_search.is_native_search_fallback('org-prov', 'synthetic', 'openai-chat'))
+        search.assert_called_once_with('Python docs')

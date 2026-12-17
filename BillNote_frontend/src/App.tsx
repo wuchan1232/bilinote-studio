@@ -32,6 +32,7 @@ const Model = lazy(() => import('@/pages/SettingPage/Model.tsx'))
 const ProviderForm = lazy(() => import('@/components/Form/modelForm/Form.tsx'))
 const AboutPage = lazy(() => import('@/pages/SettingPage/about.tsx'))
 const StoragePage = lazy(() => import('@/pages/SettingPage/Storage.tsx'))
+const Integrations = lazy(() => import('@/pages/SettingPage/Integrations'))
 const CommandPalette = lazy(() => import('@/components/CommandPalette'))
 const Monitor = lazy(() => import('@/pages/SettingPage/Monitor.tsx'))
 const Downloader = lazy(() => import('@/pages/SettingPage/Downloader.tsx'))
@@ -114,6 +115,7 @@ function App() {
                 </Route>
                 <Route path="transcriber" element={<TranscriberPage />} />
                 <Route path="monitor" element={<Monitor />}></Route>
+                <Route path="integrations" element={<Integrations />} />
                 <Route path="storage" element={<StoragePage />}></Route>
                 <Route path="about" element={<AboutPage />}></Route>
                 <Route path="*" element={<NotFoundPage />} />

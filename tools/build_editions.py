@@ -16,7 +16,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND = ROOT / "BillNote_frontend"
-VERSION = "0.10.0"
+VERSION = "1.0.0"
 PORTS = {"quick": 38483, "full": 38484}
 
 
@@ -36,7 +36,17 @@ def backend(args, work):
     from PyInstaller.__main__ import run as freeze
     entry = work / "portable_entry.py"
     bootstrap = "installed_runtime" if getattr(args, "installer", False) else "portable_runtime"
-    entry.write_text("import sys\nfrom contextlib import redirect_stdout\n"
+    entry.write_text("import sys, warnings\nfrom contextlib import redirect_stdout\n"
+                     "warnings.filterwarnings('ignore', message='.*pkg_resources is deprecated.*')\n"
+                     "if __name__ == '__main__' and ('--native-host' in sys.argv or any(a.startswith('chrome-extension://') for a in sys.argv[1:])):\n"
+                     "    from app.native_host import main as native_host_main\n"
+                     "    raise SystemExit(native_host_main())\n"
+                     "for _s in (sys.stdout, sys.stderr):\n"
+                     "    if hasattr(_s, 'reconfigure'):\n"
+                     "        try:\n"
+                     "            _s.reconfigure(encoding='utf-8', errors='replace')\n"
+                     "        except Exception:\n"
+                     "            pass\n"
                      "if __name__ == '__main__' and '--mcp' in sys.argv:\n"
                      "    with redirect_stdout(sys.stderr):\n"
                      f"        from {bootstrap} import configure\n        configure({args.edition!r})\n"
@@ -65,14 +75,25 @@ def backend(args, work):
         "app.core.studio_auth",
         "app.routers.extension",
         "app.services.extension_pairing",
+        "app.native_host",
+        "app.services.native_messaging",
         "app.services.fsrs",
         "app.mcp_server",
         "app.services.mcp_config",
         "app.routers.mcp_settings",
-        "app.services.mobile_companion",
-        "app.services.mobile_companion_server",
-        "app.routers.mobile_companion",
+        "app.downloaders.bilibili_downloader",
+        "app.downloaders.bilibili_dm_patch",
         "app.downloaders.bilibili_errata",
+        "app.downloaders.bilibili_subtitle",
+        "app.downloaders.kuaishou_downloader",
+        "app.downloaders.kuaishou_helper.kuaishou",
+        "app.downloaders.local_downloader",
+        "app.downloaders.web_downloader",
+        "app.downloaders.x_downloader",
+        "app.downloaders.xiaoyuzhoufm_download",
+        "app.downloaders.youtube_downloader",
+        "app.downloaders.youtube_subtitle",
+        "openai",
         "app.routers.audio_study",
         "app.services.audio_study",
         "app.services.concept_index",
@@ -84,9 +105,6 @@ def backend(args, work):
         "app.domains.learning.router",
         "app.domains.media.router",
         "app.domains.pipeline.runner",
-        "app.downloaders.web_downloader",
-        "app.downloaders.x_downloader",
-        "app.downloaders.xiaoyuzhoufm_download",
         "app.jobs.events",
         "app.jobs.manager",
         "app.jobs.models",
@@ -100,6 +118,7 @@ def backend(args, work):
         "app.routers.semantic_search",
         "app.routers.system_maintenance",
         "app.services.collection_overview",
+        "app.services.deepseek_official",
         "app.services.ffmpeg_installer",
         "app.services.integrations",
         "app.services.media_io",
@@ -114,9 +133,11 @@ def backend(args, work):
         "app.services.system_maintenance",
         "app.services.transcript_translator",
         "app.services.video_search",
+        "app.transcriber.deepseek_asr",
         "app.transcriber.hints",
         "app.utils.rate_limit",
         "app.utils.secret_store",
+        "app.utils.win_paths",
     ]
     import importlib.util
     if importlib.util.find_spec("pypdf") is not None:
@@ -196,8 +217,6 @@ def package(args, work):
         raise ValueError("Package directory already exists; use a fresh output to preserve prior artifacts")
     shutil.copytree(work / "backend-dist/BiliNoteBackend", destination)
     shutil.copy2(work / "BiliNoteStudio.exe", destination / "BiliNoteStudio.exe")
-    if (work / "frontend" / "mobile.html").is_file():
-        shutil.copytree(work / "frontend", destination / "mobile_dist")
     (destination / "bin").mkdir()
     for binary in ("ffmpeg.exe", "ffprobe.exe"):
         shutil.copy2(args.ffmpeg / "bin" / binary, destination / "bin" / binary)

@@ -7,8 +7,9 @@ import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 import { AlertTriangle, CheckCircle2, Download, Loader2, XCircle, Plus, Trash2, Eye, EyeOff } from 'lucide-react'
 import { toast } from 'react-hot-toast'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { hasLocalWhisper, quickTranscriberTypes } from '@/utils/edition'
+import { scrollMotion } from '@/utils/motion'
 import { fetchTranscriptionModelsByProvider } from '@/services/model'
 import { buildTranscriberUpdate, loadTranscriberDraft, type TranscriberDraft } from '@/utils/transcriberSettings'
 import './transcriber.css'
@@ -46,7 +47,12 @@ export default function Transcriber() {
   const [registeredAudioModels, setRegisteredAudioModels] = useState<string[]>([])
   const [modelStatuses, setModelStatuses] = useState<ModelStatus[]>([])
   const [mlxModelStatuses, setMlxModelStatuses] = useState<ModelStatus[]>([])
+  const [modelsLoaded, setModelsLoaded] = useState(!hasLocalWhisper)
   const [, setMlxAvailable] = useState(false)
+  const [searchParams] = useSearchParams()
+  const focusTarget = searchParams.get('focus')
+  const focusNonce = searchParams.get('t') || ''
+  const engineSectionRef = useRef<HTMLElement>(null)
   // 自定义模型表单
   const [newModelName, setNewModelName] = useState(transcriberDraft?.newName || '')
   const [newModelTarget, setNewModelTarget] = useState(transcriberDraft?.newTarget || '')
@@ -90,6 +96,8 @@ export default function Transcriber() {
       }
     } catch {
       // 静默失败，不阻塞主流程
+    } finally {
+      setModelsLoaded(true)
     }
   }, [])
 
@@ -129,6 +137,33 @@ export default function Transcriber() {
     const timer = setInterval(fetchModelsStatus, 3000)
     return () => clearInterval(timer)
   }, [modelStatuses, mlxModelStatuses, fetchModelsStatus])
+
+  const currentModels = selectedType === 'mlx-whisper' ? mlxModelStatuses : modelStatuses
+  const focusMissingReason = !loading && hasLocalWhisper
+    ? focusTarget === 'transcriber-custom-models' && selectedType !== 'fast-whisper'
+      ? '自定义 Whisper 模型仅支持 Faster Whisper，请先在此将转写引擎切换为 Faster Whisper。'
+      : focusTarget === 'transcriber-whisper-models' && !isWhisperType(selectedType)
+        ? 'Whisper 本地模型管理仅在本地 Whisper 引擎下显示，请先在此切换引擎。'
+        : focusTarget === 'transcriber-whisper-models' && modelsLoaded && currentModels.length === 0
+          ? '当前未检测到可管理的本地 Whisper 模型列表。'
+          : ''
+    : ''
+
+  useEffect(() => {
+    if (!focusMissingReason || !engineSectionRef.current) return
+    const target = engineSectionRef.current
+    target.scrollIntoView({ behavior: scrollMotion(), block: 'center' })
+    target.classList.remove('settings-jump-highlight')
+    void target.offsetWidth
+    target.classList.add('settings-jump-highlight')
+    const timer = window.setTimeout(() => {
+      target.classList.remove('settings-jump-highlight')
+    }, 1800)
+    return () => {
+      window.clearTimeout(timer)
+      target.classList.remove('settings-jump-highlight')
+    }
+  }, [focusMissingReason, focusTarget, focusNonce])
 
   const handleSave = async (confirmed = false, keyDeletionConfirmed = false) => {
     if (!selectedType || (!hasLocalWhisper && !quickTranscriberTypes.includes(selectedType))) return
@@ -234,8 +269,6 @@ export default function Transcriber() {
     return <div className="p-6 text-center text-muted-foreground">无法加载配置</div>
   }
 
-  const currentModels = selectedType === 'mlx-whisper' ? mlxModelStatuses : modelStatuses
-
   return (
     <article className="settings-page transcriber-settings">
       <header className="settings-page-header">
@@ -243,7 +276,12 @@ export default function Transcriber() {
       </header>
 
       {/* 转写引擎选择 */}
-      <section className="settings-card transcriber-connection">
+      <section ref={engineSectionRef} className="settings-card transcriber-connection" data-setting-target="transcriber-engine">
+          {focusMissingReason && (
+            <p className="settings-muted" role="status" style={{ marginBottom: 10 }}>
+              {focusMissingReason}
+            </p>
+          )}
           <div className="transcriber-field transcriber-engine">
             <label>转写引擎</label>
             <ChoiceSelect label="转写器类型" value={selectedType} onChange={setSelectedType} disabled={saving} options={config.available_types.filter(type => hasLocalWhisper || quickTranscriberTypes.includes(type.value)).map(type => ({ value: type.value, label: type.label }))} />
@@ -281,6 +319,13 @@ export default function Transcriber() {
             <div className="transcriber-field"><label htmlFor="groq-transcription-model">转写模型</label><Input id="groq-transcription-model" list="groq-transcription-models" disabled={saving} value={groqModel} onChange={event => setGroqModel(event.target.value)} placeholder="选择或输入模型名称" title="选择已有模型，或输入服务商支持的实际语音模型名称" /><datalist id="groq-transcription-models">{[...new Set(['whisper-large-v3-turbo', 'whisper-large-v3', ...registeredAudioModels])].filter(Boolean).map(name => <option key={name} value={name} />)}</datalist></div>
           </>}
           {['bcut', 'kuaishou'].includes(selectedType) && <p className="transcriber-hint">无需密钥。保存后通过{selectedType === 'bcut' ? '必剪' : '快手'}在线转写，需要联网。</p>}
+          {selectedType === 'deepseek' && (
+            <p className="transcriber-hint">
+              {config.deepseek_ready
+                ? '已检测到官方 DeepSeek 连接，将直接复用其 API 密钥进行在线转写（按官方语音转写计费）。'
+                : <>自动复用「模型与 API」中的官方 DeepSeek 密钥。当前尚未启用官方 DeepSeek，请先前往 <Link className="settings-link" to="/settings/model">模型与 API →</Link> 配置。</>}
+            </p>
+          )}
 
       </section>
       <div className="settings-actions transcriber-save"><button type="button" className="settings-button is-primary" onClick={() => void handleSave()} disabled={saving || !selectedType || (selectedType === 'groq' && !groqModel.trim()) || (selectedType === 'mlx-whisper' && !config.mlx_whisper_available)}>{saving ? '保存中…' : '保存配置'}</button><span>对新任务生效</span></div>
@@ -295,7 +340,7 @@ export default function Transcriber() {
 
       {/* Whisper 模型管理 */}
       {hasLocalWhisper && isWhisperType(selectedType) && currentModels.length > 0 && (
-        <section>
+        <section data-setting-target="transcriber-whisper-models">
           <h2 className="settings-section-title">模型管理 · {selectedType === 'mlx-whisper' ? 'MLX Whisper' : 'Faster Whisper'}</h2>
             <div className="settings-card">
               {currentModels.map(model => (
@@ -348,7 +393,7 @@ export default function Transcriber() {
 
       {/* 自定义 Whisper 模型（仅 fast-whisper：名称不符合内置 Systran 约定的模型在此登记映射） */}
       {hasLocalWhisper && selectedType === 'fast-whisper' && (
-        <section>
+        <section data-setting-target="transcriber-custom-models">
           <h2 className="settings-section-title">自定义模型</h2>
           <div className="settings-card">
             <details className="transcriber-help transcriber-custom-help"><summary>模型路径说明</summary><div>
