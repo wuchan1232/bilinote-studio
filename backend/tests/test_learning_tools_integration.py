@@ -59,7 +59,7 @@ class LearningToolsIntegrationTests(unittest.TestCase):
 
     def test_unknown_window_does_not_send_oversized_single_history_to_model(self):
         gpt = self.client('openai-chat', calls=False)
-        history = [{'role': 'user', 'content': 'x' * 80000}]
+        history = [{'role': 'user', 'content': '中' * 95000}]
         before = copy.deepcopy(history)
         with self.assertRaisesRegex(ValueError, '上下文'):
             list(chat_service._chat_with_client(gpt, self.request(history=history)))

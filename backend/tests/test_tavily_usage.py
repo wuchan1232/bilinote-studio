@@ -50,8 +50,10 @@ class TavilyUsageTests(unittest.TestCase):
         before = self.path.read_bytes()
         with self.network(self.success):
             result = usage.get_usage()
-        self.assertFalse(web_search.settings()['enabled'])
-        self.assertEqual(web_search.settings()['provider'], 'searxng')
+        st = web_search.settings()
+        self.assertTrue(st['enabled'])
+        self.assertFalse(st['ready'])
+        self.assertEqual(st['provider'], 'searxng')
         self.assertEqual(result['account']['remaining'], 33)
         self.assertIsNone(result['key']['limit'])
         self.assertIsNone(result['key']['remaining'])
