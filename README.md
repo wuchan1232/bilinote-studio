@@ -59,31 +59,34 @@ https://github.com/user-attachments/assets/5f5a369b-4700-492c-8fc9-293330a5e9b1
 
 需要核对原片时，无需切回网页——底部悬浮迷你音频条向上一拉即卷展为 `16:9` 视频框，支持点击时间戳直达、双语实时字幕与原文三向联动，向下压回音频条且播放不断。
 
-![结构化精读与悬浮卷帘视频播放器](doc/showcase/studio-0.6.2/01-launch-demo-overview.png)
+![结构化精读与渐进披露排版](doc/showcase/studio-1.0.0/01-reading-dark.png)
 
 ### 2. 原位自测胶囊与抗遗忘复习闭环
 
 每个核心章节末尾内置折叠自测胶囊与核对清单，作答后原位展开判题层次与解析；做错的题不会石沉大海，可一键把题干、误选项与章节上下文打包发给阅读助手追问，并自动汇入跨笔记「错题与高频避坑」复习本，配合左侧「今日复习」提醒原位重练，也可直接同步到 Obsidian 或 Anki。
 
-![原位自测胶囊与核对清单](doc/showcase/studio-0.2.0/02-quiz-light.png)
+![原位自测胶囊与核对清单](doc/showcase/studio-1.0.0/02-quiz-light.png)
 
 ### 3. 并排阅读助手 + 跨库知识助手
 
 - **阅读助手**：与正文并排分栏，支持划词多段引用、自测题一键带入追问、图文附件、联网核验、流式回复与长对话压缩。
 - **知识助手**：支持全库笔记检索并直达原文；支持在软件内直接检索 B 站 / YouTube 候选视频并勾选批量生成；需要整理文件夹或标签时，严格遵循**「审阅计划 → 确认执行 → 支持撤销」**，不会擅自改写正文或永久删除笔记。
 
-![并排阅读助手与上下文追问](doc/showcase/studio-0.2.0/03-assistant-split.png)
+![并排阅读助手与上下文追问](doc/showcase/studio-1.0.0/03-assistant-split.png)
 
 <details>
-<summary>查看更多界面截图（资料库整理计划 / 分用途模型配置）</summary>
+<summary>查看更多界面截图（一体化新建笔记 / 资料库整理计划 / 模型与 API 配置）</summary>
 
 <br />
 
-**资料库整理计划：先逐项审阅变动，确认后再执行**
-![资料库整理计划审阅](doc/showcase/studio-0.2.0/04-organizer-plan.png)
+**一体化新建笔记：视频链接、本地素材、笔记类型与进阶选项收拢在统一输入卡片中**
+![一体化新建笔记工作台](doc/showcase/studio-1.0.0/06-create-note.png)
 
-**分用途模型配置：生成、阅读问答与知识整理可分别指定模型**
-![模型与 API 配置页](doc/showcase/studio-0.2.0/05-settings-models.png)
+**资料库整理计划：先逐项审阅变动，确认后再执行**
+![资料库整理计划审阅](doc/showcase/studio-1.0.0/04-organizer-plan.png)
+
+**分用途模型配置：生成、阅读问答与知识整理可分别指定模型并默认启用外部检索**
+![模型与 API 配置页](doc/showcase/studio-1.0.0/05-settings-models.png)
 
 </details>
 
