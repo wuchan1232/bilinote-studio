@@ -62,10 +62,16 @@ class TavilyIntegrationTest(unittest.TestCase):
                 'base_url': '', 'api_key': 'tvly-synthetic'})
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()['code'], 0)
-            self.assertEqual(client.get('/web_search/settings').json()['data'], {
-                'provider': 'tavily', 'enabled': True, 'base_url': 'https://api.tavily.com', 'api_key': '********',
-                'profiles': {'searxng': {'base_url': '', 'api_key': ''},
-                             'tavily': {'base_url': 'https://api.tavily.com', 'api_key': '********'}}})
+            data = client.get('/web_search/settings').json()['data']
+            self.assertEqual(data['provider'], 'tavily')
+            self.assertTrue(data['enabled'])
+            self.assertTrue(data['ready'])
+            self.assertEqual(data['base_url'], 'https://api.tavily.com')
+            self.assertEqual(data['api_key'], '********')
+            self.assertEqual(data['profiles']['searxng'], {'base_url': '', 'api_key': ''})
+            self.assertEqual(data['profiles']['tavily'], {'base_url': 'https://api.tavily.com', 'api_key': '********'})
+            self.assertTrue(data['provider_ready']['tavily'])
+            self.assertFalse(data['provider_ready']['searxng'])
             self.assertEqual(client.put('/web_search/settings', json={'provider': 'unknown'}).status_code, 422)
 
     def test_external_search_is_available_but_not_run_without_model_tool_call(self):
