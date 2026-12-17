@@ -7,11 +7,11 @@
 <p><em>把视频教程与课程合集，变成可精读、可回看、可自测、可追问的本地学习工作台</em></p>
 
 <p>
-  <a href="https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.10.0"><img src="https://img.shields.io/github/v/release/wuchan1232/bilinote-studio?label=release&color=2563eb" alt="Release" /></a>
-  <a href="https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.10.0"><img src="https://img.shields.io/badge/platform-Windows%20x64-0ea5e9" alt="Platform" /></a>
+  <a href="https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.0"><img src="https://img.shields.io/github/v/release/wuchan1232/bilinote-studio?label=release&color=2563eb" alt="Release" /></a>
+  <a href="https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/platform-Windows%20x64-0ea5e9" alt="Platform" /></a>
   <a href="#从源码开发"><img src="https://img.shields.io/badge/frontend-Tauri%20%7C%20React-38bdf8" alt="Frontend" /></a>
   <a href="#从源码开发"><img src="https://img.shields.io/badge/backend-FastAPI-10b981" alt="Backend" /></a>
-  <img src="https://img.shields.io/badge/LLM-OpenAI%20%7C%20Anthropic%20%7C%20Gemini-ec4899" alt="LLM" />
+  <img src="https://img.shields.io/badge/LLM-OpenAI%20%7C%20Anthropic%20%7C%20Gemini%20%7C%20DeepSeek-ec4899" alt="LLM" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm%20NC%201.0-64748b" alt="License" /></a>
   <a href="https://github.com/wuchan1232/bilinote-studio/stargazers"><img src="https://img.shields.io/github/stars/wuchan1232/bilinote-studio?style=social" alt="GitHub Stars" /></a>
 </p>
@@ -22,7 +22,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.10.0"><img src="https://img.shields.io/badge/立即下载-v0.10.0%20Windows-2563eb?style=for-the-badge" alt="立即下载 v0.10.0" /></a>
+  <a href="https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/立即下载-v1.0.0%20Windows-2563eb?style=for-the-badge" alt="立即下载 v1.0.0" /></a>
   &nbsp;
   <a href="docs/studio/USER_GUIDE.md"><img src="https://img.shields.io/badge/使用指南-User%20Guide-334155?style=for-the-badge" alt="使用指南" /></a>
 </p>
@@ -41,7 +41,7 @@
 
 BiliNote Studio 是基于 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote)（`v2.4.5`）独立维护的桌面版学习工作台。相比单纯的“视频转摘要”，它专注解决看技术课与长视频时的四个痛点：**字太多看不进去、回看原片来回切窗口、看完就忘、多 P 课程难整理**。
 
-> **`v0.10.0` 重点更新**：正文块级原位编辑与持久撤销/重做、Chrome / Edge 浏览器扩展安全配对、FSRS v5 科学间隔重复与图像遮挡闪卡、本地 MCP Server、局域网/Tailscale 移动伴侣 PWA、关键帧视觉增强与评论勘误、跨笔记概念反链及语音听学（详见 [v0.10.0 发布说明](docs/releases/0.10.0.md)）。
+> **`v1.0.0` 正式稳定版**：完成桌面学习工作台全面收口，整合正文块级原位编辑、Chrome / Edge 浏览器扩展免配直连、FSRS v5 间隔重复与图像遮挡闪卡、DeepSeek 官方联网/转写/语音听学全栈适配、本地 MCP 笔记库互联及跨笔记概念反链（详见 [v1.0.0 发布说明](docs/releases/1.0.0.md)）。
 
 ## 60 秒完整演示
 
@@ -69,8 +69,8 @@ https://github.com/user-attachments/assets/5f5a369b-4700-492c-8fc9-293330a5e9b1
 
 ### 3. 并排阅读助手 + 跨库知识助手
 
-- **阅读助手**：与正文并排分栏，支持划词多段引用、自测题一键带入追问、图文附件、流式回复与长对话压缩。
-- **知识助手**：支持关键词 + 可选语义混合检索全库笔记并直达原文；支持在软件内直接检索 B 站 / YouTube 候选视频并勾选批量生成；需要整理文件夹或标签时，严格遵循**「审阅计划 → 确认执行 → 支持撤销」**，不会擅自改写正文或永久删除笔记。
+- **阅读助手**：与正文并排分栏，支持划词多段引用、自测题一键带入追问、图文附件、联网核验、流式回复与长对话压缩。
+- **知识助手**：支持全库笔记检索并直达原文；支持在软件内直接检索 B 站 / YouTube 候选视频并勾选批量生成；需要整理文件夹或标签时，严格遵循**「审阅计划 → 确认执行 → 支持撤销」**，不会擅自改写正文或永久删除笔记。
 
 ![并排阅读助手与上下文追问](doc/showcase/studio-0.2.0/03-assistant-split.png)
 
@@ -95,10 +95,11 @@ https://github.com/user-attachments/assets/5f5a369b-4700-492c-8fc9-293330a5e9b1
 | :--- | :--- |
 | **多源与批量生产** | 支持 B 站、YouTube、本地音视频、本地 `.srt / .vtt` 字幕直出及 PDF；支持多 P 合集批量入队、合集课程总览与旧笔记批量结构化升级 |
 | **稳健后台队列** | 实时显示下载、转写与分段进度；软件重启后自动保留中断任务一键续跑；内置 Groq 免费版限流排队 |
-| **精读与视觉梳理** | 结论高亮、防挤压表格、毛玻璃详注、结构化现代思维导图、局部重蒸馏与两方案对照 |
-| **回看与联动** | 单实体悬浮音视频播放器、时间戳精准跳转、实时双语字幕与 B 站 / YouTube 原片嵌入回看 |
-| **自测与知识外带** | 原位自测胶囊、错题/避坑复习本、今日复习提醒；支持 Markdown、Obsidian 同步、Anki 闪卡同步与纯文本导出 |
-| **多模型与本地安全** | 原生支持 OpenAI / Anthropic / Gemini 协议与能力检测、用量透明明细；数据本地留存，Windows 下密钥经系统 DPAPI 加密 |
+| **精读与原位编辑** | 结论高亮、防挤压表格、毛玻璃详注、块级原位编辑与持久撤销、结构化现代思维导图、局部重蒸馏与两方案对照 |
+| **回看与联动** | 单实体悬浮音视频播放器、时间戳精准跳转、实时双语字幕、跨笔记概念反链与 B 站 / YouTube 原片嵌入回看 |
+| **自测、听学与外带** | 原位自测胶囊、FSRS v5 间隔重复与图像遮挡闪卡、今日复习提醒、要点与播客语音听学；支持 Markdown、Obsidian 同步与 Anki 推送 |
+| **扩展与本地互联** | Chrome / Edge 浏览器扩展免配直连一键查重提交；内置本地只读 MCP Server，支持外部 AI 客户端检索本地笔记库 |
+| **多模型与本地安全** | 原生支持 OpenAI / Anthropic / Gemini 协议与 DeepSeek 官方搜索/ASR/TTS 生态；数据本地留存，Windows 下密钥经系统 DPAPI 加密 |
 
 ---
 
@@ -106,17 +107,19 @@ https://github.com/user-attachments/assets/5f5a369b-4700-492c-8fc9-293330a5e9b1
 
 ### 安装 Windows 桌面版（推荐）
 
-1. 前往 [GitHub Releases (`v0.7.0`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.7.0) 下载 `BiliNote-Studio-0.7.0-windows-x64-setup.exe` 并安装。
+1. 前往 [GitHub Releases (`v1.0.0`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.0) 下载 `BiliNote-Studio-1.0.0-windows-x64-setup.exe` 并安装。
 2. 打开软件，在 **设置 → 模型与 API** 中填入你的大模型与转写服务配置。
 3. 如需处理视频链接或本地音视频，可在 **设置 → 运行状态** 中按需一键安装 FFmpeg（仅阅读笔记或导入 `.srt/.vtt` 字幕与 PDF 无需 FFmpeg）。
+4. 如需在 B 站 / YouTube 网页一键查重并提交笔记，可从同页下载浏览器扩展包，在 Chrome / Edge 加载即可自动免配直连。
 
 <details>
 <summary>安装包校验信息、数据目录与公开包说明</summary>
 
-- **安装包**：`BiliNote-Studio-0.7.0-windows-x64-setup.exe`（`84,287,308` 字节）
-- **SHA-256**：`22a19f6d68aeef4c73d69937a3a6c38540d9af9c9e5b1838b2c7ecce6e6bbaf7`（Release 页附 `SHA256SUMS.txt`）
-- **独立运行隔离**：应用标识 `com.bilinote.studio`，默认后端端口 `38484`（受会话随机令牌与 CORS 保护），用户数据目录 `%LOCALAPPDATA%\BiliNoteStudio`，与原版 BiliNote 完全隔离；Studio `0.2.0 → 0.7.0` 覆盖安装自动保留数据。
-- **公开包裁剪范围**：为保持体积轻量与合规，不内置 FFmpeg（支持应用内一键安装）、本地 Whisper 权重、PyMuPDF 或抖音链接下载；其余阅读、自测、整理、本地 PDF 解析与导出功能完整保留。详情见 [用户指南](docs/studio/USER_GUIDE.md)。
+- **安装包**：`BiliNote-Studio-1.0.0-windows-x64-setup.exe`（`81,542,485` 字节）
+- **安装包 SHA-256**：`6930f85339ac0f081428a9bc699a21877d7d111b66c551484af8f812939d7a8b`（Release 页附 `SHA256SUMS.txt`）
+- **浏览器扩展包**：`BiliNote-Studio-Browser-Extension-1.0.0.zip`（`16,920` 字节，SHA-256 `f0fe2b7db468219bebd279bdf13eb5d338ed491ba08b804d0407c023822bfe9b`）
+- **独立运行隔离**：应用标识 `com.bilinote.studio`，默认后端端口 `38484`（受会话随机令牌与 CORS 保护），用户数据目录 `%LOCALAPPDATA%\BiliNoteStudio`，与原版 BiliNote 完全隔离；Studio `0.2.0 → 1.0.0` 覆盖安装自动保留数据。
+- **公开包裁剪范围**：为保持体积轻量与合规，不内置 FFmpeg（支持应用内一键安装）、本地 Whisper 权重、PyMuPDF 或抖音链接下载；其余阅读、编辑、自测、听学、整理、浏览器扩展、MCP 与导出功能完整保留。详情见 [用户指南](docs/studio/USER_GUIDE.md)。
 
 </details>
 
@@ -151,11 +154,13 @@ pnpm dev:warm
 
 - [用户指南](docs/studio/USER_GUIDE.md) — 首次配置、功能详解与常见问题
 - [更新日志](CHANGELOG.md) — 全版本变更明细
-- [v0.7.0 发布说明](docs/releases/0.7.0.md) · [v0.7.0 验收记录](docs/releases/0.7.0-validation.md)
+- [v1.0.0 发布说明](docs/releases/1.0.0.md) · [v0.10.0 发布说明](docs/releases/0.10.0.md)
 - [UI/UX 设计规范](docs/ui-design-guide.md) · [贡献指南](CONTRIBUTING.md) · [第三方开源许可](THIRD_PARTY_NOTICES.md)
 
 <details>
-<summary>历史版本发布与验收归档（v0.4.0 – v0.6.2）</summary>
+<summary>历史版本发布与验收归档（v0.3.0 – v0.7.0）</summary>
+
+- `v0.7.0`：[发布说明](docs/releases/0.7.0.md) · [验收记录](docs/releases/0.7.0-validation.md)
 
 - `v0.6.2`：[发布说明](docs/releases/0.6.2.md) · [验收记录](docs/releases/0.6.2-validation.md)
 - `v0.6.1`：[发布说明](docs/releases/0.6.1.md) · [验收记录](docs/releases/0.6.1-validation.md)

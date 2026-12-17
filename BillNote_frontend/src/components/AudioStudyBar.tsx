@@ -9,6 +9,14 @@ import {
 type Props = { open: boolean; scope: StudyScope; taskId?: string; title?: string; onClose: () => void }
 const pill = 'rounded-full px-3 py-1.5 hover:bg-muted disabled:opacity-50'
 const clock = (seconds: number) => Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
+const formatTrackSource = (track: AudioStudyTrack) => {
+  if (track.provider === 'system') return '系统语音'
+  if (track.provider === 'deepseek') {
+    const voice = track.voice === 'tide' ? 'Tide' : track.voice === 'stella' ? 'Stella' : track.voice
+    return voice ? `DeepSeek · ${voice}` : 'DeepSeek 官方语音'
+  }
+  return track.voice ? `云端语音 · ${track.voice}` : '云端语音'
+}
 
 function Playback({ track }: { track: AudioStudyTrack }) {
   const player = useRef<HTMLAudioElement>(null)
@@ -142,7 +150,10 @@ function Session({ scope, taskId, title, onClose }: Props) {
       boxShadow: 'var(--glass-shadow), var(--glass-highlight)', backdropFilter: 'blur(18px) saturate(180%)',
       WebkitBackdropFilter: 'blur(18px) saturate(180%)' }}>
     <div className="flex items-center justify-between gap-2">
-      <strong className="truncate">{title || track?.title || '音频听学'}</strong>
+      <div className="flex min-w-0 items-center gap-2">
+        <strong className="truncate">{title || track?.title || '音频听学'}</strong>
+        {track && <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">{formatTrackSource(track)}</span>}
+      </div>
       <button type="button" className={pill} aria-label="关闭听学" onClick={onClose}><X size={16} /></button>
     </div>
     {config && <div className="flex flex-wrap items-center gap-1">

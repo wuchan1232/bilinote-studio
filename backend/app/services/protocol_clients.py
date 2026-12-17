@@ -242,10 +242,15 @@ def anthropic_options(model, messages, options, *, deepseek=False):
             raise ValueError('Anthropic 思考档位未适配')
     tools = options.pop('tools', None)
     if tools:
+        has_function_tools = any(tool.get('type') == 'function' for tool in tools)
+        use_deepseek_web_tool = deepseek and model == 'deepseek-flash' and not has_function_tools
         payload['tools'] = []
         for tool in tools:
             if tool.get('type') == 'web_search':
-                payload['tools'].append({'type': 'web_search_20250305', 'name': 'web_search', 'max_uses': 1})
+                if use_deepseek_web_tool:
+                    payload['tools'].append({'type': 'deepseek_web_search', 'name': 'deepseek_web_search'})
+                else:
+                    payload['tools'].append({'type': 'web_search_20250305', 'name': 'web_search', 'max_uses': 5 if deepseek else 1})
             elif tool.get('type') == 'function':
                 payload['tools'].append({'name': tool['function']['name'], 'description': tool['function'].get('description', ''),
                                          'input_schema': tool['function']['parameters']})

@@ -568,21 +568,36 @@
 }
 
 .structured-note-shell .note-screenshot-figure {
-  margin: 0.65em 0 0.9em 0;
+  margin: 0.9em 0 1.05em 0;
+}
+.structured-note-shell .note-screenshot-frame {
   position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+  border-radius: 8px;
+}
+.structured-note-shell .note-screenshot-frame .note-image-thumbnail {
+  display: block;
+  margin: 0;
 }
 .structured-note-shell .screenshot-occlusion-btn {
   position: absolute;
-  inset: 0.6rem 0.6rem auto auto;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  max-width: calc(100% - 20px);
   background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   border: var(--glass-border);
   box-shadow: var(--glass-highlight);
   color: var(--reading-accent);
   border-radius: 999px;
   font-size: 12px;
-  line-height: 1.5;
-  padding: 6px 12px;
+  line-height: 1.4;
+  padding: 5px 11px;
+  white-space: nowrap;
   cursor: pointer;
 }
 @media (hover: hover) and (pointer: fine) {
@@ -591,7 +606,7 @@
     pointer-events: none;
     transition: opacity 130ms ease;
   }
-  .structured-note-shell .note-screenshot-figure:is(:hover, :focus-within) .screenshot-occlusion-btn {
+  .structured-note-shell .note-screenshot-frame:is(:hover, :focus-within) .screenshot-occlusion-btn {
     opacity: 1;
     pointer-events: auto;
   }

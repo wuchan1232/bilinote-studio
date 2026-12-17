@@ -192,7 +192,7 @@
 .workspace-topbar-btn[aria-pressed="true"] {
   background: var(--surface-selected);
   color: var(--text-emphasis);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  box-shadow: none;
 }
 .workspace-topbar .note-version-trigger {
   height: 28px;

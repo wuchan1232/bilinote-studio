@@ -1,9 +1,13 @@
 import type { ReactNode } from 'react'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 export interface Choice { value: string; label: ReactNode; disabled?: boolean }
-export default function ChoiceSelect({ value, onChange, options, label, disabled, className = '', menuClassName = '', displayValue, title }: { value: string; onChange: (value: string) => void; options: Choice[]; label: string; disabled?: boolean; className?: string; menuClassName?: string; displayValue?: ReactNode; title?: string }) {
-  return <Select value={value || '__none__'} onValueChange={value => onChange(value === '__none__' ? '' : value)} disabled={disabled}>
-    <SelectTrigger className={`choice-trigger ${className}`} aria-label={label} title={title}><SelectValue>{displayValue}</SelectValue></SelectTrigger>
-    <SelectContent className={`choice-menu ${menuClassName}`} align="end" sideOffset={5}>{options.map(option => <SelectItem key={option.value} value={option.value || '__none__'} disabled={option.disabled}>{option.label}</SelectItem>)}</SelectContent>
+export default function ChoiceSelect({ value, onChange, options, label, disabled, className = '', menuClassName = '', displayValue, placeholder, title }: { value: string; onChange: (value: string) => void; options: Choice[]; label: string; disabled?: boolean; className?: string; menuClassName?: string; displayValue?: ReactNode; placeholder?: string; title?: string }) {
+  const mappedValue = value || '__none__'
+  const matched = options.find(option => (option.value || '__none__') === mappedValue)
+  const resolvedLabel = displayValue !== undefined ? displayValue : (matched ? matched.label : (placeholder ?? ''))
+  const isDisabled = disabled || options.length === 0
+  return <Select value={matched ? mappedValue : '__unmatched__'} onValueChange={next => { if (next !== '__unmatched__') onChange(next === '__none__' ? '' : next) }} disabled={isDisabled}>
+    <SelectTrigger className={`choice-trigger ${className}`} aria-label={label} title={title}><SelectValue>{resolvedLabel}</SelectValue></SelectTrigger>
+    <SelectContent className={`choice-menu ${menuClassName}`} align="end" sideOffset={5}>{options.map(option => <SelectItem key={option.value || '__none__'} value={option.value || '__none__'} disabled={option.disabled}>{option.label}</SelectItem>)}</SelectContent>
   </Select>
 }

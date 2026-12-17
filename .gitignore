@@ -317,6 +317,9 @@ cython_debug/
 /backend/models
 /backend/.idea/*
 /backend/bili_note.db
+/bili_note.db
+/bili_note.db-wal
+/bili_note.db-shm
 /backend/uploads/*
 /backend/.idea/*
 /backend/config/*

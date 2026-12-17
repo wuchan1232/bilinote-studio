@@ -48,35 +48,109 @@ export function buildPrefetchedTranscript(rows, language='und') {
   return {language:/^[a-zA-Z0-9-]{1,32}$/.test(language) ? language : 'und',full_text,segments}
 }
 
+export const DEFAULT_STUDIO_BASE = 'http://127.0.0.1:38484'
+
+export class StudioError extends Error {
+  constructor(code, message, status = 0) {
+    super(message)
+    this.code = code
+    this.status = status
+  }
+}
+
 export function studioBase(base) {
-  if (typeof base !== 'string' || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/?$/.test(base)) throw Error()
-  return new URL(base).origin
+  const value = typeof base === 'string' ? base.trim() : ''
+  if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/?$/.test(value)) {
+    throw new StudioError('BAD_BASE', '本机地址格式无效，须为 http://127.0.0.1:端口')
+  }
+  const url = new URL(value)
+  const port = Number(url.port)
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new StudioError('BAD_BASE', '本机端口须在 1–65535 之间')
+  }
+  return url.origin
+}
+
+export function parsePairingInput(rawToken, rawBase = DEFAULT_STUDIO_BASE) {
+  const input = typeof rawToken === 'string' ? rawToken.trim() : ''
+  let base = typeof rawBase === 'string' && rawBase.trim() ? rawBase.trim() : DEFAULT_STUDIO_BASE
+  let token = input
+
+  if (input.includes('|')) {
+    const [left, right, ...rest] = input.split('|').map(part => part.trim())
+    if (rest.length === 0 && left && right) {
+      base = left
+      token = right
+    }
+  } else if (/\s/.test(input)) {
+    const tokens = input.split(/\s+/).filter(Boolean)
+    const foundToken = tokens.find(part => /^bne_[a-f0-9]{48}$/.test(part))
+    const foundBase = tokens.find(part => /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/?$/.test(part))
+    if (foundToken) token = foundToken
+    if (foundBase) base = foundBase
+  }
+
+  const normalizedBase = studioBase(base)
+  if (!/^bne_[a-f0-9]{48}$/.test(token)) {
+    throw new StudioError('BAD_TOKEN', '配对令牌格式无效，请粘贴桌面端生成的 bne_ 令牌')
+  }
+  return { base: normalizedBase, token }
 }
 
 export async function studio(config, op, input, transport=fetch) {
   const routes = {status:'/extension/status', jobs:'/jobs', lookup:'/notes/lookup-by-url', submit:'/generate_note'}
-  if (!Object.hasOwn(routes,op) || !/^bne_[a-f0-9]{48}$/.test(config.token)) throw Error()
+  if (!Object.hasOwn(routes,op)) throw new StudioError('BAD_OP', '不支持的扩展请求')
+  if (!/^bne_[a-f0-9]{48}$/.test(config.token)) {
+    throw new StudioError('BAD_TOKEN', '配对令牌格式无效，请重新配对')
+  }
   const post = op === 'submit'
   const url = new URL('/api'+routes[op],studioBase(config.base))
   if (op === 'lookup' || post) {
     const video = post ? input.video_url : input
-    if (!video || detectPageInfo(video)?.url !== video) throw Error()
+    if (!video || detectPageInfo(video)?.url !== video) {
+      throw new StudioError('BAD_VIDEO', '当前页面不是可提交的视频链接')
+    }
     if (!post) url.searchParams.set('url',video)
   }
-  const response = await transport(url, {
-    method:post ? 'POST' : 'GET', credentials:'omit', redirect:'error', cache:'no-store',
-    referrerPolicy:'no-referrer',signal:AbortSignal.timeout(10000),
-    headers:{'X-Extension-Token':config.token,...(post ? {'Content-Type':'application/json'} : {})},
-    body:post ? JSON.stringify(input) : undefined
-  })
-  if (!response.ok) throw Error()
-  const result = await response.json()
-  if (![0,200].includes(result?.code) || result.data == null) throw Error()
+  let response
+  try {
+    response = await transport(url, {
+      method:post ? 'POST' : 'GET', mode:'cors', credentials:'omit', redirect:'error', cache:'no-store',
+      referrerPolicy:'no-referrer', signal:AbortSignal.timeout(10000),
+      headers:{'X-Extension-Token':config.token,...(post ? {'Content-Type':'application/json'} : {})},
+      body:post ? JSON.stringify(input) : undefined
+    })
+  } catch (err) {
+    if (err?.name === 'TimeoutError') {
+      throw new StudioError('TIMEOUT', '连接本机 Studio 超时，请确认桌面端正常运行')
+    }
+    throw new StudioError(
+      'NETWORK',
+      '无法连接本机 Studio：请确认桌面端已启动、端口正确，且已在桌面端开启配对并保存扩展 ID'
+    )
+  }
+  let result = null
+  try { result = await response.json() } catch { /* non-JSON error body */ }
+  if (!response.ok) {
+    const detail = typeof result?.msg === 'string' && result.msg.trim() ? result.msg.trim() : ''
+    if (response.status === 403) {
+      throw new StudioError('UNAUTHORIZED', detail || '配对令牌无效或扩展 ID 未在桌面端白名单中', 403)
+    }
+    throw new StudioError('HTTP_ERROR', detail || `本机 Studio 返回异常状态（HTTP ${response.status}）`, response.status)
+  }
+  if (![0,200].includes(result?.code) || result.data == null) {
+    const detail = typeof result?.msg === 'string' && result.msg.trim() ? result.msg.trim() : '本机 Studio 返回数据异常'
+    throw new StudioError(result?.code === 403 ? 'UNAUTHORIZED' : 'BAD_RESPONSE', detail, Number(result?.code) || 0)
+  }
   return result.data
 }
 
 export function terminalState(data,id) {
-  const rows = Array.isArray(data) ? data : data?.jobs ?? data?.items
+  const rows = Array.isArray(data)
+    ? data
+    : (Array.isArray(data?.active) || Array.isArray(data?.recent))
+      ? [...(Array.isArray(data.active) ? data.active : []), ...(Array.isArray(data.recent) ? data.recent : [])]
+      : data?.jobs ?? data?.items
   if (!Array.isArray(rows) || !id) return null
   const matches = rows.filter(j => j?.task_id === id)
   if (matches.length !== 1) return null

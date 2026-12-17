@@ -34,10 +34,10 @@ class ModelContextTest(unittest.TestCase):
     def test_unknown_is_conservative_read_only_and_not_guessed_from_model_name(self):
         for name in ('unknown', 'gpt-6-astra', 'gemini-3.8-flash'):
             value = model_context.settings('relay', name)
-            self.assertEqual(value['effective_window'], 65536)
-            self.assertEqual(value['input_limit'], 61440)
-            self.assertEqual(value['compact_threshold'], 49152)
-            self.assertIn('65,536', value['source_label'])
+            self.assertEqual(value['effective_window'], 131072)
+            self.assertEqual(value['input_limit'], 122880)
+            self.assertEqual(value['compact_threshold'], 98304)
+            self.assertIn('131,072', value['source_label'])
             self.assertEqual(value['source'], 'unknown')
             self.assertFalse(value['verified'])
         self.assertFalse(self.path.exists())
@@ -49,17 +49,17 @@ class ModelContextTest(unittest.TestCase):
         model_context.save_settings('two', 'shared', model_window=1000000)
         model_context.save_settings('one', 'different', model_window=16000)
         self.assertEqual(model_context.settings('one', 'shared'), original)
-        self.assertEqual(model_context.settings('two', 'shared')['input_limit'], 267904)
-        self.assertEqual(model_context.settings('one', 'different')['input_limit'], 11904)
+        self.assertEqual(model_context.settings('two', 'shared')['input_limit'], 263808)
+        self.assertEqual(model_context.settings('one', 'different')['input_limit'], 7808)
         self.assertEqual(len(json.loads(self.path.read_text(encoding='utf-8'))['profiles']), 3)
         self.assertEqual(original['source'], 'manual')
         self.assertFalse(original['verified'])
 
     def test_request_limit_cannot_raise_saved_limit_or_model_capacity(self):
         model_context.save_settings('one', 'model', model_window=128000, user_limit=64000)
-        self.assertEqual(model_context.resolve('one', 'model', 272000)['input_limit'], 59904)
-        self.assertEqual(model_context.resolve('one', 'model', 32000)['input_limit'], 27904)
-        self.assertEqual(model_context.resolve('other', 'model', 16000)['input_limit'], 11904)
+        self.assertEqual(model_context.resolve('one', 'model', 272000)['input_limit'], 55808)
+        self.assertEqual(model_context.resolve('one', 'model', 32000)['input_limit'], 23808)
+        self.assertEqual(model_context.resolve('other', 'model', 16000)['input_limit'], 7808)
 
     def test_preset_profiles_derive_budget_and_persist_per_provider_model(self):
         profiles = (
@@ -89,7 +89,7 @@ class ModelContextTest(unittest.TestCase):
         model_context.save_settings('one', 'model')
         original = self.path.read_bytes()
         for changes in ({'model_window': 4096}, {'model_window': True}, {'user_limit': 272001},
-                        {'output_reserve': 62000}, {'output_reserve': 100}, {'user_limit': 8192, 'output_reserve': 8192}):
+                        {'output_reserve': 65537}, {'output_reserve': 100}, {'user_limit': 8192, 'output_reserve': 8192}):
             with self.assertRaises(ValueError):
                 model_context.save_settings('one', 'model', **changes)
             self.assertEqual(self.path.read_bytes(), original)
@@ -116,13 +116,13 @@ class ModelContextTest(unittest.TestCase):
         app.include_router(router, prefix='/api')
         http = TestClient(app)
         url = '/api/model_context/settings?provider_id=one&model_name=model'
-        self.assertEqual(http.get(url).json()['data']['input_limit'], 61440)
+        self.assertEqual(http.get(url).json()['data']['input_limit'], 122880)
         self.assertFalse(self.path.exists())
-        self.assertEqual(http.put(url, json={'model_window': 128000}).json()['data']['input_limit'], 123904)
+        self.assertEqual(http.put(url, json={'model_window': 128000}).json()['data']['input_limit'], 119808)
         self.assertEqual(http.put(url, json={'model_window': True}).status_code, 422)
         self.assertNotEqual(http.put(url, json={'model_window': 8192, 'output_reserve': 8192}).json()['code'], 0)
-        self.assertEqual(http.get(url).json()['data']['input_limit'], 123904)
-        self.assertEqual(http.get(url.replace('model_name=model', 'model_name=other')).json()['data']['input_limit'], 61440)
+        self.assertEqual(http.get(url).json()['data']['input_limit'], 119808)
+        self.assertEqual(http.get(url.replace('model_name=model', 'model_name=other')).json()['data']['input_limit'], 122880)
 
     def test_legacy_and_lower_user_request_limits_are_accepted_but_not_unbounded(self):
         base = dict(task_id='one', question='q', provider_id='p', model_name='m')

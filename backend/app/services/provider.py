@@ -24,11 +24,22 @@ def infer_provider_protocol(base_url: str | None, explicit_protocol: str | None 
     if isinstance(explicit_protocol, str) and explicit_protocol.strip() in VALID_PROTOCOLS:
         return explicit_protocol.strip()
     host = (urlsplit(str(base_url or "")).hostname or "").lower()
+    if host == "api.openai.com":
+        return "openai-responses"
     if "anthropic.com" in host:
         return "anthropic"
     if "generativelanguage.googleapis.com" in host:
         return "gemini"
     return "openai-chat"
+
+
+def is_locked_official_provider(provider_row) -> bool:
+    """Built-in cloud official channels lock name, protocol, and base_url; local Ollama stays editable."""
+    if not provider_row:
+        return False
+    provider_type = provider_row.get("type") if isinstance(provider_row, dict) else getattr(provider_row, "type", None)
+    provider_id = provider_row.get("id") if isinstance(provider_row, dict) else getattr(provider_row, "id", None)
+    return provider_type == "built-in" and str(provider_id or "").strip().lower() != "ollama"
 
 
 class ProviderService:
@@ -156,7 +167,23 @@ class ProviderService:
     @staticmethod
     def update_provider(id: str, data: dict) -> dict | None:
         try:
+            existing = get_provider_by_id(id)
+            if not existing:
+                return None
             filtered_data = {k: v for k, v in data.items() if v is not None and k != 'id'}
+            if is_locked_official_provider(existing):
+                current_protocol = infer_provider_protocol(existing.base_url, getattr(existing, 'protocol', None))
+                for field, current_val in (
+                    ('name', existing.name),
+                    ('base_url', existing.base_url),
+                    ('protocol', current_protocol),
+                    ('type', existing.type),
+                ):
+                    if field in filtered_data:
+                        incoming = str(filtered_data[field]).strip()
+                        if incoming != str(current_val or '').strip():
+                            raise ValueError('官方渠道的名称、调用协议与 API 地址已锁定，如需自定义请新建服务商')
+                        filtered_data.pop(field, None)
             # 防御掩码污染：前端展示时 api_key 被 mask_key() 处理过（如 a92f****...2d3a），
             # 如果用户未重新输入直接保存，带星号的值不应覆盖原 key。
             if 'api_key' in filtered_data:
@@ -170,8 +197,9 @@ class ProviderService:
                 if proto not in VALID_PROTOCOLS:
                     raise ValueError(f'不支持的接口协议: {proto}')
                 filtered_data['protocol'] = proto
-            print('更新模型供应商', id)
-            update_provider(id, **filtered_data)
+            if filtered_data:
+                print('更新模型供应商', id)
+                update_provider(id, **filtered_data)
             updated_provider = get_provider_by_id(id)
             if not updated_provider:
                 return None
@@ -181,6 +209,8 @@ class ProviderService:
                 'protocol': infer_provider_protocol(updated_provider.base_url, getattr(updated_provider, 'protocol', None)),
             }
 
+        except ValueError:
+            raise
         except Exception as e:
             print('更新模型供应商失败：', e)
             return None

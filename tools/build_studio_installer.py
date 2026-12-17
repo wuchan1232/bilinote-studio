@@ -199,8 +199,17 @@ def desktop(args, work):
     guide = ROOT / "docs/studio/USER_GUIDE.md"
     if guide.exists():
         shutil.copy2(guide, payload / "USER_GUIDE.md")
-    if (work / "frontend" / "mobile.html").is_file():
-        shutil.copytree(work / "frontend", payload / "mobile_dist", dirs_exist_ok=True)
+    native_manifest = {
+        "name": "com.bilinote.studio",
+        "description": "BiliNote Studio 浏览器扩展免配直连服务",
+        "path": "BiliNoteBackend.exe",
+        "type": "stdio",
+        "allowed_origins": ["chrome-extension://anpglefhaoedippfpgjmjkeoefnpaloa/"],
+    }
+    (payload / "com.bilinote.studio.json").write_text(
+        json.dumps(native_manifest, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
     extra_licenses = work / "extra-licenses"
     if extra_licenses.exists():
         shutil.copytree(extra_licenses, payload / "licenses/Extra", dirs_exist_ok=True, ignore=shutil.ignore_patterns("*REFERENCE-ONLY*"))
@@ -228,10 +237,17 @@ def desktop(args, work):
     installed_kib = (sum(path.stat().st_size for path in backend_root.rglob('*') if path.is_file()) +
                      sum(path.stat().st_size for path in payload.rglob('*') if path.is_file()) + 32 * 1024 * 1024) // 1024
     install_lines += ['  WriteRegDWORD SHCTX "${UNINSTKEY}" "EstimatedSize" ' + str(installed_kib),
+                      '  Delete "$INSTDIR\\BiliNoteNativeHost.cmd"',
+                      '  WriteRegStr HKCU "Software\\Google\\Chrome\\NativeMessagingHosts\\com.bilinote.studio" "" "$INSTDIR\\com.bilinote.studio.json"',
+                      '  WriteRegStr HKCU "Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.bilinote.studio" "" "$INSTDIR\\com.bilinote.studio.json"',
                       '!macroend', '!macro NSIS_HOOK_PREUNINSTALL',
                       '  !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"',
+                      '  DeleteRegKey HKCU "Software\\Google\\Chrome\\NativeMessagingHosts\\com.bilinote.studio"',
+                      '  DeleteRegKey HKCU "Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.bilinote.studio"',
                       '  RMDir /r "$INSTDIR\\_internal"', '  RMDir /r "$INSTDIR\\licenses"',
                       '  RMDir /r "$INSTDIR\\mobile_dist"',
+                      '  Delete "$INSTDIR\\BiliNoteNativeHost.cmd"',
+                      '  Delete "$INSTDIR\\com.bilinote.studio.json"',
                       '  Delete "$INSTDIR\\LICENSE.txt"', '  Delete "$INSTDIR\\USER_GUIDE.md"', '!macroend']
     hooks.write_text('\n'.join(install_lines) + '\n', encoding="utf-8")
     updater_pubkey = read_updater_pubkey(args.updater_pubkey)

@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.10.0"
+version = "1.0.0"
 description = "BiliNote Studio video learning workspace"
 authors = ["wuchan1232", "BiliNote Studio contributors"]
 license-file = "../../LICENSE"

@@ -11,9 +11,8 @@ def create_app(lifespan) -> FastAPI:
     app.add_middleware(UploadBodyLimit)
     from .routers import extension
     app.include_router(extension.router, prefix="/api")
-    from .routers import mcp_settings, mobile_companion
+    from .routers import mcp_settings
     app.include_router(mcp_settings.router, prefix="/api")
-    app.include_router(mobile_companion.router, prefix="/api")
     from .routers import audio_study
     app.include_router(audio_study.router, prefix="/api")
     from .routers import ingestion

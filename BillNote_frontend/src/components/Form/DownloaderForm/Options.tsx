@@ -4,7 +4,7 @@ import { videoPlatforms } from '@/constant/note.ts'
 const Provider = () => {
 
   return (
-    <section>
+    <section data-setting-target="download-credentials">
       <h2 className="settings-section-title">平台凭据</h2>
       <div className="settings-card">
         {videoPlatforms &&

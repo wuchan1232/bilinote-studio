@@ -485,9 +485,9 @@ class OrganizerSessionsTest(unittest.TestCase):
         before = self.session
         with patch.object(sessions, 'compact_history', side_effect=self.fake_compaction) as compactor:
             self.session = sessions.compact(before['session_id'], self.compact_data())
-        self.assertEqual(compactor.call_args.kwargs['context_limit'], 61440)
-        self.assertEqual(compactor.call_args.kwargs['threshold'], 49152)
-        self.assertEqual(compactor.call_args.kwargs['output_reserve'], 4096)
+        self.assertEqual(compactor.call_args.kwargs['context_limit'], 122880)
+        self.assertEqual(compactor.call_args.kwargs['threshold'], 98304)
+        self.assertEqual(compactor.call_args.kwargs['output_reserve'], 8192)
         for key in ('revision', 'plan', 'status', 'history', 'scope', 'target_summary', 'pending_plan_id'):
             self.assertEqual(self.session[key], before[key], key)
         self.assertEqual(len(sessions._active_history(self.session)), 4)
@@ -526,7 +526,7 @@ class OrganizerSessionsTest(unittest.TestCase):
         with patch.object(sessions, 'compact_history', side_effect=self.fake_compaction) as compact:
             self.message('解释这个错误')
         compact.assert_called_once()
-        self.assertEqual(compact.call_args.kwargs['context_limit'], 267904)
+        self.assertEqual(compact.call_args.kwargs['context_limit'], 263808)
         self.assertEqual(self.session['history'][:160], before)
         payload = json.loads(self.answer_calls[-1]['messages'][-1]['content'])
         self.assertEqual(len(payload['history']), 4)
@@ -536,7 +536,7 @@ class OrganizerSessionsTest(unittest.TestCase):
         self.seed_history(6)
         with sessions.LOCK, sessions._db() as db:
             session = sessions._load(db, self.session['session_id'])
-            session['history'][0]['content'] = 'x' * 80000
+            session['history'][0]['content'] = 'x' * 140000
             sessions._save(db, session)
         before = sessions.get(self.session['session_id'])
         with self.assertRaisesRegex(ValueError, '原记录已保留'):
@@ -999,6 +999,70 @@ class OrganizerSessionsTest(unittest.TestCase):
             self.assertEqual(result['status'], 'completed')
             self.assertIn('tools', self.answer_calls[-1])
             precheck.assert_not_called()
+
+    def test_readonly_reply_rejects_unbacked_plan_card_claims(self):
+        with self.assertRaisesRegex(ValueError, '没有可执行计划'):
+            organizer._readonly_reply('我已提交待确认的整理计划：计划卡已显示在界面中，请点击卡片上的「确认执行」；确认后才会真正生效。')
+        with self.assertRaisesRegex(ValueError, '没有可执行计划'):
+            organizer._readonly_reply('请点击下方的「确认执行」按钮完成归档。')
+        self.assertEqual(
+            organizer._readonly_reply('整理计划只在点击计划卡上的「确认执行」后才会生效。'),
+            '整理计划只在点击计划卡上的「确认执行」后才会生效。',
+        )
+
+    def test_unbacked_plan_claim_auto_retries_and_recovers_real_plan(self):
+        from app.services import library_search
+        overview_resp = types.SimpleNamespace(choices=[types.SimpleNamespace(message=types.SimpleNamespace(
+            content='', tool_calls=[_tool_call('tc-ov', 'list_library_overview', {'limit': 50})]))])
+        hallucinated_resp = types.SimpleNamespace(choices=[types.SimpleNamespace(message=types.SimpleNamespace(
+            content='我已提交待确认的整理计划：归档笔记 A。计划卡已显示在界面中，请点击卡片上的「确认执行」。', tool_calls=None))])
+        real_plan_resp = types.SimpleNamespace(choices=[types.SimpleNamespace(message=types.SimpleNamespace(
+            content='', tool_calls=[_tool_call('tc-plan', 'propose_organize_plan', {
+                'explanation': '已生成归档计划，请点击确认执行。',
+                'operations': [{'type': 'archive', 'task_ids': ['a'], 'folder_id': None, 'tags': None}],
+            })]))])
+        seen_events = []
+
+        def fake_complete(*args, **kwargs):
+            sink = kwargs.get('event_sink')
+            step = fake_complete.calls
+            fake_complete.calls += 1
+            if step == 0:
+                return overview_resp, {'input_tokens': 100}
+            if step == 1:
+                if sink:
+                    sink({'type': 'delta', 'text': '我已提交待确认的整理计划'})
+                return hallucinated_resp, {'input_tokens': 150}
+            return real_plan_resp, {'input_tokens': 200}
+
+        fake_complete.calls = 0
+        with patch.object(library_search, 'list_library_overview', return_value={'notes': [{'note_id': 'a', 'title': 'A'}]}), \
+                patch.object(organizer, '_complete_stream', side_effect=fake_complete):
+            result = sessions.message(
+                self.session['session_id'],
+                {
+                    'instruction': '帮我归档所有笔记',
+                    'provider_id': 'fake',
+                    'model_name': 'fake',
+                    'scope': {'kind': 'all', 'folder_id': None, 'task_ids': []},
+                    'expected_revision': self.session['revision'],
+                    'request_id': uuid.uuid4().hex,
+                },
+                live_sink=seen_events.append,
+            )
+        self.assertEqual(result['status'], 'awaiting_approval')
+        self.assertIsNotNone(result['plan'])
+        self.assertEqual(result['plan']['operations'], [{'type': 'archive', 'task_ids': ['a']}])
+        self.assertTrue(any(ev.get('type') == 'reset' for ev in seen_events))
+
+    def test_unbacked_plan_claim_fails_closed_after_retry_exhausted(self):
+        hallucinated = types.SimpleNamespace(choices=[types.SimpleNamespace(message=types.SimpleNamespace(
+            content='已提交待确认的整理计划，请点击卡片上的「确认执行」。', tool_calls=None))])
+        with patch.object(organizer, '_complete_stream', side_effect=[(hallucinated, {}), (hallucinated, {})]):
+            result = self.message('帮我归档所有笔记')
+        self.assertEqual(result['status'], 'failed')
+        self.assertIsNone(result['plan'])
+        self.assertIn('没有可执行计划', result['error'])
 
 
 if __name__ == '__main__':

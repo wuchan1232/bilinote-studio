@@ -98,6 +98,9 @@ export interface OrganizerContext {
   warning?: boolean
   compacted?: boolean
   compacted_messages?: number
+  web_search_mode?: 'native' | 'external' | null
+  web_search_fallback?: boolean
+  web_search_used?: boolean
 }
 
 // Model calls can take longer than the ordinary metadata endpoints.

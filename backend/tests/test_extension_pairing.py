@@ -84,16 +84,28 @@ class PairingTest(unittest.TestCase):
 
     def test_dynamic_cors(self):
         h = {"Origin": self.origin, "Access-Control-Request-Method": "GET",
-             "Access-Control-Request-Headers": "X-Extension-Token, Content-Type"}
+             "Access-Control-Request-Headers": "X-Extension-Token, Content-Type",
+             "Access-Control-Request-Private-Network": "true"}
         self.assertEqual(self.client.options(self.url, headers=h).status_code, 400)
         self.pair()
         resp = self.client.options(self.url, headers=h)
         self.assertEqual(resp.status_code, 200)
         self.assertIn("X-Extension-Token", resp.headers["access-control-allow-headers"])
         self.assertEqual(resp.headers["access-control-allow-credentials"], "true")
+        self.assertEqual(resp.headers["access-control-allow-private-network"], "true")
         self.assertIn("Origin", resp.headers["vary"])
         self.assertEqual(self.client.options("/api/config", headers=h).status_code, 400)
         pairing.update_pairing_config(False)
         resp = self.client.options(self.url, headers=h)
         self.assertEqual(resp.status_code, 400)
         self.assertNotIn("access-control-allow-origin", resp.headers)
+
+    def test_official_native_pairing_refuses_evicting_full_whitelist(self):
+        five_ids = [ch * 32 for ch in ("a", "b", "c", "d", "e")]
+        pairing.update_pairing_config(True, five_ids)
+        with self.assertRaises(ValueError):
+            pairing.assert_official_native_pairing_slot()
+        with self.assertRaises(ValueError):
+            pairing.enable_official_native_pairing()
+        # Existing 5 whitelisted IDs remain untouched
+        self.assertEqual(pairing.read_pairing_config()["allowed_extension_ids"], five_ids)

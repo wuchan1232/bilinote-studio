@@ -242,7 +242,7 @@ export default function HomeLayout({ NoteForm, ConfigureForm, Preview, History, 
             onPointerDown={handleCanvasPointerDown}
           >
             <div className="workspace-compose-inner">
-              <div className="workspace-compose-heading"><h1>新建视频笔记</h1></div>
+              <div className="workspace-compose-heading"><h1>新建笔记</h1></div>
               <div className="workspace-composer"><Suspense fallback={null}>{NoteForm}</Suspense></div>
             </div>
           </div>

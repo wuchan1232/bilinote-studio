@@ -125,7 +125,9 @@ class SearchProfileTests(unittest.TestCase):
             self.assertEqual(response.json()['code'], 0)
             value = client.get('/web_search/settings').json()['data']
             self.assertEqual(value['provider'], 'searxng')
-            self.assertFalse(value['enabled'])
+            self.assertTrue(value['enabled'])
+            self.assertFalse(value['ready'])
+            self.assertFalse(web_search.available())
             self.assertEqual(value['api_key'], '')
             self.assertEqual(value['profiles']['tavily']['api_key'], '********')
             self.assertNotIn('tavily-secret', repr(response.json()))

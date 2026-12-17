@@ -296,6 +296,44 @@ class Phase1Batch2Tests(unittest.TestCase):
             'sk-reentered-same-machine-9999',
         )
 
+    def test_locked_official_provider_blocks_meta_edits_but_allows_key_and_enable(self):
+        init_db_mod.init_db()
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO providers (id, name, logo, type, api_key, base_url, protocol, enabled) "
+                "VALUES ('deepseek', 'DeepSeek', 'DeepSeek', 'built-in', '', 'https://api.deepseek.com', 'openai-chat', 0), "
+                "('ollama', 'ollama', 'Ollama', 'built-in', '', 'http://127.0.0.1:11434/v1', 'openai-chat', 0)"
+            ))
+
+        # Official built-in channel refuses changing name / base_url / protocol
+        for bad_patch in (
+            {'name': 'My DeepSeek Relay'},
+            {'base_url': 'https://relay.example.invalid/v1'},
+            {'protocol': 'anthropic'},
+        ):
+            with self.assertRaises(ValueError):
+                ProviderService.update_provider('deepseek', bad_patch)
+
+        # Updating api_key / enabled (and passing unchanged locked fields) succeeds
+        updated = ProviderService.update_provider(
+            'deepseek',
+            {
+                'name': 'DeepSeek',
+                'base_url': 'https://api.deepseek.com',
+                'protocol': 'openai-chat',
+                'api_key': 'sk-ds-official-123456',
+                'enabled': 1,
+            },
+        )
+        self.assertIsNotNone(updated)
+        self.assertEqual(updated['enabled'], 1)
+        self.assertEqual(ProviderService.get_provider_by_id('deepseek')['api_key'], 'sk-ds-official-123456')
+
+        # Local built-in Ollama remains editable for custom host/port
+        ollama_updated = ProviderService.update_provider('ollama', {'base_url': 'http://127.0.0.1:22434/v1'})
+        self.assertIsNotNone(ollama_updated)
+        self.assertEqual(ProviderService.get_provider_by_id('ollama')['base_url'], 'http://127.0.0.1:22434/v1')
+
 
 if __name__ == '__main__':
     unittest.main()

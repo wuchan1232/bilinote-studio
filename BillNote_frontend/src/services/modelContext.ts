@@ -18,8 +18,8 @@ const revisions = new Map<string, number>()
 export const modelContextKey = (providerId: string, modelName: string) => JSON.stringify([providerId, modelName])
 export const defaultModelContext = (providerId = '', modelName = ''): ModelContextBudget => ({
   provider_id: providerId, model_name: modelName, model_window: null, user_limit: 272000,
-  output_reserve: 4096, source: 'unknown', source_label: '容量未知（按 65,536 处理）', verified: false,
-  effective_window: 65536, input_limit: 61440, compact_threshold: 49152,
+  output_reserve: 8192, source: 'unknown', source_label: '容量未知（按 131,072 处理）', verified: false,
+  effective_window: 131072, input_limit: 122880, compact_threshold: 98304,
 })
 export const cachedModelContext = (providerId: string, modelName: string) => cache.get(modelContextKey(providerId, modelName))
 export function getModelContext(providerId: string, modelName: string, refresh = false): Promise<ModelContextBudget> {

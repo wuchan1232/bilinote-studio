@@ -43,6 +43,20 @@ function describeWarning(payload: DiagnosticPayload): { title: string; detail: s
   }
 }
 
+function appendPathHint(baseDetail: string, diag: DiagnosticPayload | null): string {
+  if (!diag) return baseDetail
+  const hints: string[] = []
+  if (diag.path_has_non_ascii) hints.push('安装路径含中文或非 ASCII 字符')
+  if (diag.path_has_space) hints.push('安装路径含空格')
+  if (diag.parent_writable === false) hints.push('数据目录不可写')
+  if (hints.length === 0) return baseDetail
+  return (
+    `${baseDetail}\n` +
+    `可能原因：${hints.join('；')}（当前路径：${diag.exe_path || '未知'}）。\n` +
+    '若重启后仍失败，建议改装到纯英文、无空格目录（如 C:\\BiliNoteStudio\\）。'
+  )
+}
+
 const StartupBanner = () => {
   const [banner, setBanner] = useState<BannerState | null>(null)
 
@@ -52,7 +66,12 @@ const StartupBanner = () => {
     let unlisteners: Array<() => void> = []
 
     ;(async () => {
-      const { listen } = await import('@tauri-apps/api/event')
+      const [{ listen }, { invoke }] = await Promise.all([
+        import('@tauri-apps/api/event'),
+        import('@tauri-apps/api/core'),
+      ])
+      const readPathDiag = () =>
+        invoke<DiagnosticPayload>('get_install_path_diagnostics').catch(() => null)
 
       const offWarning = await listen<DiagnosticPayload>('backend-warning', event => {
         const { title, detail } = describeWarning(event.payload || {})
@@ -65,12 +84,27 @@ const StartupBanner = () => {
         })
       })
 
-      const offTerminated = await listen<number | null>('backend-terminated', event => {
+      const offTerminated = await listen<number | null>('backend-terminated', async event => {
+        const diag = await readPathDiag()
+        const baseDetail = `退出码：${event.payload ?? '未知'}。打开「运行状态」或重启应用以恢复。`
         setBanner({
           severity: 'error',
           title: '后端进程已退出',
-          detail: `退出码：${event.payload ?? '未知'}。打开「部署监控」或重启应用以恢复。`,
+          detail: appendPathHint(baseDetail, diag),
+          payload: diag ?? undefined,
           dismissible: false,
+        })
+      })
+
+      const offTimeout = await listen<string>('backend-startup-timeout', async event => {
+        const diag = await readPathDiag()
+        const baseDetail = event.payload || '后端启动超时，请检查端口占用或重启应用。'
+        setBanner({
+          severity: 'error',
+          title: '后端启动超时',
+          detail: appendPathHint(baseDetail, diag),
+          payload: diag ?? undefined,
+          dismissible: true,
         })
       })
 
@@ -84,7 +118,7 @@ const StartupBanner = () => {
       })
 
       // backend-error 是 sidecar stderr，量大噪音多，这里不直接展示，留给 P2 的日志面板。
-      unlisteners = [offWarning, offTerminated, offRestarted, offReady]
+      unlisteners = [offWarning, offTerminated, offTimeout, offRestarted, offReady]
     })()
 
     return () => {

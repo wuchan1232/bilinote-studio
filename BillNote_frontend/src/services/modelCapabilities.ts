@@ -29,6 +29,7 @@ export interface ModelCapabilityRecord {
   features: Record<string, CapabilityFeature>
   stale: boolean
   external_search_available: boolean
+  native_search_fallback?: boolean
   history?: CapabilityJob[]
 }
 export interface CapabilityJob {
@@ -67,6 +68,8 @@ export const getActiveCapabilityJobs = () =>
   request.get('/model_capabilities/tests', options) as unknown as Promise<CapabilityJob[]>
 export const cancelCapabilityJob = (id: string) =>
   request.post(`/model_capabilities/tests/${encodeURIComponent(id)}/cancel`, {}, options) as unknown as Promise<CapabilityJob>
+export const clearNativeSearchFallback = async (providerId: string, modelName: string, protocol: ProviderProtocol) =>
+  request.delete('/web_search/fallback', { ...options, params: await withProviderProtocol({ provider_id: providerId, model_name: modelName, protocol }) }) as unknown as Promise<{ cleared: boolean }>
 export const capabilityErrorMessage = (error: unknown) => {
   const value = error as { msg?: string; message?: string }
   return value?.msg || value?.message || '能力记录读取失败，请稍后重试'

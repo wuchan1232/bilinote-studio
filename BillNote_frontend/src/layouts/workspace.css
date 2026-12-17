@@ -17,8 +17,8 @@
   width: 32px;
   height: 32px;
   border-radius: 10px;
-  background: color-mix(in srgb, var(--surface-raised) 86%, transparent);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  background: color-mix(in srgb, var(--surface-text) 10%, transparent);
+  box-shadow: none;
   pointer-events: none;
   z-index: 0;
   opacity: 0;
@@ -26,8 +26,8 @@
   transition: transform 260ms var(--ease-spring), opacity 170ms var(--ease-apple), background-color 160ms var(--ease-apple);
 }
 .dark .workspace-rail-active-thumb {
-  background: color-mix(in srgb, #ffffff 10%, transparent);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  background: color-mix(in srgb, #ffffff 13.5%, transparent);
+  box-shadow: none;
 }
 .workspace-rail-nav-group[data-has-active="true"] .workspace-rail-active-thumb { opacity: 1; }
 .workspace-rail-nav-group[data-active-slot="0"] .workspace-rail-active-thumb { transform: translate3d(0, 0, 0) scale(1); }
@@ -372,7 +372,7 @@ html.dark .workspace-main > :not(.workspace-topbar):not(.workspace-body):not(.or
 .workspace-compose-inner { max-width: 760px; margin: 0 auto; }
 .workspace-compose-heading { text-align: left; margin-bottom: 18px; }
 .workspace-compose-symbol { color: var(--muted-foreground); margin: 0 auto 22px; width: fit-content; }
-.workspace-compose-heading h1 { font-size: clamp(20px, 2.2vw, 24px); font-weight: 560; letter-spacing: -.03em; color: var(--surface-text); }
+.workspace-compose-heading h1 { font-size: clamp(21px, 2.2vw, 25px); font-weight: 600; letter-spacing: -.03em; color: var(--text-emphasis); }
 .workspace-compose-heading p { margin-top: 8px; color: var(--muted-foreground); font-size: 13px; }
 .workspace-composer {
   padding: 0;
@@ -512,8 +512,8 @@ html[data-reduced-motion=true] .workspace :is(.workspace-sidebar, .workspace-sid
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 .dark .workspace-icon--active {
-  background: color-mix(in srgb, #ffffff 10%, transparent);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  background: color-mix(in srgb, #ffffff 13.5%, transparent);
+  box-shadow: none;
 }
 /* Inside the top rail group, the single sliding thumb renders the active backdrop so double boxes never appear. */
 .workspace-rail-nav-group .workspace-icon--active,
@@ -526,33 +526,33 @@ html[data-reduced-motion=true] .workspace :is(.workspace-sidebar, .workspace-sid
 .workspace [data-note-select][aria-current=true] { color: var(--text-emphasis); font-weight: 500; }
 .workspace [data-note-select][aria-current=true] > span:first-child { color: inherit; }
 .workspace .note-row-current {
-  background: color-mix(in srgb, var(--surface-text) 7%, transparent);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  background: color-mix(in srgb, var(--surface-text) 9%, transparent);
+  box-shadow: none;
 }
 .dark .workspace .note-row-current {
-  background: color-mix(in srgb, #ffffff 8.5%, transparent);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  background: color-mix(in srgb, #ffffff 12%, transparent);
+  box-shadow: none;
 }
 .workspace .note-row-current:hover {
-  background: color-mix(in srgb, var(--surface-text) 9%, transparent);
+  background: color-mix(in srgb, var(--surface-text) 11%, transparent);
 }
 .dark .workspace .note-row-current:hover {
-  background: color-mix(in srgb, #ffffff 10.5%, transparent);
+  background: color-mix(in srgb, #ffffff 14%, transparent);
 }
 .library-folder-row {
   display: flex;
   min-width: 0;
   align-items: center;
   border-radius: 9px;
-  transition: background-color 150ms var(--ease-apple), box-shadow 150ms var(--ease-apple);
+  transition: background-color 150ms var(--ease-apple);
 }
 .library-folder-row.is-selected {
-  background: color-mix(in srgb, var(--surface-text) 7%, transparent);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  background: color-mix(in srgb, var(--surface-text) 9%, transparent);
+  box-shadow: none;
 }
 .dark .library-folder-row.is-selected {
-  background: color-mix(in srgb, #ffffff 8.5%, transparent);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  background: color-mix(in srgb, #ffffff 12%, transparent);
+  box-shadow: none;
 }
 .library-folder-action {
   display: inline-flex;
@@ -583,11 +583,12 @@ html[data-reduced-motion=true] .workspace :is(.workspace-sidebar, .workspace-sid
   padding: 3px;
   border-radius: 10px;
   background: color-mix(in srgb, var(--surface-text) 5%, transparent);
-  box-shadow: inset 0 0 0 1px var(--surface-hairline);
+  box-shadow: none;
   border: 0;
 }
 .dark .codex-segmented {
   background: color-mix(in srgb, #ffffff 4.5%, transparent);
+  box-shadow: none;
 }
 .codex-segmented[data-active-index="0"] { --segment-index: 0; }
 .codex-segmented[data-active-index="1"] { --segment-index: 1; }
@@ -601,14 +602,14 @@ html[data-reduced-motion=true] .workspace :is(.workspace-sidebar, .workspace-sid
   width: calc((100% - 6px) / var(--segment-count));
   border-radius: 7px;
   background: var(--surface-raised);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.07), inset 0 0 0 0.5px rgba(255, 255, 255, 0.65);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
   transform: translate3d(calc(var(--segment-index) * 100%), 0, 0);
-  transition: transform 280ms var(--ease-spring), background-color 180ms var(--ease-apple), box-shadow 180ms var(--ease-apple);
+  transition: transform 280ms var(--ease-spring), background-color 180ms var(--ease-apple);
   pointer-events: none;
 }
 .dark .codex-segmented-thumb {
-  background: color-mix(in srgb, #ffffff 10.5%, var(--surface-shell));
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, #ffffff 14%, var(--surface-shell));
+  box-shadow: none;
 }
 .codex-segmented-tab {
   position: relative;
@@ -621,12 +622,11 @@ html[data-reduced-motion=true] .workspace :is(.workspace-sidebar, .workspace-sid
   line-height: 1.25;
   border-radius: 7px;
   color: var(--muted-foreground);
-  font-weight: 400;
+  font-weight: 500;
   cursor: pointer;
-  transition: color 180ms var(--ease-apple), transform 160ms var(--ease-spring);
+  transition: color 180ms var(--ease-apple);
 }
 .codex-segmented-tab:hover { color: var(--foreground); }
-.codex-segmented-tab:active { transform: scale(0.97); }
 .codex-segmented-tab.is-active { color: var(--text-emphasis); font-weight: 500; }
 .codex-segmented-panel { animation: workspace-route-enter 160ms var(--ease-apple) both; }
 .workspace-search-pill {

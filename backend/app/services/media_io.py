@@ -103,13 +103,6 @@ async def fetch_cover(url: str):
         def check():
             if time.monotonic() >= deadline:
                 raise ValueError('图片请求超时')
-        addresses = await asyncio.to_thread(resolve_public, host, check, deadline)
-        # Keep Host/SNI bound to the original domain, while the connection uses
-        # only the validated address. A second DNS lookup cannot rebind it.
-        pinned = parsed.copy_with(host=addresses[0], fragment=None)
-        headers = {'Host': host, 'User-Agent': 'BiliNote-Studio/1.0', 'Accept-Encoding': 'identity'}
-        if host.endswith(('bilibili.com', 'hdslb.com')):
-            headers['Referer'] = 'https://www.bilibili.com/'
         proxy_url = None
         if host.endswith(('twimg.com', 'ytimg.com')):
             try:
@@ -117,15 +110,22 @@ async def fetch_cover(url: str):
                 proxy_url = ProxyConfigManager().get_proxy_url()
             except Exception:
                 proxy_url = None
+        headers = {'User-Agent': 'BiliNote-Studio/1.0', 'Accept-Encoding': 'identity'}
+        if host.endswith(('bilibili.com', 'hdslb.com')):
+            headers['Referer'] = 'https://www.bilibili.com/'
+        client_kwargs = dict(timeout=10, follow_redirects=False, trust_env=False)
+        if proxy_url:
+            # 配置了显式代理时由代理出口解析目标公网域名，避免本机 DNS 污染或 Fake-IP 拦截；白名单校验已前置
+            client_kwargs['proxy'] = proxy_url
+            target_url = parsed.copy_with(fragment=None)
+            stream_kwargs = {'headers': headers}
+        else:
+            addresses = await asyncio.to_thread(resolve_public, host, check, deadline)
+            # Keep Host/SNI bound to the original domain, while the connection uses
+            # only the validated address. A second DNS lookup cannot rebind it.
+            target_url = parsed.copy_with(host=addresses[0], fragment=None)
+            stream_kwargs = {'headers': {**headers, 'Host': host}, 'extensions': {'sni_hostname': host}}
         async with asyncio.timeout(max(.01, deadline - time.monotonic())):
-            client_kwargs = dict(timeout=10, follow_redirects=False, trust_env=False)
-            target_url = pinned
-            stream_kwargs = {'headers': headers, 'extensions': {'sni_hostname': host}}
-            if proxy_url:
-                # 配置了显式代理时由代理出口解析目标公网域名，保持白名单校验在前
-                client_kwargs['proxy'] = proxy_url
-                target_url = parsed.copy_with(fragment=None)
-                stream_kwargs = {'headers': {k: v for k, v in headers.items() if k != 'Host'}}
             async with httpx.AsyncClient(**client_kwargs) as client:
                 async with client.stream('GET', target_url, **stream_kwargs) as response:
                     if response.status_code != 200:

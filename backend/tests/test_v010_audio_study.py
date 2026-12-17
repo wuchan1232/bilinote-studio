@@ -11,8 +11,7 @@ import wave
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from app.routers import audio_study as routes
-from app.services import audio_study as audio, mobile_companion_server as companion
-from app.services import learning_state, note_storage
+from app.services import audio_study as audio, learning_state, note_storage
 
 
 def fake_wave(text, path, cfg):
@@ -28,8 +27,7 @@ class AudioTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         for obj in (patch.object(note_storage, "ROOT", self.root / "notes"),
-                    patch.dict(os.environ, STUDIO_IPC_TOKEN="desktop-fixture",
-                               MOBILE_COMPANION_FILE=str(self.root / "pair.json")),
+                    patch.dict(os.environ, STUDIO_IPC_TOKEN="desktop-fixture"),
                     patch.object(note_storage, "get_task", return_value={
                         "audioMeta": {"title": "测试"}, "markdown": [{"content": "# 第一章\n结论。"}]})):
             obj.start()
@@ -116,7 +114,7 @@ class AudioTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             audio._NoRedirect().redirect_request(None)
 
-    def test_stream_and_mobile(self):
+    def test_stream(self):
         row = audio.generate_audio_track(scope="note", task_id="n1", synthesizer=fake_wave)
         tid = row["track_id"]
         track = self.base + "/tracks/" + tid
@@ -126,25 +124,16 @@ class AudioTest(unittest.TestCase):
         self.assertNotIn(str(self.root), str(row))
         with self.assertRaises(ValueError):
             audio.get_track_file("../x")
-        with TestClient(companion.create_companion_app()) as phone, \
-                patch.object(companion.pairing, "verify_companion_token", side_effect=lambda t: t == "phone"):
-            self.assertEqual(phone.get(listing, params={"companion_token": "phone"}).status_code, 403)
-            phone.headers["X-Companion-Token"] = "phone"
-            self.assertEqual(phone.get(stream, params={"companion_token": "phone"}).status_code, 403)
-            for method, route in (("GET", self.base + "/config"), ("PUT", self.base + "/config"),
-                                  ("POST", self.base + "/generate"), ("DELETE", track)):
-                self.assertEqual(phone.request(method, route).status_code, 403)
-            for client in (phone, self.client):
-                self.assertEqual(client.get(listing).json()["data"]["items"][0]["track_id"], tid)
-                self.assertEqual(client.get(stream).content, data)
-                self.assertEqual(client.head(stream).content, b"")
-                res = client.get(stream, headers={"Range": "bytes=1-5"})
-                self.assertEqual(res.status_code, 206)
-                self.assertEqual(res.content, data[1:6])
-                self.assertEqual(res.headers["content-range"], f"bytes 1-5/{len(data)}")
-                self.assertEqual(res.headers["cache-control"], "no-store")
-                for invalid in ["bytes=1-0", "bytes=99999999-", "bytes=0-2,4-6"]:
-                    self.assertEqual(client.get(stream, headers={"Range": invalid}).status_code, 416)
+        self.assertEqual(self.client.get(listing).json()["data"]["items"][0]["track_id"], tid)
+        self.assertEqual(self.client.get(stream).content, data)
+        self.assertEqual(self.client.head(stream).content, b"")
+        res = self.client.get(stream, headers={"Range": "bytes=1-5"})
+        self.assertEqual(res.status_code, 206)
+        self.assertEqual(res.content, data[1:6])
+        self.assertEqual(res.headers["content-range"], f"bytes 1-5/{len(data)}")
+        self.assertEqual(res.headers["cache-control"], "no-store")
+        for invalid in ["bytes=1-0", "bytes=99999999-", "bytes=0-2,4-6"]:
+            self.assertEqual(self.client.get(stream, headers={"Range": invalid}).status_code, 416)
         self.assertEqual(self.client.delete(track).status_code, 200)
         self.assertEqual(self.client.get(stream).status_code, 404)
 

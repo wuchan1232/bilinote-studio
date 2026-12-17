@@ -1,11 +1,22 @@
 import request from '@/utils/request'
 
+export interface NativeHostStatus {
+  supported: boolean
+  registered: boolean
+  chrome_registered: boolean
+  edge_registered: boolean
+  manifest_path?: string
+  host_name: string
+  official_extension_id: string
+}
+
 export interface ExtensionPairingConfig {
   enabled: boolean
   token: string
   allowed_extension_ids: string[]
   api_base_hint?: string
   updated_at?: string
+  native_host?: NativeHostStatus
 }
 
 export interface UpdateExtensionPairingPayload {
@@ -51,3 +62,9 @@ export const updateExtensionPairing = (payload: UpdateExtensionPairingPayload) =
 
 export const rotateExtensionPairingToken = () =>
   request.post('/extension/pairing/rotate', undefined, { suppressToast: true }) as unknown as Promise<ExtensionPairingConfig>
+
+export const registerExtensionNativeHost = () =>
+  request.post('/extension/native-host/register', undefined, { suppressToast: true }) as unknown as Promise<ExtensionPairingConfig>
+
+export const unregisterExtensionNativeHost = () =>
+  request.post('/extension/native-host/unregister', undefined, { suppressToast: true }) as unknown as Promise<ExtensionPairingConfig>

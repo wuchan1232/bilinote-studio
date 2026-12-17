@@ -1,7 +1,7 @@
 import ModelCapabilitiesPanel from '@/components/ModelCapabilitiesPanel'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Plus, Trash2, Check, Eye, EyeOff, RefreshCw, Save, SlidersHorizontal, Zap, Loader2 } from 'lucide-react'
+import { Plus, Trash2, Check, Eye, EyeOff, RefreshCw, Save, SlidersHorizontal, Zap, Loader2, Lock } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useProviderStore } from '@/store/providerStore'
 import {
@@ -92,6 +92,7 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
   const deleteProvider = useProviderStore(state => state.deleteProvider)
   const profile = classifyProvider(isCreate ? presetId : id, draft.baseUrl)
   const canDeleteProvider = !isCreate && Boolean(id) && draft.type !== 'built-in'
+  const isOfficialLocked = !isCreate && !!id && draft.type === 'built-in' && id.toLowerCase() !== 'ollama'
 
   const reloadModels = async () => {
     if (!id) return
@@ -132,7 +133,12 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
               protocol: serverProto,
             }
           : emptySnapshot()
-        const merged = applyProviderFieldDraft(serverBase, drafts.get(key))
+        const lockedOfficial = Boolean(provider && id && provider.type === 'built-in' && id.toLowerCase() !== 'ollama')
+        const pendingDraft = drafts.get(key)
+        const scopedDraft = lockedOfficial && pendingDraft
+          ? (pendingDraft.apiKey !== undefined ? { apiKey: pendingDraft.apiKey } : undefined)
+          : pendingDraft
+        const merged = applyProviderFieldDraft(serverBase, scopedDraft)
         const cachedProvider = id ? useProviderStore.getState().getProviderById(id) : undefined
         setDraft({ name: merged.name, apiKey: merged.apiKey, baseUrl: merged.baseUrl, type: merged.type })
         setProtocol(merged.protocol)
@@ -149,6 +155,7 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
   }, [id, isCreate, key, loadProviderById])
 
   const change = (field: keyof Draft, value: string) => {
+    if (isOfficialLocked && field !== 'apiKey') return
     const next = { ...draft, [field]: value }
     setDraft(next)
     const nextFieldDraft = updateProviderFieldDraft(drafts.get(key), field, value, savedSnapshot)
@@ -158,6 +165,7 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
   }
 
   const changeProtocol = (value: ProviderProtocol) => {
+    if (isOfficialLocked) return
     setProtocol(value)
     const nextFieldDraft = updateProviderFieldDraft(drafts.get(key), 'protocol', value, savedSnapshot)
     if (nextFieldDraft) drafts.set(key, nextFieldDraft)
@@ -319,23 +327,52 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
           </div>
         )}
         <div className="api-field">
-          <label htmlFor="provider-name">名称</label>
-          <input id="provider-name" value={draft.name} disabled={busy} onChange={event => change('name', event.target.value)} placeholder="服务商名称" />
+          <label htmlFor="provider-name" className={isOfficialLocked ? 'api-label-locked' : undefined}>
+            <span>名称</span>
+            {isOfficialLocked && <Lock size={11} strokeWidth={1.8} aria-hidden="true" />}
+          </label>
+          <input
+            id="provider-name"
+            className={isOfficialLocked ? 'api-field-locked' : undefined}
+            value={draft.name}
+            disabled={busy || isOfficialLocked}
+            readOnly={isOfficialLocked}
+            title={isOfficialLocked ? '官方渠道名称已锁定' : undefined}
+            onChange={event => change('name', event.target.value)}
+            placeholder="服务商名称"
+          />
         </div>
         <div className="api-field">
-          <label>调用协议（统一用于生成与问答）</label>
+          <label className={isOfficialLocked ? 'api-label-locked' : undefined}>
+            <span>调用协议（统一用于生成与问答）</span>
+            {isOfficialLocked && <Lock size={11} strokeWidth={1.8} aria-hidden="true" />}
+          </label>
           <ChoiceSelect
             label="调用协议"
             value={protocol}
-            disabled={busy}
+            disabled={busy || isOfficialLocked}
+            className={isOfficialLocked ? 'api-field-locked' : ''}
+            title={isOfficialLocked ? '官方渠道协议已锁定' : undefined}
             options={providerProtocolOptions.map(option => ({ ...option, label: protocolChoiceLabels[option.value] }))}
             onChange={value => changeProtocol(value as ProviderProtocol)}
           />
         </div>
         <div className="api-field api-field-wide">
-          <label htmlFor="provider-url">API 地址</label>
+          <label htmlFor="provider-url" className={isOfficialLocked ? 'api-label-locked' : undefined}>
+            <span>API 地址</span>
+            {isOfficialLocked && <Lock size={11} strokeWidth={1.8} aria-hidden="true" />}
+          </label>
           <div className="api-input-action">
-            <input id="provider-url" value={draft.baseUrl} disabled={busy} onChange={event => change('baseUrl', event.target.value)} placeholder="https://example.com/v1" />
+            <input
+              id="provider-url"
+              className={isOfficialLocked ? 'api-field-locked' : undefined}
+              value={draft.baseUrl}
+              disabled={busy || isOfficialLocked}
+              readOnly={isOfficialLocked}
+              title={isOfficialLocked ? '官方渠道 API 地址已锁定，中转站请新建服务商' : undefined}
+              onChange={event => change('baseUrl', event.target.value)}
+              placeholder="https://example.com/v1"
+            />
           </div>
         </div>
         <div className="api-field api-field-wide">
@@ -354,7 +391,13 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
         </div>
         <div className="api-save-row api-field-wide">
           <span className="api-muted">
-            {saved ? <span className="api-saved"><Check size={13} />已保存</span> : hasUnsavedProvider ? '有未保存修改' : '支持 4 协议全场景调用'}
+            {saved
+              ? <span className="api-saved"><Check size={13} />已保存</span>
+              : hasUnsavedProvider
+                ? '有未保存修改'
+                : isOfficialLocked
+                  ? '官方渠道已锁定名称、协议与地址；中转站请新建服务商'
+                  : '支持 4 协议全场景调用'}
           </span>
           <div className="api-save-actions">
             {canDeleteProvider && (

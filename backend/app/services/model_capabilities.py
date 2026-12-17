@@ -133,11 +133,13 @@ def get_capabilities(provider_id, model_name, protocol='openai-chat'):
         item = copy.deepcopy(entry)
         item['stale'] = item.pop('fingerprint', None) != fingerprint
         history.append(item)
-    from app.services.web_search import available
+    from app.services.web_search import available, is_native_search_fallback
+    native_unsupported = (features.get('web_search') or {}).get('status') == 'unsupported'
     return {'provider_id': provider_id, 'model_name': model_name, 'protocol': protocol,
             'candidates': candidates(model_name, protocol), 'features': features, 'stale': stale, 'history': history,
             'available_efforts': ['auto', *candidates(model_name, protocol)],
-            'external_search_available': available()}
+            'external_search_available': available(),
+            'native_search_fallback': bool(is_native_search_fallback(provider_id, model_name, protocol) or native_unsupported)}
 
 
 def is_vision_supported(provider_id: str, model_name: str, protocol: str | None = None) -> bool | None:

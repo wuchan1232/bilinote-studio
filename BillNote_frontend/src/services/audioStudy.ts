@@ -1,7 +1,7 @@
 import request from '@/utils/request'
 import { getStudioAuthHeaders, isTauriRuntime, STUDIO_TOKEN_HEADER } from '@/utils/studioAuth'
 
-export type AudioStudyProviderMode = 'auto' | 'openai_compatible' | 'system'
+export type AudioStudyProviderMode = 'auto' | 'deepseek' | 'openai_compatible' | 'system'
 export type AudioStudyMode = 'quick' | 'podcast'
 export type StudyScope = 'daily_review' | 'note'
 export interface AudioStudyConfig {

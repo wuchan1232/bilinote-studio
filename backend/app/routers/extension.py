@@ -25,7 +25,12 @@ class PairingSettings(BaseModel):
 
 def _config(cfg):
     from app.core.runtime import get_runtime
-    return R.success({**cfg, "api_base_hint": f"http://127.0.0.1:{get_runtime().backend_port}"})
+    from app.services.native_messaging import get_native_host_status
+    return R.success({
+        **cfg,
+        "api_base_hint": f"http://127.0.0.1:{get_runtime().backend_port}",
+        "native_host": get_native_host_status(),
+    })
 
 
 @router.get("/pairing", dependencies=[Depends(_desktop)])
@@ -54,6 +59,30 @@ def rotate():
         return R.error("无法保存配对设置", code=500)
 
 
+@router.post("/native-host/register", dependencies=[Depends(_desktop)])
+def register_native():
+    from app.services.native_messaging import register_native_host
+    try:
+        pairing.assert_official_native_pairing_slot()
+        register_native_host()
+        cfg = pairing.enable_official_native_pairing()
+        return _config(cfg)
+    except ValueError as exc:
+        return R.error(str(exc), code=400)
+    except (RuntimeError, OSError) as exc:
+        return R.error(str(exc) or "注册浏览器免配直连失败", code=500)
+
+
+@router.post("/native-host/unregister", dependencies=[Depends(_desktop)])
+def unregister_native():
+    from app.services.native_messaging import unregister_native_host
+    try:
+        unregister_native_host()
+        return _config(pairing.read_pairing_config())
+    except OSError:
+        return R.error("取消浏览器免配直连失败", code=500)
+
+
 def _models(providers, models):
     names = {str(p["id"]): p.get("name") or str(p["id"]) for p in providers
              if p and p.get("id") and p.get("enabled") and p.get("api_key_configured")}
@@ -76,9 +105,18 @@ def status(request: Request):
     from app.routers.note import _active_lock, _active_tasks
     from app.services.model import ModelService
     from app.services.provider import ProviderService
+    from app.services.purpose_preferences import get_purpose_preferences
     rows = _models(ProviderService.get_all_providers_safe(), ModelService.get_all_models_safe())
-    first = rows[0] if rows else {}
+    preferred = (get_purpose_preferences() or {}).get("generation") or {}
+    selected = next(
+        (
+            row for row in rows
+            if row["provider_id"] == preferred.get("provider_id")
+            and row["model_name"] == preferred.get("model_name")
+        ),
+        rows[0] if rows else {},
+    )
     with _active_lock:
         count = len(_active_tasks)
-    return R.success(dict(paired=True, models=rows, default_provider_id=first.get("provider_id"),
-                          default_model_name=first.get("model_name"), active_jobs_count=count))
+    return R.success(dict(paired=True, models=rows, default_provider_id=selected.get("provider_id"),
+                          default_model_name=selected.get("model_name"), active_jobs_count=count))

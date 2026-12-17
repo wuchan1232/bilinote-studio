@@ -8,8 +8,8 @@ import threading
 SETTINGS_PATH = Path('data') / 'model_context.json'
 LOCK = threading.RLock()
 DEFAULT_USER_LIMIT = 272000
-UNKNOWN_MODEL_WINDOW = 65536
-DEFAULT_OUTPUT_RESERVE = 4096
+UNKNOWN_MODEL_WINDOW = 131072
+DEFAULT_OUTPUT_RESERVE = 8192
 MIN_INPUT_LIMIT = 4096
 MAX_MODEL_WINDOW = 4000000
 
@@ -60,7 +60,7 @@ def resolve(provider_id, model_name, user_limit=None):
     manual = profile['model_window'] is not None
     return {'provider_id': provider_id, 'model_name': model_name, **profile,
             'source': 'manual' if manual else 'unknown',
-            'source_label': '手动声明（未核实）' if manual else '容量未知（按 65,536 处理）',
+            'source_label': '手动声明（未核实）' if manual else '容量未知（按 131,072 处理）',
             'verified': False, 'effective_window': profile['model_window'] or UNKNOWN_MODEL_WINDOW,
             'input_limit': input_limit, 'compact_threshold': int(input_limit * .8)}
 

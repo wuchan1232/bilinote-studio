@@ -58,7 +58,7 @@ class TranscriberConfigManager:
         from app.edition import require_local_transcriber
         require_local_transcriber(transcriber_type)
         data = self._read()
-        if transcriber_type not in {"fast-whisper", "mlx-whisper", "groq", "bcut", "kuaishou"}:
+        if transcriber_type not in {"fast-whisper", "mlx-whisper", "groq", "bcut", "kuaishou", "deepseek"}:
             raise ValueError("未知的转写引擎")
         # Freeze the legacy shared value before either engine changes it.
         data.setdefault("mlx_whisper_model_size", self.get_config()["mlx_whisper_model_size"])

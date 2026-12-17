@@ -165,7 +165,7 @@ def _anthropic(client, model, messages, options, cancellation):
                     count = value + usage.get('cache_creation_input_tokens', 0) + usage.get('cache_read_input_tokens', 0)
             elif kind == 'content_block_start':
                 blocks[data['index']] = dict(data['content_block'])
-                if data['content_block'].get('type') == 'server_tool_use' and data['content_block'].get('name') == 'web_search':
+                if data['content_block'].get('type') == 'server_tool_use' and data['content_block'].get('name') in ('web_search', 'deepseek_web_search', 'deepseek_read_url'):
                     yield {'type': 'status', 'phase': 'searching'}
             elif kind == 'content_block_delta':
                 index, delta = data['index'], data['delta']

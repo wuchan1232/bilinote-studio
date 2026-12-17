@@ -56,7 +56,7 @@ const ProxyConfig = () => {
   const fromEnv = !enabled && !!effective
 
   return (
-    <section className="settings-card">
+    <section className="settings-card" data-setting-target="download-proxy">
       <div className="settings-row">
         <div><h2>全局代理</h2><p>作用于 AI 模型接口、转写接口和视频下载。</p></div>
         <Switch aria-label="启用全局代理" checked={enabled} onCheckedChange={value => { setEnabled(value); proxyDraft = { enabled: value, url } }} />

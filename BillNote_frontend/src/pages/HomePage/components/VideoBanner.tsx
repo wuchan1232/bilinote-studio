@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 import type { AudioMeta } from '@/store/taskStore'
 import { appendStudioToken } from '@/utils/studioAuth'
@@ -58,14 +59,31 @@ export default function VideoBanner({ audioMeta, videoUrl, modelName, styleLabel
   const timeText = formatNoteTime(createdAt)
   const uploaderText = uploader && uploader !== platform ? uploader : ''
   const metaText = [uploaderText, platform, modelName, styleLabel, timeText].filter(Boolean).join(' · ')
+  const [failedCoverUrl, setFailedCoverUrl] = useState('')
+  useEffect(() => {
+    setFailedCoverUrl('')
+  }, [coverUrl])
   // Old local notes may still carry a black first-frame cover.
-  const showCover = Boolean(coverUrl) && (audioMeta?.platform !== 'local' || audioMeta?.raw_info?.cover_strategy === 'ten-percent')
+  const showCover = Boolean(coverUrl) && failedCoverUrl !== coverUrl && (audioMeta?.platform !== 'local' || audioMeta?.raw_info?.cover_strategy === 'ten-percent')
 
   if (!metaText && !hasExternalLink && !showCover) return null
 
   return (
     <div className="video-source-row" title={title || metaText}>
-      {showCover && <img src={coverUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" className="h-5 w-8 shrink-0 rounded object-cover" />}
+      {showCover && (
+        <img
+          src={coverUrl}
+          alt=""
+          width={32}
+          height={20}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          data-restore-ignore="true"
+          onError={() => setFailedCoverUrl(coverUrl)}
+          className="h-5 w-8 shrink-0 rounded object-cover"
+        />
+      )}
       <span className="min-w-0 truncate">{metaText}</span>
       {hasExternalLink && (
         <a href={originalUrl} target="_blank" rel="noopener noreferrer" className="video-source-link">

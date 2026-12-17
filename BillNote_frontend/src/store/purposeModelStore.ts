@@ -52,6 +52,7 @@ export const usePurposeModelStore = create<PurposeModelStore>()(persist((set, ge
       set({ defaults: next, synced: true })
     } catch {
       /* Offline or preview mock falls back to local storage. */
+      set({ synced: true })
     }
   },
 }), { name: 'bilinote-purpose-models-v1', partialize: state => ({ defaults: state.defaults }) }))

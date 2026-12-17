@@ -6,6 +6,13 @@ if __name__ == "__main__" and "--mcp" in sys.argv:
         from app.mcp_server import main as mcp_main
     raise SystemExit(mcp_main())
 
+if __name__ == "__main__" and (
+    "--native-host" in sys.argv
+    or any(arg.startswith("chrome-extension://") for arg in sys.argv[1:])
+):
+    from app.native_host import main as native_host_main
+    raise SystemExit(native_host_main())
+
 import os
 from contextlib import asynccontextmanager
 
@@ -85,18 +92,17 @@ async def lifespan(app: FastAPI):
         logger.exception("[startup FAILED] 后端启动期异常，详见堆栈；容器会退出并由 restart 策略决定是否重试")
         raise
 
-    from app.services import mobile_companion, mobile_companion_server
+    from app.services import extension_pairing, native_messaging
     try:
-        if mobile_companion.read_companion_config()["enabled"]:
-            status = mobile_companion_server.sync_companion_server()
-            if not status["running"]:
-                logger.warning("移动伴侣未能启动，请检查监听设置")
+        native_messaging.write_native_runtime(get_runtime().backend_port)
+        if native_messaging.get_native_host_status().get("registered"):
+            extension_pairing.ensure_native_pairing_ready()
     except Exception:
-        logger.warning("无法启动移动伴侣；桌面服务仍可用")
+        logger.warning("初始化浏览器扩展原生直连状态失败；桌面服务仍可用")
     try:
         yield
     finally:
-        mobile_companion_server.stop_companion_server()
+        native_messaging.clear_native_runtime()
 
 app = create_app(lifespan=lifespan)
 

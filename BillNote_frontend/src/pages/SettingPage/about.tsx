@@ -15,7 +15,7 @@ import studioMark from '@/assets/studio-mark.svg?raw'
 import '@/components/startup.css'
 
 const studioMarkMarkup = studioMark.replaceAll('#fff', 'currentColor')
-const CURRENT_VERSION = String(import.meta.env.VITE_APP_VERSION || '0.10.0')
+const CURRENT_VERSION = String(import.meta.env.VITE_APP_VERSION || '1.0.0')
 
 export default function AboutPage() {
   const [checking, setChecking] = useState(false)
@@ -85,13 +85,21 @@ export default function AboutPage() {
   }
 
   return <article className="settings-page">
-    <header className="settings-page-header"><h1 className="flex items-center gap-2"><span className="studio-brand-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: studioMarkMarkup }} />关于 BiliNote Studio</h1><p>AI 多源知识学习工作台 · 当前版本 v{CURRENT_VERSION}</p></header>
+    <header className="settings-page-header">
+      <h1 className="flex items-center gap-2">
+        <span className="studio-brand-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: studioMarkMarkup }} />
+        关于 BiliNote Studio
+      </h1>
+      <p>本地优先的 AI 知识学习工作台 · v{CURRENT_VERSION}</p>
+    </header>
+
+    <h2 className="settings-section-title">版本与更新</h2>
     <section className="settings-card">
-      <div className="settings-row">
+      <div className="settings-row" data-setting-target="about-update">
         <div>
-          <h2>版本与更新</h2>
+          <h2>当前版本</h2>
           <p>
-            当前版本：v{CURRENT_VERSION}（{editionName}）
+            v{CURRENT_VERSION}（{editionName}）
             {updateInfo && !updateInfo.has_update ? ` · 已是最新版本（v${updateInfo.latest_version}）` : ''}
           </p>
         </div>
@@ -149,12 +157,86 @@ export default function AboutPage() {
           )}
         </div>
       )}
-      <div className="settings-row"><div><h2>BiliNote Studio {editionName}</h2><p>{isQuickEdition ? '笔记生成、阅读、导图与问答，使用在线音频转写。' : hasLocalWhisper ? '包含知识助手与本地、在线音频转写的完整功能。' : '笔记生成、阅读、导图、问答与知识助手，使用在线音频转写。'} AI 生成与问答需配置你自己的模型 API。</p></div></div>
-      <div className="settings-row"><div><h2>项目介绍</h2><p>BiliNote Studio 支持从视频、播客、推文、网页与本地文档提取知识，生成高信噪比结构化笔记，并通过批注、自测、复习本与问答辅助深度学习。</p></div></div>
-      <div className="settings-row"><div><h2>独立维护说明</h2><p>本项目基于 JefferyHcool / BiliNote 上游 v2.4.5 独立维护，是非官方衍生项目，不代表上游官方版本。</p></div></div>
-      <div className="settings-row"><div><h2>许可协议</h2><p>PolyForm Noncommercial 1.0.0（Copyright © 2026 wuchan1232），仅限个人与非商业用途，未经授权禁止商业化；上游原始代码保留 MIT 许可。</p></div></div>
-      <div className="settings-row"><div><h2>原项目地址</h2><p>JefferyHcool / BiliNote</p></div><a className="settings-link" href="https://github.com/JefferyHcool/BiliNote" target="_blank" rel="noopener noreferrer">打开 GitHub <ExternalLink size={14} /></a></div>
-      <div className="settings-row"><div><h2>Studio 项目地址</h2><p>BiliNote Studio 独立维护仓库</p></div><a className="settings-link" href="https://github.com/wuchan1232/bilinote-studio" target="_blank" rel="noopener noreferrer">打开 GitHub <ExternalLink size={14} /></a></div>
+      <div className="settings-row">
+        <div>
+          <h2>版本形态 · {editionName}</h2>
+          <p>
+            {isQuickEdition
+              ? '包含结构化笔记生成、精读、思维导图与阅读问答，使用在线音频转写。'
+              : hasLocalWhisper
+                ? '包含结构化精读与原位编辑、悬浮回看、FSRS v5 复习、知识助手、语音听学、浏览器扩展与本地 MCP，支持本地与在线音频转写。'
+                : '包含结构化精读与原位编辑、悬浮回看、FSRS v5 复习、知识助手、语音听学、浏览器扩展与本地 MCP，使用在线音频转写。'}
+            AI 生成、问答与联网检索需配置你自己的模型 API。
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <h2 className="settings-section-title">项目与隐私</h2>
+    <section className="settings-card">
+      <div className="settings-row">
+        <div>
+          <h2>项目介绍</h2>
+          <p>BiliNote Studio 支持从 B 站、YouTube、本地音视频、字幕、推文、网页与 PDF 提取高信噪比结构化笔记，并通过原位编辑、悬浮回看、原位自测与复习本、语音听学及多协议 AI 问答构建完整的个人深度学习闭环。</p>
+        </div>
+      </div>
+      <div className="settings-row" data-setting-target="about-privacy">
+        <div>
+          <h2>数据与隐私</h2>
+          <p>所有笔记、复习记录与设置默认保存在本机独立数据目录，Windows 下 API 密钥经系统 DPAPI 加密存储；仅在你主动生成、提问、转写或联网检索时，向你自行配置的服务商发送对应内容。</p>
+        </div>
+      </div>
+      <div className="settings-row">
+        <div>
+          <h2>独立维护说明</h2>
+          <p>本项目基于 JefferyHcool / BiliNote 上游 v2.4.5 独立演进维护，是非官方衍生项目，不代表上游官方版本。</p>
+        </div>
+      </div>
+      <div className="settings-row" data-setting-target="about-license">
+        <div>
+          <h2>许可协议</h2>
+          <p>PolyForm Noncommercial 1.0.0（Copyright © 2026 wuchan1232），仅限个人学习、研究与非商业用途，未经授权禁止商业化；上游原始代码保留 MIT 许可。</p>
+        </div>
+      </div>
+    </section>
+
+    <h2 className="settings-section-title">文档与社区</h2>
+    <section className="settings-card">
+      <div className="settings-row">
+        <div>
+          <h2>Studio 开源仓库</h2>
+          <p>wuchan1232 / bilinote-studio</p>
+        </div>
+        <a className="settings-link" href="https://github.com/wuchan1232/bilinote-studio" target="_blank" rel="noopener noreferrer">打开 GitHub <ExternalLink size={14} /></a>
+      </div>
+      <div className="settings-row">
+        <div>
+          <h2>使用指南</h2>
+          <p>首次配置、核心工作流、扩展配对与常见问题</p>
+        </div>
+        <a className="settings-link" href="https://github.com/wuchan1232/bilinote-studio/blob/main/docs/studio/USER_GUIDE.md" target="_blank" rel="noopener noreferrer">查看指南 <ExternalLink size={14} /></a>
+      </div>
+      <div className="settings-row">
+        <div>
+          <h2>更新日志</h2>
+          <p>全版本功能迭代与修复明细</p>
+        </div>
+        <a className="settings-link" href="https://github.com/wuchan1232/bilinote-studio/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">查看日志 <ExternalLink size={14} /></a>
+      </div>
+      <div className="settings-row">
+        <div>
+          <h2>问题反馈</h2>
+          <p>提交缺陷报告或功能建议（提交日志前请隐去密钥与隐私内容）</p>
+        </div>
+        <a className="settings-link" href="https://github.com/wuchan1232/bilinote-studio/issues" target="_blank" rel="noopener noreferrer">前往 Issues <ExternalLink size={14} /></a>
+      </div>
+      <div className="settings-row">
+        <div>
+          <h2>上游原项目</h2>
+          <p>JefferyHcool / BiliNote（v2.4.5）</p>
+        </div>
+        <a className="settings-link" href="https://github.com/JefferyHcool/BiliNote" target="_blank" rel="noopener noreferrer">打开 GitHub <ExternalLink size={14} /></a>
+      </div>
     </section>
   </article>
 }
