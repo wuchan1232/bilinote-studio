@@ -3,7 +3,7 @@
 - 上游： https://github.com/JefferyHcool/BiliNote
 - 上游基线：v2.4.5。
 - 本地整合基线：7deb3b0329834a4cb648a09e716ae6d2c9d43cd5，其后 Studio 改动包含在此源码快照中。
-- 保留上游 MIT License 与 Copyright (c) 2024 Jeffery Huang（完整原文见 `licenses/UPSTREAM-BiliNote-MIT-LICENSE.txt`）；BiliNote Studio 新增/修改及整体整合作品遵循根目录 `PolyForm Noncommercial License 1.0.0`（`Copyright (c) 2026 wuchan1232`）。
+- 保留上游 MIT License 与 Copyright (c) 2024 Jeffery Huang（完整原文见 `licenses/UPSTREAM-BiliNote-MIT-LICENSE.txt`）；BiliNote Studio 新增/修改及整体整合作品遵循根目录 `MIT + NO CLAUDE License (MITNC-1.0)`（`LicenseRef-MITNC-1.0`，`Copyright (c) 2026 wuchan1232`）。
 
 独立仓库使用干净初始提交，不导入维护者本地工作历史、数据或部署文件。这不会改变上游代码的来源或版权。
 
