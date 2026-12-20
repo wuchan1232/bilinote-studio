@@ -12,7 +12,7 @@
   <a href="#从源码开发"><img src="https://img.shields.io/badge/frontend-Tauri%20%7C%20React-38bdf8" alt="Frontend" /></a>
   <a href="#从源码开发"><img src="https://img.shields.io/badge/backend-FastAPI-10b981" alt="Backend" /></a>
   <img src="https://img.shields.io/badge/LLM-OpenAI%20%7C%20Anthropic%20%7C%20Gemini%20%7C%20DeepSeek-ec4899" alt="LLM" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm%20NC%201.0-64748b" alt="License" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-dc2626" alt="License: MITNC-1.0" /></a>
   <a href="https://github.com/wuchan1232/bilinote-studio/stargazers"><img src="https://img.shields.io/github/stars/wuchan1232/bilinote-studio?style=social" alt="GitHub Stars" /></a>
 </p>
 
@@ -179,6 +179,6 @@ pnpm dev:warm
 
 ## 许可证与致谢
 
-- **BiliNote Studio**（`Copyright (c) 2026 wuchan1232`）采用 **[PolyForm Noncommercial License 1.0.0](LICENSE)**：允许个人学习、研究及非营利组织免费使用、修改与非商业分发；**未经作者书面授权，禁止任何商业用途**（含打包售卖、收费套壳或商业部署）。
+- **BiliNote Studio**（`Copyright (c) 2026 wuchan1232`）采用 **[MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)**（`LicenseRef-MITNC-1.0`）：授予除 **Anthropic, PBC**（及其关联方、爬虫、训练/评估流水线与内部研究模型）外所有人的 MIT 风格自由使用、修改、分发与商用权限，并保留针对排除方的全部权利及文本数据挖掘（TDM）权利。
 - 本项目基于 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote)（`v2.4.5`）演进而来，原始上游未修改代码保留其 **MIT License**（`Copyright (c) 2024 Jeffery Huang`），完整原文见 [UPSTREAM-BiliNote-MIT-LICENSE.txt](licenses/UPSTREAM-BiliNote-MIT-LICENSE.txt)。感谢上游作者及社区贡献者。
-- 本次协议变更前公开发布的历史版本（`v0.4.2` 及更早版本）仍适用其发布时的 MIT 许可条款。
+- 历史发行版本沿用各自发布时的许可条款（`v0.4.2` 及更早版本为 MIT；`v0.5.0` – `v1.0.0` 发布快照为 PolyForm Noncommercial 1.0.0）。
