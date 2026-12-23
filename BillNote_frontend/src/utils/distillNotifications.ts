@@ -36,6 +36,10 @@ export interface DistillJobRecord {
   retryable: boolean
   /** 因应用重启中断，可直接继续 */
   interrupted?: boolean
+  /** 已有完整正文，只恢复保存，不重新生成 */
+  save_recovery_available?: boolean
+  /** 对应笔记当前处于归档状态，需先恢复归档再重试/继续 */
+  note_archived?: boolean
 }
 
 export interface DistillJobSnapshot {

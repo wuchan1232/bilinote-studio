@@ -47,11 +47,17 @@ export function mergeTaskSnapshot(local: Task | undefined, remote: Task): Task {
   if (!local || (local.formData?.request_id && remote.formData?.request_id && local.formData.request_id !== remote.formData.request_id)) return remote
   const older = local.status_updated_at && remote.status_updated_at && Date.parse(remote.status_updated_at) < Date.parse(local.status_updated_at)
   if (older || (['FAILED', 'SUCCESS'].includes(local.status) && !['FAILED', 'SUCCESS'].includes(remote.status))) {
-    return { ...remote, ...local, archived_at: remote.archived_at }
+    return {
+      ...remote,
+      ...local,
+      archived_at: remote.archived_at,
+      image_dimensions: remote.image_dimensions ?? local.image_dimensions,
+    }
   }
   const terminal = ['FAILED', 'SUCCESS'].includes(remote.status)
   return {
     ...local, ...remote,
+    image_dimensions: remote.image_dimensions ?? local.image_dimensions,
     cancelled: terminal ? Boolean(remote.cancelled ?? (local.status === remote.status ? local.cancelled : false)) : false,
     audioMeta: { ...local.audioMeta, ...remote.audioMeta, title: remote.audioMeta?.title || local.audioMeta?.title || '' },
     note_title: 'note_title' in remote ? remote.note_title : local.note_title,

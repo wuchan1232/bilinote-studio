@@ -1,11 +1,20 @@
 import request from '@/utils/request'
 import type { AnkiCard } from '@/utils/structuredExport'
 
-export interface ObsidianWriteResult {
-  status: 'created' | 'updated'
+export type ObsidianWriteResult = {
+  status: 'created' | 'updated' | 'unchanged' | 'copied'
   path: string
   relative_path: string
+  baseline_synced?: boolean
+  warning?: string
   looks_like_vault: boolean
+} | {
+  status: 'conflict'
+  conflict_reason: 'external_edit' | 'missing_baseline' | 'multiple_matches' | 'target_changed_during_confirm'
+  candidates: { path: string; sha256: string }[]
+  looks_like_vault: boolean
+  path?: never
+  relative_path?: never
 }
 
 export interface AnkiPushResult {
@@ -22,6 +31,10 @@ export const writeObsidianNote = async (payload: {
   filename: string
   content: string
   task_id: string
+  conflict_action?: 'overwrite' | 'save_copy'
+  expected_target_path?: string
+  expected_target_sha256?: string
+  attachments?: { token: string; source: string }[]
 }): Promise<ObsidianWriteResult> => {
   return await request.post('/integrations/obsidian/write', payload, { suppressToast: true })
 }

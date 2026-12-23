@@ -6,7 +6,7 @@ import { useInterfaceStore } from '@/store/interfaceStore'
 import { useLibraryStore } from '@/store/libraryStore'
 import { readingLabels } from '@/utils/readingStatus'
 import { scrollToChapter } from '@/utils/noteOutline'
-import { findReadingAnchor, parseReadingPosition, trackReadingPosition, type ReadingPosition } from '@/utils/readingPosition'
+import { findReadingAnchor, isTopReadingPosition, parseReadingPosition, trackReadingPosition, type ReadingPosition } from '@/utils/readingPosition'
 import { prepareReadingRestore } from '@/utils/prepareReadingRestore'
 import type { LearningStatus } from '@/services/noteLibrary'
 import { useReaderToolbar, useToolbarFocusGroup, useWorkspaceTopbar } from '@/layouts/WorkspaceTopbarContext'
@@ -47,7 +47,7 @@ function collectAnchorBlocks(root: HTMLElement): HTMLElement[] {
   if (structured) {
     return Array.from(
       structured.querySelectorAll<HTMLElement>(
-        '.note-sec-head, .note-p, .note-table-wrap, .flow-chain, .note-img-wrap, .quiz-anchor-slot',
+        '.note-sec-head, .note-p, .note-table-wrap, .flow-chain, .note-screenshot-figure, .quiz-anchor-slot',
       ),
     )
   }
@@ -166,7 +166,11 @@ export default function ReaderPane({ taskId, versionId, content, title, children
     setActiveHeading(current)
   }, [])
   const readingKey = useMemo(() => `bilinote-reader-v1:${taskId}:${versionId}:${fingerprint(content)}`, [taskId, versionId, content])
-  const openingPosition = useMemo(() => useInterfaceStore.getState().restoreReadingPosition ? parseReadingPosition(readJSON(readingKey)) : null, [readingKey])
+  const openingPosition = useMemo(() => {
+    if (!useInterfaceStore.getState().restoreReadingPosition) return null
+    const saved = parseReadingPosition(readJSON(readingKey))
+    return isTopReadingPosition(saved) ? null : saved
+  }, [readingKey])
   const [readyKey, setReadyKey] = useState<string | null>(null)
   const opening = Boolean(openingPosition) && readyKey !== readingKey
   const characterCount = useMemo(() => content.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\s/g, '').length, [content])
@@ -301,15 +305,35 @@ export default function ReaderPane({ taskId, versionId, content, title, children
       const w = body.clientWidth || element.clientWidth
       if (Math.abs(w - lastArticleWidthRef.current) <= 0.5) captureAnchor()
     }
+    // Fallback for external/unsized images loaded above the current reading block:
+    // keep the visible paragraph pinned instead of jumping downward.
+    const onMediaLoad = (event: Event) => {
+      const target = event.target
+      if (!(target instanceof HTMLImageElement)) return
+      if (target.dataset.sized === 'true' || target.dataset.restoreIgnore === 'true') return
+      const anchor = anchorRef.current
+      if (opening || element.scrollTop <= 4 || !anchor?.element.isConnected) return
+      const relation = target.compareDocumentPosition(anchor.element)
+      if (!(relation & Node.DOCUMENT_POSITION_FOLLOWING)) return
+      const vpTop = element.getBoundingClientRect().top
+      const delta = (anchor.element.getBoundingClientRect().top - vpTop) - anchor.offset
+      if (Math.abs(delta) > 0.5) {
+        const max = Math.max(0, element.scrollHeight - element.clientHeight)
+        element.scrollTop = Math.max(0, Math.min(max, element.scrollTop + delta))
+      }
+    }
+    if (!opening && element.scrollTop > 4) captureAnchor()
+    element.addEventListener('load', onMediaLoad, true)
     window.addEventListener('pointerdown', snapshotBeforeAction, true)
     window.addEventListener('keydown', snapshotBeforeAction, true)
     return () => {
       observer.disconnect()
       window.clearTimeout(anchorTimerRef.current)
+      element.removeEventListener('load', onMediaLoad, true)
       window.removeEventListener('pointerdown', snapshotBeforeAction, true)
       window.removeEventListener('keydown', snapshotBeforeAction, true)
     }
-  }, [readingKey, opening, captureAnchor])
+  }, [readingKey, opening, headings.length, captureAnchor])
 
   useEffect(() => {
     if (!outlineOpen || !outlineOverlay) return
@@ -366,6 +390,12 @@ export default function ReaderPane({ taskId, versionId, content, title, children
       element,
     })))
   }, [readingKey])
+
+  useLayoutEffect(() => {
+    // When heading discovery expands the left rail from 0px to 50px before first paint,
+    // re-apply the saved anchor at the final article width so later image loads cannot shift scrollTop.
+    if (headings.length > 0) positionTracker.current?.refresh()
+  }, [readingKey, headings.length])
 
   useLayoutEffect(() => {
     const element = viewport.current

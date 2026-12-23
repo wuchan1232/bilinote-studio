@@ -43,6 +43,8 @@ class EnqueueBatchRequest(BaseModel):
     screenshot: bool = False
     link: bool = True
     video_understanding: bool = False
+    smart_visual_keyframes: bool = False
+    bilibili_errata: bool = False
     video_interval: int = 0
     grid_size: Optional[list[int]] = Field(default_factory=list)
     frame_mode: Literal["dynamic", "fixed"] = "dynamic"
@@ -127,11 +129,13 @@ def enqueue_batch_endpoint(data: EnqueueBatchRequest):
             screenshot=data.screenshot,
             link=data.link,
             video_understanding=data.video_understanding,
+            smart_visual_keyframes=data.smart_visual_keyframes,
+            bilibili_errata=data.bilibili_errata,
             video_interval=data.video_interval,
             grid_size=data.grid_size,
             frame_mode=data.frame_mode,
             output_language=data.output_language,
-            generation_options=data.generation_options,
+            generation_options=data.generation_options or GenerationOptions(),
             create_folder=data.create_folder,
             folder_name=data.folder_name,
             folder_id=data.folder_id,

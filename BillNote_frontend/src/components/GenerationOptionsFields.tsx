@@ -1,5 +1,5 @@
 import type { GenerationOptions, GenerationPrice } from '@/services/generationRuns'
-import { normalizeGenerationOptions } from '@/utils/generationOptions'
+import { CHUNK_PRESETS, chunkPresetOf, normalizeGenerationOptions } from '@/utils/generationOptions'
 import ChoiceSelect from '@/components/ChoiceSelect'
 import './generation-details.css'
 
@@ -7,7 +7,7 @@ export default function GenerationOptionsFields({ value, onChange, disabled = fa
   value: GenerationOptions; onChange: (value: GenerationOptions) => void; disabled?: boolean; sourceLocked?: boolean; compactMode?: boolean
 }) {
   const update = (patch: Partial<GenerationOptions>) => onChange({ ...value, ...patch })
-  const numberField = (key: 'temperature' | 'max_output_tokens' | 'chunk_seconds' | 'chunk_text_chars' | 'max_requests' | 'retry_attempts', label: string, min: number, max: number, nullable = false, step = 1) => <label key={key}>{label}<input aria-label={label} type="number" min={min} max={max} step={step} value={value[key] ?? ''} placeholder={nullable ? '自动' : undefined} disabled={disabled || (sourceLocked && ['chunk_seconds', 'chunk_text_chars'].includes(key))} onChange={event => onChange({ ...value, [key]: event.target.value === '' && nullable ? null : Number(event.target.value) })} onBlur={() => update({ [key]: normalizeGenerationOptions(value)[key] })} /></label>
+  const numberField = (key: 'temperature' | 'max_output_tokens' | 'chunk_seconds' | 'chunk_text_chars' | 'max_requests' | 'retry_attempts' | 'service_unavailable_retry_attempts', label: string, min: number, max: number, nullable = false, step = 1) => <label key={key}>{label}<input aria-label={label} type="number" min={min} max={max} step={step} value={value[key] ?? ''} placeholder={nullable ? '自动' : undefined} disabled={disabled || (sourceLocked && ['chunk_seconds', 'chunk_text_chars'].includes(key))} onChange={event => onChange({ ...value, [key]: event.target.value === '' && nullable ? null : Number(event.target.value) })} onBlur={() => update({ [key]: normalizeGenerationOptions(value)[key] })} /></label>
   const price = value.price
   const updatePrice = (patch: Partial<GenerationPrice>) => update({ price: { ...price!, ...patch } })
   const reasoningField = (
@@ -22,14 +22,35 @@ export default function GenerationOptionsFields({ value, onChange, disabled = fa
       />
     </label>
   )
+  const chunkPreset = chunkPresetOf(value)
+  const chunkPresetField = (
+    <label>
+      分段策略
+      <ChoiceSelect
+        label="生成分段策略"
+        disabled={disabled || sourceLocked}
+        value={chunkPreset}
+        onChange={preset => {
+          if (preset === 'long' || preset === 'conservative') update({ ...CHUNK_PRESETS[preset] })
+        }}
+        options={[
+          { value: 'long', label: '长上下文（30 分钟 / 3 万字）' },
+          { value: 'conservative', label: '保守分段（10 分钟 / 8 千字）' },
+          ...(chunkPreset === 'custom' ? [{ value: 'custom', label: '自定义', disabled: true }] : []),
+        ]}
+      />
+    </label>
+  )
   const engineeringFields = (
     <>
       {numberField('temperature', '温度', 0, 2, true, 0.1)}
       {numberField('max_output_tokens', '每次最大输出 Token', 256, 65536, true)}
-      {numberField('chunk_seconds', '分段时长（秒）', 60, 1800)}
-      {numberField('chunk_text_chars', '分段文本上限（字）', 1000, 24000)}
+      {numberField('chunk_seconds', '分段时长（秒）', 60, 3600)}
+      {numberField('chunk_text_chars', '分段文本上限（字）', 1000, 60000)}
       {numberField('max_requests', 'HTTP 尝试总上限（含重试）', 1, 200)}
       {numberField('retry_attempts', '每请求最多尝试次数', 1, 3)}
+      {!sourceLocked && numberField('service_unavailable_retry_attempts', '笔记遇到 HTTP 503 的最多尝试次数（含首次）', 1, 3)}
+      {!sourceLocked && <small>重试会占用 HTTP 请求预算，也可能产生额外费用。</small>}
     </>
   )
   const priceSection = (
@@ -52,7 +73,18 @@ export default function GenerationOptionsFields({ value, onChange, disabled = fa
   if (compactMode) {
     return (
       <div className="generation-settings-fields generation-settings-fields--compact">
-        <div className="generation-settings-grid generation-settings-grid--single">{reasoningField}</div>
+        <div className="generation-settings-grid generation-settings-grid--compact">
+          {reasoningField}
+          {chunkPresetField}
+          {!sourceLocked && <label>
+            503 繁忙重试
+            <ChoiceSelect label="HTTP 503 最多尝试次数（含首次）" disabled={disabled}
+              value={String(value.service_unavailable_retry_attempts ?? value.retry_attempts ?? 3)}
+              onChange={attempts => update({ service_unavailable_retry_attempts: Number(attempts) })}
+              options={[3, 2, 1].map(n => ({ value: String(n), label: n + ' 次（含首次）' }))} />
+          </label>}
+        </div>
+        {!sourceLocked && <small className="generation-details-muted">重试占用 HTTP 请求预算，可能额外计费。</small>}
       </div>
     )
   }

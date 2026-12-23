@@ -17,7 +17,7 @@
 .legacy-md-edit-list { display:flex; flex-direction:column; gap:10px; }
 .reading-selection > .markdown-body:has(.legacy-md-edit-list) { padding-left:30px; }
 .legacy-md-lane { position:relative; width:fit-content; max-width:100%; cursor:pointer; }
-.legacy-md-lane:has(table, pre) { width:100%; }
+.legacy-md-lane:has(table, pre, .note-image-thumbnail[data-sized="true"]) { width:100%; }
 .legacy-md-lane::after { content:''; position:absolute; inset:-3px -6px; border-radius:9px; border:1px solid transparent; pointer-events:none; transition:background-color 150ms var(--ease-apple), border-color 150ms var(--ease-apple); }
 .legacy-md-lane:hover::after { border-color:color-mix(in srgb, var(--reading-accent, var(--primary)) 34%, transparent); background:color-mix(in srgb, var(--reading-accent, var(--primary)) 6%, transparent); }
 .legacy-md-lane > :first-child { margin-top:0 !important; }

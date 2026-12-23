@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { RegenerateConfirmDialog } from '@/components/RegenerateConfirmDialog'
 import { exportNoteDiagnostics, getNoteDiagnostics, retryNoteSave, type NoteDiagnostics } from '@/services/noteDiagnostics'
 import { useTaskStore } from '@/store/taskStore'
+import { useDistillQueueStore } from '@/store/distillQueueStore'
 
 const errorText = (error: unknown) => {
   const item = error as { msg?: string; message?: string }
@@ -120,6 +121,7 @@ function NoteDiagnosticsContent({ taskId }: { taskId: string }) {
         setMessage('诊断包已下载')
       } else {
         await retryNoteSave(taskId, control?.signal)
+        void useDistillQueueStore.getState().refresh()
         if (!valid()) return
         await useTaskStore.getState().loadTask(taskId)
         if (!valid()) return

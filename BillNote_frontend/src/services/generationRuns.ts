@@ -9,6 +9,7 @@ export interface GenerationOptions {
   reasoning_effort: 'auto' | 'none' | 'low' | 'medium' | 'high' | 'max'
   temperature: number | null; max_output_tokens: number | null
   chunk_seconds: number; chunk_text_chars: number; max_requests: number; retry_attempts: number
+  service_unavailable_retry_attempts?: number | null
   price?: GenerationPrice
 }
 export interface GenerationUsage {

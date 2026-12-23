@@ -47,7 +47,7 @@ import { useCreateNoteDraftStore } from '@/store/createNoteDraftStore'
 import { modelDisplayName } from '@/utils/modelDisplay'
 import { normalizeNoteStyle, normalizeNoteFormats } from '@/utils/noteGeneration'
 import GenerationOptionsFields from '@/components/GenerationOptionsFields'
-import { normalizeGenerationOptions, readGenerationDefaults, saveGenerationDefaults } from '@/utils/generationOptions'
+import { chunkPresetOf, normalizeGenerationOptions, readGenerationDefaults, saveGenerationDefaults } from '@/utils/generationOptions'
 import type { GenerationOptions } from '@/services/generationRuns'
 import { useDistillQueueStore } from '@/store/distillQueueStore'
 import { useInterfaceStore } from '@/store/interfaceStore'
@@ -64,20 +64,31 @@ import {
 import './generation.css'
 
 const platformLabels = PLATFORM_LABELS
+const isValidFixedInterval = (raw: unknown): boolean => {
+  if (raw === '' || raw === null || raw === undefined) return false
+  const num = Number(raw)
+  return Number.isFinite(num) && num >= 1 && num <= 30
+}
+
 const schema = z.object({
   video_url: z.string().default(''), platform: z.string(), model_name: z.string().min(1, '请选择生成模型'),
   style: z.enum(['tutorial', 'knowledge']), quality: z.enum(['fast', 'medium', 'slow']),
   format: z.array(z.string()).default(['link', 'screenshot']), extras: z.string().default(''),
   video_understanding: z.boolean().default(false), frame_mode: z.enum(['dynamic', 'fixed']).default('dynamic'),
   smart_visual_keyframes: z.boolean().default(false), bilibili_errata: z.boolean().default(false),
-  video_interval: z.coerce.number().min(1).max(30).default(6),
+  video_interval: z.union([z.number(), z.string()]).default(6),
   grid_size: z.tuple([z.coerce.number().min(1).max(10), z.coerce.number().min(1).max(10)]).default([2, 2]),
 }).superRefine((data, ctx) => {
-  if (!data.video_url.trim()) { ctx.addIssue({ code: 'custom', path: ['video_url'], message: data.platform === 'local' ? '请选择视频文件或填写本地路径' : '请先粘贴视频链接' }); return }
-  if (data.platform !== 'local') {
+  if (!data.video_url.trim()) {
+    ctx.addIssue({ code: 'custom', path: ['video_url'], message: data.platform === 'local' ? '请选择视频文件或填写本地路径' : '请先粘贴视频链接' })
+  } else if (data.platform !== 'local') {
     const normalized = normalizeSubmissionSource(data.video_url, data.platform)
     try { const url = new URL(normalized.url); if (!['https:', 'http:'].includes(url.protocol) || !url.hostname.includes('.')) throw new Error() }
     catch { ctx.addIssue({ code: 'custom', path: ['video_url'], message: '请输入有效的视频链接' }) }
+  }
+  const frameEnabled = data.video_understanding || data.format.includes('screenshot')
+  if (frameEnabled && data.frame_mode === 'fixed' && !isValidFixedInterval(data.video_interval)) {
+    ctx.addIssue({ code: 'custom', path: ['video_interval'], message: '固定取帧间隔需在 1 到 30 秒之间' })
   }
 })
 export type NoteFormValues = z.output<typeof schema>
@@ -142,6 +153,16 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
   const alive = useRef(true)
   const uploadController = useRef<AbortController | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+  const intervalInputRef = useRef<HTMLInputElement>(null)
+  const linkDraftRef = useRef<{ video_url: string; platform: string } | null>(initialDraft?.linkDraft || null)
+  const localDraftRef = useRef<{ video_url: string; fileName: string; uploadProgress: number | null } | null>(initialDraft?.localDraft || null)
+  const collectionSourceUrlRef = useRef('')
+  const invalidateCollectionResolution = useCallback(() => {
+    collectionResolveSeq.current += 1
+    collectionSourceUrlRef.current = ''
+    setResolvingCollection(false)
+    setCollectionResolution(null)
+  }, [])
   const form = useForm<FormInput, unknown, NoteFormValues>({ resolver: zodResolver(schema), defaultValues: {
     video_url: '', platform: 'auto', model_name: generationModel?.model_name || '', style: 'knowledge', quality: 'medium',
     format: ['link', 'screenshot'], extras: '', video_understanding: false, frame_mode: 'dynamic', video_interval: 6, grid_size: [2, 2],
@@ -160,6 +181,12 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
     if (!showErrata && form.getValues('bilibili_errata')) form.setValue('bilibili_errata', false)
   }, [showErrata, form])
   const frameMode = useWatch({ control: form.control, name: 'frame_mode' })
+  useEffect(() => {
+    const frameEnabled = Boolean(vision || format?.includes('screenshot'))
+    if (!frameEnabled || frameMode !== 'fixed') {
+      form.clearErrors('video_interval')
+    }
+  }, [vision, format, frameMode, form])
   const modelName = useWatch({ control: form.control, name: 'model_name' })
   const quality = useWatch({ control: form.control, name: 'quality' })
   const editing = Boolean(currentTask)
@@ -258,8 +285,17 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
       if (selectedBefore && selectedBefore !== payload.task_id) {
         store.setCurrentTask(selectedBefore)
       }
+      const submittedLocal = payload.platform === 'local'
+      if (submittedLocal) {
+        localDraftRef.current = null
+        setFileName('')
+        setUploadProgress(null)
+      } else {
+        linkDraftRef.current = null
+        invalidateCollectionResolution()
+      }
       if (alive.current) form.reset({ ...form.getValues(), video_url: '', smart_visual_keyframes: false, bilibili_errata: false })
-      useCreateNoteDraftStore.getState().clearSource()
+      useCreateNoteDraftStore.getState().clearSource(submittedLocal ? 'local' : 'link')
       void useDistillQueueStore.getState().refresh()
       toast.success('已加入蒸馏队列，可继续添加下一条')
       setPending(null); setNotice('')
@@ -282,6 +318,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
     if (submitGuard.current || locked) return
     if (!modelList.some(model => model.model_name === values.model_name && model.provider_id === providerId)) { setNotice('当前模型不可用，请重新选择或刷新模型列表'); return }
     submitGuard.current = true
+    invalidateCollectionResolution()
     setSubmitting(true); setNotice(''); setSubmittedAt(Date.now()); setNow(Date.now())
     const outputLanguage = useInterfaceStore.getState().outputLanguage || 'zh-CN'
     const normalizedSource = normalizeSubmissionSource(values.video_url, values.platform)
@@ -291,7 +328,12 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
     if (values.platform !== 'local' && normalizedSource.url && normalizedSource.url !== values.video_url) {
       form.setValue('video_url', normalizedSource.url)
     }
+    const frameEnabled = Boolean(values.video_understanding || values.format.includes('screenshot'))
+    const safeVideoInterval = frameEnabled && values.frame_mode === 'fixed' && isValidFixedInterval(values.video_interval)
+      ? Number(values.video_interval)
+      : 6
     const payload: GenerateNotePayload = { ...values, platform: normalizedSource.platform, video_url: normalizedSource.url,
+      video_interval: safeVideoInterval,
       bilibili_errata: normalizedSource.platform === 'bilibili' && values.bilibili_errata,
       format: normalizeNoteFormats(values.format), link: true, screenshot: values.format.includes('screenshot'), provider_id: providerId,
       task_id: currentTask?.id || crypto.randomUUID(), request_id: crypto.randomUUID(), output_language: outputLanguage, generation_options: normalizeGenerationOptions(generationOptions) }
@@ -327,23 +369,70 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
     } finally { submitGuard.current = false; if (alive.current || creating) setSubmitting(false) }
   }
   const invalid = (errors: FieldErrors<FormInput>) => {
-    setNotice(Object.values(errors).find(value => value?.message)?.message?.toString() || '请检查输入内容')
+    if (errors.video_interval) {
+      setAdvancedOpen(true)
+      window.setTimeout(() => intervalInputRef.current?.focus(), 60)
+    }
+    const inlineFields = new Set(['video_url', 'model_name', 'style', 'video_interval'])
+    const fallbackEntry = Object.entries(errors).find(
+      ([key, value]) => !inlineFields.has(key) && Boolean(value?.message),
+    )
+    setNotice(fallbackEntry?.[1]?.message?.toString() || '')
   }
-  const switchSource = (local: boolean) => { if (!editing && !locked) { setPathRequested(false); setCollectionResolution(null); form.setValue('platform', local ? 'local' : 'auto'); form.setValue('video_url', ''); setFileName(''); setNotice('') } }
-  const pickModel = (value: string) => { const [provider, model] = JSON.parse(value); setProviderId(provider); form.setValue('model_name', model, { shouldDirty: true, shouldValidate: true }) }
+  const switchSource = (local: boolean) => {
+    if (editing || locked || local === isLocal) return
+    const currentUrl = form.getValues('video_url') || ''
+    const currentPlatform = form.getValues('platform') || 'auto'
+    setPathRequested(false)
+    setExtractHint('')
+    setNotice('')
+    form.clearErrors('video_url')
+    if (local) {
+      linkDraftRef.current = {
+        video_url: currentUrl,
+        platform: currentPlatform === 'local' ? 'auto' : currentPlatform,
+      }
+      invalidateCollectionResolution()
+      const savedLocal = localDraftRef.current
+      if (creating) updateDraft({ linkDraft: linkDraftRef.current })
+      form.setValue('platform', 'local')
+      form.setValue('video_url', savedLocal?.video_url || '')
+      setFileName(savedLocal?.fileName || '')
+      setUploadProgress(savedLocal?.uploadProgress ?? null)
+    } else {
+      localDraftRef.current = {
+        video_url: currentUrl,
+        fileName,
+        uploadProgress: uploadProgress === 100 ? 100 : null,
+      }
+      const savedLink = linkDraftRef.current
+      if (creating) updateDraft({ localDraft: localDraftRef.current })
+      form.setValue('platform', savedLink?.platform && savedLink.platform !== 'local' ? savedLink.platform : 'auto')
+      form.setValue('video_url', savedLink?.video_url || '')
+      setFileName('')
+      setUploadProgress(null)
+    }
+  }
+  const pickModel = (value: string) => { const [provider, model] = JSON.parse(value); setProviderId(provider); form.setValue('model_name', model, { shouldDirty: true, shouldValidate: true }); setNotice('') }
 
   const triggerResolveCollection = useCallback(async (rawUrl: string, { silentSingle = false }: { silentSingle?: boolean } = {}) => {
     const cleaned = extractShareInput(rawUrl).url.trim()
     if (!cleaned || editing) return
+    const expectedNormalized = normalizeSubmissionSource(cleaned, 'auto').url
     const seq = ++collectionResolveSeq.current
     setResolvingCollection(true)
     setNotice('')
     try {
       const result = await resolveCollection(cleaned)
       if (!alive.current || collectionResolveSeq.current !== seq) return
+      const currentPlatform = form.getValues('platform') || 'auto'
+      const currentNormalized = normalizeSubmissionSource(form.getValues('video_url') || '', currentPlatform).url
+      if (currentPlatform === 'local' || !currentNormalized || currentNormalized !== expectedNormalized) return
       if (result.is_collection && result.items.length > 1) {
+        collectionSourceUrlRef.current = expectedNormalized
         setCollectionResolution(result)
       } else {
+        collectionSourceUrlRef.current = ''
         setCollectionResolution(null)
         if (!silentSingle) {
           toast('该链接为单个视频，可直接点击「开始生成」')
@@ -360,7 +449,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
         setResolvingCollection(false)
       }
     }
-  }, [editing, setNotice])
+  }, [editing, form, setNotice])
 
   const handleBatchSubmit = async ({
     selectedItems,
@@ -375,10 +464,33 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
   }) => {
     if (batchSubmitting || locked || !selectedItems.length) return
     const values = form.getValues()
+    if (values.platform === 'local' || !collectionResolution) {
+      invalidateCollectionResolution()
+      setNotice('当前来源已变更，请重新解析合集后再加入队列')
+      return
+    }
+    const currentNormalized = normalizeSubmissionSource(values.video_url || '', values.platform || 'auto').url
+    const expectedResolved = collectionSourceUrlRef.current || normalizeSubmissionSource(collectionResolution.source_url || '', 'auto').url
+    if (!currentNormalized || !expectedResolved || currentNormalized !== expectedResolved) {
+      invalidateCollectionResolution()
+      setNotice('当前链接已变更，请重新解析合集后再加入队列')
+      return
+    }
     if (!modelList.some(model => model.model_name === values.model_name && model.provider_id === providerId)) {
       setNotice('当前模型不可用，请先在下方选择可用模型')
       return
     }
+    const frameEnabled = Boolean(values.video_understanding || values.format?.includes('screenshot'))
+    if (frameEnabled && values.frame_mode === 'fixed' && !isValidFixedInterval(values.video_interval)) {
+      form.setError('video_interval', { type: 'manual', message: '固定取帧间隔需在 1 到 30 秒之间' })
+      setAdvancedOpen(true)
+      window.setTimeout(() => intervalInputRef.current?.focus(), 60)
+      return
+    }
+    const safeVideoInterval = frameEnabled && values.frame_mode === 'fixed' ? Number(values.video_interval) : 6
+    const hasBilibiliItem = selectedItems.some(
+      item => (item.platform || normalizeSubmissionSource(item.url, 'auto').platform) === 'bilibili',
+    )
     setBatchSubmitting(true)
     setNotice('')
     try {
@@ -397,7 +509,9 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
         screenshot: values.format?.includes('screenshot') || false,
         link: true,
         video_understanding: Boolean(values.video_understanding),
-        video_interval: Number(values.video_interval) || 6,
+        smart_visual_keyframes: Boolean(values.smart_visual_keyframes),
+        bilibili_errata: Boolean(values.bilibili_errata) && (showErrata || hasBilibiliItem),
+        video_interval: safeVideoInterval,
         grid_size: Array.isArray(values.grid_size) ? values.grid_size.map(Number) : [2, 2],
         frame_mode: values.frame_mode || 'dynamic',
         output_language: useInterfaceStore.getState().outputLanguage || 'zh-CN',
@@ -411,13 +525,14 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
       if (result.folder) {
         void useFolderStore.getState().loadFolders().catch(() => undefined)
       }
+      linkDraftRef.current = null
       if (alive.current) {
-        setCollectionResolution(null)
+        invalidateCollectionResolution()
         form.reset({ ...form.getValues(), video_url: '', smart_visual_keyframes: false, bilibili_errata: false })
         setExtractHint('')
       }
       if (creating) {
-        useCreateNoteDraftStore.getState().clearSource()
+        useCreateNoteDraftStore.getState().clearSource('link')
       }
       const folderTip = result.folder ? `，已归入「${result.folder.name}」` : ''
       const overviewTip = result.overview?.pending ? '，全部完成后会生成课程总览' : ''
@@ -434,7 +549,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
   const applyExtractedUrl = (raw: string, onChange: (value: string) => void, { autoResolve = true }: { autoResolve?: boolean } = {}) => {
     const { url, platform: detected, extracted } = extractShareInput(raw)
     if (url !== raw) onChange(url)
-    setCollectionResolution(null)
+    invalidateCollectionResolution()
     if (detected) form.setValue('platform', detected)
     if (extracted) {
       setExtractHint(detected ? `已提取${platformLabels[detected] || ''}链接并自动识别平台` : '已从分享文本中提取纯净链接')
@@ -453,7 +568,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
       setExtractHint('')
       return
     }
-    setCollectionResolution(null)
+    invalidateCollectionResolution()
     setExtractHint('')
     const detected = extractShareInput(raw).platform
     if (detected) form.setValue('platform', detected)
@@ -511,10 +626,12 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
     max: '思考最高',
   }
   const smartKeyframes = useWatch({ control: form.control, name: 'smart_visual_keyframes' })
+  const chunkPreset = chunkPresetOf(generationOptions)
   const advancedSummary = [
     !isLocal ? `${qualityOptions[qualityIndex]?.label || '标准'}画质` : null,
     frameMode === 'fixed' ? '固定间隔取帧' : (smartKeyframes ? '动态 · 关键帧精选' : '动态取帧'),
     reasoningLabels[generationOptions.reasoning_effort] || '思考自动',
+    chunkPreset === 'conservative' ? '保守分段' : (chunkPreset === 'custom' ? '自定义分段' : null),
   ].filter(Boolean).join(' · ')
   const currentModelMeta = modelList.find(model => model.provider_id === providerId && model.model_name === modelName)
   const currentModelLabel = modelName
@@ -527,7 +644,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
 
   return (
     <Form {...form}>
-      <form className={`generation-form composer-form ${editing ? 'composer-form--editing' : ''}`} onSubmit={form.handleSubmit(onSubmit, invalid)}>
+      <form className={`generation-form composer-form ${editing ? 'composer-form--editing' : ''}`} noValidate onSubmit={form.handleSubmit(onSubmit, invalid)}>
         <div className="composer-card">
           {editing ? (
             <div className="composer-editing-source">
@@ -578,7 +695,16 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                       name="platform"
                       render={({ field }) => (
                         <FormItem>
-                          <Select value={field.value} onValueChange={field.onChange} disabled={locked}>
+                          <Select
+                            value={field.value}
+                            onValueChange={next => {
+                              field.onChange(next)
+                              if (platforms.find(item => item.value === next)?.supportsCollection === false) {
+                                invalidateCollectionResolution()
+                              }
+                            }}
+                            disabled={locked}
+                          >
                             <SelectTrigger aria-label="来源平台" className="composer-mini-select rounded-full">
                               <SelectValue>
                                 {field.value === 'auto' ? '自动识别' : (platformLabels[field.value] || '自动识别')}
@@ -626,7 +752,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                                placeholder="粘贴视频、X、小宇宙播客或网页文章链接，自动识别来源…"
                                onChange={event => handleUrlInput(event.target.value, field.onChange)}
                                onPaste={event => handleUrlPaste(event, field.onChange)}
-                               onBlur={() => handleUrlBlur(field.value || '', field.onChange, field.onBlur)}
+                               onBlur={event => handleUrlBlur(event.currentTarget.value || '', field.onChange, field.onBlur)}
                                onKeyDown={event => {
                                  if (shouldBlockUrlEnterKey({
                                    key: event.key,
@@ -661,7 +787,16 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                                  className="composer-url-clear"
                                  aria-label="清空链接"
                                  title="清空链接"
-                                 onClick={() => { field.onChange(''); form.setValue('platform', 'auto'); setExtractHint(''); setCollectionResolution(null) }}
+                                 onClick={() => {
+                                   field.onChange('')
+                                   form.setValue('platform', 'auto')
+                                   form.clearErrors('video_url')
+                                   linkDraftRef.current = null
+                                   if (creating) updateDraft({ linkDraft: null })
+                                   setExtractHint('')
+                                   setNotice('')
+                                   invalidateCollectionResolution()
+                                 }}
                                >
                                  <X size={13} strokeWidth={1.75} aria-hidden="true" />
                                </button>
@@ -678,11 +813,12 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                 {!isLocal && collectionResolution && (
                   <Suspense fallback={null}>
                     <CollectionImportPanel
+                      key={collectionResolution.source_url}
                       resolution={collectionResolution}
                       modelLabel={currentModelLabel}
                       submitting={batchSubmitting}
                       disabled={locked}
-                      onDismiss={() => setCollectionResolution(null)}
+                      onDismiss={invalidateCollectionResolution}
                       onSubmitBatch={handleBatchSubmit}
                     />
                   </Suspense>
@@ -738,6 +874,11 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                         <span>{isDocumentSource ? '已识别本地文档，将跳过转写直接生成' : '已识别字幕文件，将跳过转写直接生成'}</span>
                       </p>
                     )}
+                    {!pathOpen && form.formState.errors.video_url?.message && (
+                      <p data-slot="form-message" className="text-destructive text-sm">
+                        {String(form.formState.errors.video_url.message)}
+                      </p>
+                    )}
                     <div className={`composer-collapse ${pathOpen ? 'is-open' : ''}`} aria-hidden={!pathOpen} inert={!pathOpen}>
                       <div className="composer-collapse-inner">
                         <FormField
@@ -759,7 +900,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                                   onChange={event => handleUrlInput(event.target.value, field.onChange)}
                                 />
                               </FormControl>
-                              <FormMessage />
+                              {pathOpen && <FormMessage />}
                             </FormItem>
                           )}
                         />
@@ -1091,7 +1232,10 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                                     disabled={disabledFrame}
                                     tabIndex={advancedOpen ? 0 : -1}
                                     className={`codex-segmented-tab ${active ? 'is-active' : ''}`}
-                                    onClick={() => field.onChange(opt.value)}
+                                    onClick={() => {
+                                      field.onChange(opt.value)
+                                      if (opt.value !== 'fixed') form.clearErrors('video_interval')
+                                    }}
                                   >
                                     <span>{opt.label}</span>
                                   </button>
@@ -1134,6 +1278,10 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                                       <div className="composer-interval-control">
                                         <Input
                                           {...intervalField}
+                                          ref={el => {
+                                            intervalField.ref(el)
+                                            intervalInputRef.current = el
+                                          }}
                                           type="number"
                                           min={1}
                                           max={30}
@@ -1148,6 +1296,11 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                                 />
                               </div>
                             </div>
+                            {showFixedInterval && !disabledFrame && form.formState.errors.video_interval?.message && (
+                              <p data-slot="form-message" className="composer-interval-error text-destructive text-sm" role="alert">
+                                {String(form.formState.errors.video_interval.message)}
+                              </p>
+                            )}
                           </FormItem>
                         )
                       }}

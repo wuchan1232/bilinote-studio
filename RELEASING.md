@@ -1,6 +1,8 @@
 # Studio 源码同步与发行流程
 
-2026-12-13：[`v0.7.0` 已作为正式版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.7.0)（中断任务恢复、Groq 免费版限流排队、Whisper VAD/语言/提示词选项、细粒度进度、笔记自动命名与改名、今日复习提醒、Obsidian/Anki 同步、混合检索、合集课程总览、运行状态页一键安装 FFmpeg、自动构建工作流及产物抽检/匿名下载核验），详见 [0.7.0 发布说明](docs/releases/0.7.0.md) 与 [0.7.0 验收记录](docs/releases/0.7.0-validation.md)。
+2026-12-22：[`v1.0.1` 已作为正式稳定维护版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.1)（Obsidian 同步防误覆写与 OS 内核写锁、离线图文导出加固、笔记生成 HTTP 503 退避重试与 240s 默认超时、保存异常恢复与队列确认弹窗修复、本地原片重关联及转写前置校验），详见 [1.0.1 发布说明](docs/releases/1.0.1.md)。
+
+历史记录（2026-12-13）：[`v0.7.0` 已作为正式版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.7.0)（中断任务恢复、Groq 免费版限流排队、Whisper VAD/语言/提示词选项、细粒度进度、笔记自动命名与改名、今日复习提醒、Obsidian/Anki 同步、混合检索、合集课程总览、运行状态页一键安装 FFmpeg、自动构建工作流及产物抽检/匿名下载核验），详见 [0.7.0 发布说明](docs/releases/0.7.0.md) 与 [0.7.0 验收记录](docs/releases/0.7.0-validation.md)。
 
 历史记录（2026-12-08）：[`v0.6.2` 已作为正式版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.6.2)（DPAPI 跨机密钥恢复闭环与防静默清空、`/library/search` 三档排序与双入口统一导航、两阶段前端工程化性能优化与大库/字幕虚拟列表、5 项界面交互稳定性精修、公开 Windows x64 安装包与本机正式版无损实装），详见 [0.6.2 发布说明](docs/releases/0.6.2.md) 与 [0.6.2 验收记录](docs/releases/0.6.2-validation.md)。
 
@@ -36,7 +38,7 @@
 
 ## 版本、身份与构建
 
-以下应用入口统一对齐到当前发布版本（当前为 `0.7.0`），只更新应用自身版本，不能全局替换第三方版本：
+以下应用入口统一对齐到当前发布版本（当前为 `1.0.1`），只更新应用自身版本，不能全局替换第三方版本：
 
 - `BillNote_frontend/package.json`（前端主锁文件为 `pnpm-lock.yaml`，同步保留 `package-lock.json` 根包版本对齐）。
 - `BillNote_frontend/src-tauri/Cargo.toml` 和 `Cargo.lock` 的 `app` 包。

@@ -7,6 +7,32 @@ import {
   type StructuredNoteDocument,
 } from '../types/structuredNote.ts'
 
+import { encodeRelativeMediaPath, inlineImage, isWindowsReservedName, prepareExportMedia, type AssetInventory, type ExportMedia } from './exportMedia.ts'
+
+export interface ExportRenderOptions {
+  media?: ExportMedia
+  /** For sync only. ZIP instead uses local relative links. */
+  obsidianAttachments?: ReadonlyMap<string,string>
+  meta?: ExportNoteMetadata
+}
+
+type Shot = { timestamp: number; label?: string; caption?: string; image_url: string }
+
+function shotTitle(block: Shot): string {
+  return [block.label || formatSeconds(block.timestamp), block.caption].filter(Boolean).join(' · ').replace(/\s+/g, ' ').trim()
+}
+
+function markdownShot(block: Shot, options: ExportRenderOptions, sync = false): string {
+  const rawTitle = shotTitle(block)
+  const alt = rawTitle.replace(/[[\]\r\n]/g, ' ').trim()
+  const asset = options.media?.assets.get(block.image_url)
+  const token = sync && options.obsidianAttachments?.get(block.image_url)
+  const href = token && /^bilinote-asset:(0|[1-9]\d*)$/.test(token) ? token : asset && encodeRelativeMediaPath(asset.path)
+  if (!href) return `> 【截图缺失】${rawTitle}`
+  const captionLine = block.caption ? `\n*${block.caption.replace(/\s+/g, ' ').trim()}*` : ''
+  return `![${alt}](${href})${captionLine}`
+}
+
 export interface ExportNoteMetadata {
   title?: string
   sourceUrl?: string
@@ -102,7 +128,7 @@ function sanitizeAnkiTag(raw: string): string {
   return cleaned || 'Note'
 }
 
-export function renderEnhancedMarkdown(doc: StructuredNoteDocument, titleFallback: string): string {
+export function renderEnhancedMarkdown(doc: StructuredNoteDocument, titleFallback: string, options: ExportRenderOptions = {}): string {
   const lines: string[] = [`# ${doc.title || titleFallback}`, '']
   for (const section of doc.sections || []) {
     const heading = section.level === 3 ? '###' : '##'
@@ -116,7 +142,9 @@ export function renderEnhancedMarkdown(doc: StructuredNoteDocument, titleFallbac
     if (section.core_takeaways?.length) lines.push('')
 
     for (const block of section.blocks || []) {
-      if (block.type === 'paragraph') {
+      if (block.type === 'screenshot') {
+        lines.push(markdownShot(block, options), '')
+      } else if (block.type === 'paragraph') {
         lines.push(renderSpansMd(block.spans), '')
       } else if (block.type === 'table') {
         const headers = block.columns || []
@@ -170,6 +198,7 @@ export function renderObsidianMarkdown(
   doc: StructuredNoteDocument | null,
   markdownFallback: string,
   meta: ExportNoteMetadata = {},
+  options: ExportRenderOptions = {},
 ): string {
   const title = (doc?.title || meta.title || 'BiliNote 导出笔记').trim()
   const sourceUrl = (doc?.source_url || meta.sourceUrl || '').trim()
@@ -225,7 +254,9 @@ export function renderObsidianMarkdown(
     if (section.core_takeaways?.length) lines.push('')
 
     for (const block of section.blocks || []) {
-      if (block.type === 'paragraph') {
+      if (block.type === 'screenshot') {
+        lines.push(markdownShot(block, options, true), '')
+      } else if (block.type === 'paragraph') {
         lines.push(renderSpansMd(block.spans), '')
       } else if (block.type === 'flow_chain') {
         const chain = (block.steps || []).map(step => renderSpansMd(step).trim()).filter(Boolean).join(' → ')
@@ -356,17 +387,60 @@ export function renderAnkiTsv(
   }
 }
 
+function sanitizeZipMarkdownStem(raw: string): string {
+  const cleaned = Array.from(raw, ch => (ch.charCodeAt(0) <= 0x1f ? '_' : ch))
+    .join('')
+    .replace(/[<>:"/\\|?*]/g, '_')
+    .replace(/\s+/g, ' ')
+    .replace(/^[. ]+|[. ]+$/g, '')
+    .slice(0, 80)
+    .replace(/[. ]+$/g, '') || 'note'
+  return isWindowsReservedName(cleaned) ? `_${cleaned}` : cleaned
+}
+
+/** The archive member names are generated, never derived from a title or source path. */
+export async function buildMarkdownZip(
+  doc: StructuredNoteDocument,
+  titleFallback: string,
+  format: 'markdown' | 'obsidian',
+  inventory: AssetInventory,
+  meta: ExportNoteMetadata = {},
+  filenameBase?: string,
+  preparedMedia?: ExportMedia,
+) {
+  const media = preparedMedia || await prepareExportMedia(doc, inventory)
+  const { default: JSZip } = await import('jszip')
+  const zip = new JSZip()
+  const markdown = format === 'obsidian'
+    ? renderObsidianMarkdown(doc, '', meta, { media })
+    : renderEnhancedMarkdown(doc, titleFallback, { media })
+  const safeStem = sanitizeZipMarkdownStem(filenameBase || doc.title || titleFallback || 'note')
+  zip.file(`${safeStem}.md`, markdown)
+  for (const asset of media.assets.values()) zip.file(asset.path, asset.bytes)
+  return { blob: await zip.generateAsync({ type: 'blob' }), missing: media.missing, media }
+}
+
 export function renderInteractiveHtml(
   doc: StructuredNoteDocument | null,
   markdownFallback: string,
   titleFallback: string,
+  options: ExportRenderOptions = {},
 ): string {
   const title = escapeHtml(doc?.title || titleFallback || 'BiliNote 导出笔记')
+  const sourceUrl = (doc?.source_url || options.meta?.sourceUrl || '').trim()
+  const platform = doc?.platform || options.meta?.platform
+  const videoId = doc?.video_id || options.meta?.videoId
   const sectionsHtml = doc
     ? (doc.sections || [])
         .map((section, secIdx) => {
           const tsBadges = (section.time_ranges || [])
-            .map(tr => `<span class="ts-pill">${escapeHtml(tr.label || formatSeconds(tr.start))}</span>`)
+            .map(tr => {
+              const label = escapeHtml(tr.label || formatSeconds(tr.start))
+              const jumpUrl = buildOriginTimeUrl(platform, videoId, sourceUrl, tr.start)
+              return jumpUrl
+                ? `<a class="ts-pill" href="${escapeHtml(jumpUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+                : `<span class="ts-pill">${label}</span>`
+            })
             .join('')
           const takeaways = (section.core_takeaways || [])
             .map(tk => `<li><div class="takeaway-line">${renderSpansHtml(tk.spans)}</div></li>`)
@@ -374,6 +448,14 @@ export function renderInteractiveHtml(
 
           const blocks = (section.blocks || [])
             .map(block => {
+              if (block.type === 'screenshot') {
+                const title = escapeHtml(shotTitle(block))
+                const capText = block.caption ? escapeHtml(block.caption.replace(/\s+/g, ' ').trim()) : title
+                const asset = options.media?.assets.get(block.image_url)
+                if (!asset) return '<p class="missing-shot">【截图缺失】' + title + '</p>'
+                return '<figure><img loading="eager" src="' + escapeHtml(inlineImage(asset)) +
+                  '" alt="' + title + '"><figcaption>' + capText + '</figcaption></figure>'
+              }
               if (block.type === 'paragraph') {
                 return `<p>${renderSpansHtml(block.spans)}</p>`
               }
@@ -453,7 +535,8 @@ h1 { margin: 0 0 18px; font-size: 26px; letter-spacing: -0.025em; line-height: 1
 .sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .sec-head h2 { margin: 0; font-size: 19px; font-weight: 600; }
 .ts-group { display: flex; gap: 6px; flex-wrap: wrap; }
-.ts-pill { font-size: 12px; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-variant-numeric: tabular-nums; }
+.ts-pill { font-size: 12px; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-variant-numeric: tabular-nums; text-decoration: none; }
+a.ts-pill:hover { text-decoration: underline; }
 .takeaways { padding-left: 20px; margin: 0 0 14px; }
 .takeaways li { margin: 8px 0; }
 mark.emp-hl { background: color-mix(in srgb, var(--accent) 16%, transparent); color: inherit; border-radius: 4px; padding: 0 4px; }
@@ -486,6 +569,9 @@ th { color: var(--muted); font-weight: 600; }
 .quiz-opt.is-dim { opacity: 0.4; text-decoration: line-through; }
 .quiz-ans { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hairline); font-size: 13.5px; color: var(--muted); }
 .plain-md pre { white-space: pre-wrap; font: inherit; }
+figure { margin: 1em 0; }
+figure img { display: block; max-width: 100%; height: auto; border-radius: 8px; }
+figcaption, .missing-shot { color: var(--muted); font-size: .9em; }
 </style>
 </head>
 <body>

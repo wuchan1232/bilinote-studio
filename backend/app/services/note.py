@@ -189,7 +189,7 @@ class NoteGenerator:
             gpt.generation_cancel_check = check_cancel
             gpt.rate_limit_notifier = self._rate_wait_notifier(task_id, TaskStatus.SUMMARIZING)
             if generation_options is not None and callable(getattr(gpt, 'configure_generation', None)):
-                gpt.configure_generation(generation_options, recorder)
+                gpt.configure_generation(generation_options, recorder, enable_503_retry_default=True)
 
             # 缓存文件路径
             audio_cache_file = note_storage.cache_path(task_id, "audio")

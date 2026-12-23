@@ -195,3 +195,87 @@ def test_enqueue_batch_creates_folder_assigns_tasks_and_runs_queue(tmp_path, mon
     finally:
         manager.shutdown(wait=True)
         reset_job_manager()
+
+
+def test_enqueue_batch_preserves_smart_visual_keyframes_and_bilibili_errata(tmp_path, monkeypatch):
+    from app.domains.ingestion import collection as collection_mod
+
+    notes_root = tmp_path / "note_results"
+    notes_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(note_storage, "ROOT", notes_root)
+    monkeypatch.setattr(note_folders, "STATE_PATH", tmp_path / "data" / "note_folders.json")
+
+    manager = JobManager(max_concurrency=2, state_file=tmp_path / "jobs_state.json")
+    set_job_manager(manager)
+
+    captured: list[dict] = []
+
+    def _fake_note_runner(**kwargs):
+        captured.append(kwargs)
+        note_storage.save_task({
+            "id": kwargs["task_id"],
+            "status": "SUCCESS",
+            "audioMeta": {"title": kwargs.get("title") or kwargs["task_id"]},
+            "markdown": [{"ver_id": "v1", "content": "# ok"}],
+        })
+
+    monkeypatch.setattr(collection_mod, "_run_single_batch_item", _fake_note_runner)
+
+    try:
+        app = create_app(_noop_lifespan)
+        client = TestClient(app)
+
+        resp = client.post(
+            "/api/ingestion/enqueue-batch",
+            json={
+                "items": [
+                    {
+                        "title": "B站分P",
+                        "url": "https://www.bilibili.com/video/BV1xx411c7mD?p=1",
+                        "platform": "bilibili",
+                    },
+                    {
+                        "title": "YouTube分P",
+                        "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                        "platform": "youtube",
+                    },
+                ],
+                "model_name": "deepseek-flash",
+                "provider_id": "official-deepseek",
+                "style": "knowledge",
+                "quality": "medium",
+                "format": ["link", "screenshot"],
+                "screenshot": True,
+                "video_understanding": True,
+                "smart_visual_keyframes": True,
+                "bilibili_errata": True,
+            },
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["code"] == 0
+        enqueued = body["data"]["enqueued"]
+        assert len(enqueued) == 2
+
+        deadline = time.time() + 5.0
+        while time.time() < deadline:
+            if len(captured) >= 2 and manager.list_jobs().active_count == 0:
+                break
+            time.sleep(0.05)
+
+        assert len(captured) == 2
+        by_platform = {item["platform"]: item for item in captured}
+        assert by_platform["bilibili"]["smart_visual_keyframes"] is True
+        assert by_platform["bilibili"]["bilibili_errata"] is True
+        assert by_platform["youtube"]["smart_visual_keyframes"] is True
+        assert by_platform["youtube"]["bilibili_errata"] is False
+
+        bili_task = note_storage.get_task(by_platform["bilibili"]["task_id"])
+        yt_task = note_storage.get_task(by_platform["youtube"]["task_id"])
+        assert bili_task["formData"]["smart_visual_keyframes"] is True
+        assert bili_task["formData"]["bilibili_errata"] is True
+        assert yt_task["formData"]["smart_visual_keyframes"] is True
+        assert yt_task["formData"]["bilibili_errata"] is False
+    finally:
+        manager.shutdown(wait=True)
+        reset_job_manager()

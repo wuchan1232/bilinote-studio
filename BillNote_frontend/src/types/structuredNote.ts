@@ -119,7 +119,19 @@ export function buildOriginTimeUrl(
   if (platform === 'bilibili' && videoId) {
     const part = videoId.match(/^(.+)_p([1-9]\d*)$/)
     const baseId = part ? part[1] : videoId
-    const qs = new URLSearchParams(part ? { p: part[2], t: String(sec) } : { t: String(sec) })
+    let page = part?.[2]
+    if (!page && videoUrl) {
+      try {
+        const url = new URL(videoUrl)
+        const pages = url.searchParams.getAll('p')
+        if (['http:', 'https:'].includes(url.protocol) &&
+            ['bilibili.com', 'www.bilibili.com', 'm.bilibili.com'].includes(url.hostname) &&
+            !url.username && !url.password && !url.port &&
+            url.pathname.replace(/\/$/, '') === '/video/' + encodeURIComponent(baseId) &&
+            pages.length === 1 && /^[1-9]\d*$/.test(pages[0])) page = pages[0]
+      } catch { /* Fall back to the canonical video. */ }
+    }
+    const qs = new URLSearchParams(page ? { p: page, t: String(sec) } : { t: String(sec) })
     return `https://www.bilibili.com/video/${encodeURIComponent(baseId)}?${qs.toString()}`
   }
   if (platform === 'youtube' && videoId) {

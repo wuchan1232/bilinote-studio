@@ -182,6 +182,61 @@ class NoteStorageArchiveTest(unittest.TestCase):
         self.assertEqual(client.post("/api/notes/import", json={"tasks": [task]}).json()["data"], [])
         self.assertEqual(client.post("/api/delete_task", json={"video_id": "v", "platform": "bilibili"}).json()["code"], 410)
 
+    def test_delete_task_and_startup_cleanup_remove_gpt_checkpoints(self):
+        storage.save_task(self.task("ckpt-del"))
+        storage.save_task(self.task("ckpt-keep"))
+        ckpt_del = storage.checkpoint_path("ckpt-del")
+        ckpt_del_tmp = ckpt_del.with_suffix(".tmp")
+        ckpt_keep = storage.checkpoint_path("ckpt-keep")
+        ckpt_del.write_text(json.dumps({"partials": ["secret partial"]}), encoding="utf-8")
+        ckpt_del_tmp.write_text("tmp", encoding="utf-8")
+        ckpt_keep.write_text(json.dumps({"partials": ["active partial"]}), encoding="utf-8")
+
+        storage.set_archived("ckpt-del", True)
+        with patch("app.services.vector_store.VectorStoreManager.delete_index"), patch("app.db.video_task_dao.delete_task_by_id"):
+            storage.delete_task("ckpt-del")
+
+        self.assertFalse(ckpt_del.exists())
+        self.assertFalse(ckpt_del_tmp.exists())
+        self.assertTrue(ckpt_keep.exists())
+
+        # 模拟历史上已写入 tombstone 但残留检查点文件，启动清理应精准清掉
+        orphan_id = "legacy-deleted"
+        (self.root / "_tombstones" / f"{orphan_id}.json").write_text(
+            json.dumps({"id": orphan_id, "deleted_at": "2026-10-01T00:00:00Z"}),
+            encoding="utf-8",
+        )
+        orphan_ckpt = storage.checkpoint_path(orphan_id)
+        orphan_ckpt.write_text(json.dumps({"partials": ["old leaked content"]}), encoding="utf-8")
+
+        pending_id = "still-pending"
+        (self.root / "_tombstones" / f"{pending_id}.json").write_text(
+            json.dumps({"id": pending_id, "deletion_pending": True}),
+            encoding="utf-8",
+        )
+        pending_ckpt = storage.checkpoint_path(pending_id)
+        pending_ckpt.write_text(json.dumps({"partials": ["pending"]}), encoding="utf-8")
+
+        cleaned = storage.cleanup_deleted_checkpoints()
+        self.assertEqual(cleaned, [f"{orphan_id}.gpt.checkpoint.json"])
+        self.assertFalse(orphan_ckpt.exists())
+        self.assertTrue(pending_ckpt.exists())
+        self.assertTrue(ckpt_keep.exists())
+
+    def test_delete_task_retry_removes_checkpoint_after_partial_failure(self):
+        storage.save_task(self.task("ckpt-retry"))
+        storage.set_archived("ckpt-retry", True)
+        ckpt = storage.checkpoint_path("ckpt-retry")
+        ckpt.write_text(json.dumps({"partials": ["partial text"]}), encoding="utf-8")
+
+        with patch("app.services.vector_store.VectorStoreManager.delete_index"), patch("app.db.video_task_dao.delete_task_by_id"):
+            with patch.object(storage.shutil, "rmtree", side_effect=PermissionError("locked")):
+                with self.assertRaises(PermissionError):
+                    storage.delete_task("ckpt-retry")
+            self.assertTrue(ckpt.exists())
+            storage.delete_task("ckpt-retry")
+        self.assertFalse(ckpt.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

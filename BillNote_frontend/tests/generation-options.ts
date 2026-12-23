@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { clearPendingComparison, comparisonBound, DEFAULT_GENERATION_OPTIONS, estimatedTokenCost, exportGenerationReport, formatUsage, normalizeGenerationAttempt, normalizeGenerationOptions, readGenerationDefaults, readPendingComparison, saveGenerationDefaults, savePendingComparison } from '../src/utils/generationOptions'
+import { CHUNK_PRESETS, chunkPresetOf, clearPendingComparison, comparisonBound, DEFAULT_GENERATION_OPTIONS, estimatedTokenCost, exportGenerationReport, formatUsage, normalizeGenerationAttempt, normalizeGenerationOptions, readGenerationDefaults, readPendingComparison, saveGenerationDefaults, savePendingComparison } from '../src/utils/generationOptions'
 import type { GenerationComparisonPayload, GenerationPrice, GenerationRun } from '../src/services/generationRuns'
 
 const values = new Map<string, string>()
@@ -18,6 +18,18 @@ temporary.max_requests = 9
 assert.equal(readGenerationDefaults('provider-a', 'model-a', storage).max_requests, 3, 'reads return detached values')
 assert.throws(() => saveGenerationDefaults('', 'model', first, storage))
 assert.equal(normalizeGenerationOptions().price, undefined)
+assert.equal(normalizeGenerationOptions().service_unavailable_retry_attempts, 3)
+assert.equal(normalizeGenerationOptions({}).service_unavailable_retry_attempts, 1)
+assert.equal(normalizeGenerationOptions({ retry_attempts: 2 }).service_unavailable_retry_attempts, 2)
+for (const limit of [3, 2, 1]) {
+  const selected = normalizeGenerationOptions({ ...first, retry_attempts: 1, service_unavailable_retry_attempts: limit })
+  assert.equal(selected.service_unavailable_retry_attempts, limit)
+  assert.equal(selected.retry_attempts, 1, '503 selection must not change other retries')
+  assert.equal(selected.max_requests, first.max_requests, '503 selection must not expand the total budget')
+  saveGenerationDefaults('compact-p', 'compact-m', selected, storage)
+  assert.equal(readGenerationDefaults('compact-p', 'compact-m', storage).service_unavailable_retry_attempts, limit)
+}
+assert.equal(normalizeGenerationOptions({ service_unavailable_retry_attempts: 99 }).service_unavailable_retry_attempts, 3)
 assert.equal(normalizeGenerationOptions({ price: { mode: 'tokens', currency: 'USD' } as GenerationPrice }).price, undefined, 'missing price must not become a free estimate')
 assert.equal(normalizeGenerationOptions({ price: { mode: 'per_call', currency: 'USD', input_per_million: 0, output_per_million: 0 } }).price, undefined)
 assert.equal(normalizeGenerationOptions({ max_requests: 999, retry_attempts: 0, max_output_tokens: 2 }).max_requests, 200)
@@ -51,4 +63,24 @@ assert.equal(readPendingComparison('task', 'version', storage)?.request_id, 'sam
 assert.equal(readPendingComparison('another-task', 'version', storage), null)
 clearPendingComparison('task', 'version', storage)
 assert.equal(readPendingComparison('task', 'version', storage), null)
+assert.equal(DEFAULT_GENERATION_OPTIONS.chunk_seconds, 1800)
+assert.equal(DEFAULT_GENERATION_OPTIONS.chunk_text_chars, 30000)
+assert.equal(chunkPresetOf(DEFAULT_GENERATION_OPTIONS), 'long')
+assert.equal(chunkPresetOf(CHUNK_PRESETS.conservative), 'conservative')
+assert.equal(chunkPresetOf({ chunk_seconds: 900, chunk_text_chars: 15000 }), 'custom')
+assert.equal(normalizeGenerationOptions({ chunk_seconds: 9999, chunk_text_chars: 99999 }).chunk_seconds, 3600)
+assert.equal(normalizeGenerationOptions({ chunk_seconds: 9999, chunk_text_chars: 99999 }).chunk_text_chars, 60000)
+const legacyStorageValues = new Map<string, string>([
+  ['bilinote-generation-defaults-v1:["legacy-p","legacy-m"]', JSON.stringify({ reasoning_effort: 'low', temperature: 0.7, max_output_tokens: null, chunk_seconds: 600, chunk_text_chars: 8000, max_requests: 64, retry_attempts: 1 })],
+])
+const legacyStorage = { getItem: (key: string) => legacyStorageValues.get(key) ?? null, setItem: (key: string, value: string) => { legacyStorageValues.set(key, value) } }
+const upgraded = readGenerationDefaults('legacy-p', 'legacy-m', legacyStorage)
+assert.equal(upgraded.chunk_seconds, 1800, 'legacy uneditable defaults must upgrade to long-context defaults')
+assert.equal(upgraded.chunk_text_chars, 30000)
+assert.equal(upgraded.reasoning_effort, 'low')
+saveGenerationDefaults('legacy-p', 'legacy-m', { ...upgraded, ...CHUNK_PRESETS.conservative }, legacyStorage)
+const explicitConservative = readGenerationDefaults('legacy-p', 'legacy-m', legacyStorage)
+assert.equal(explicitConservative.chunk_seconds, 600, 'explicitly saved conservative preset must be preserved')
+assert.equal(explicitConservative.chunk_text_chars, 8000)
+assert.ok(!('_chunk_policy_v' in explicitConservative), 'internal migration marker must not leak into options')
 console.log('PASS generation options: explicit defaults isolation, unknown/zero costs, total attempt cap, safe export, durable request id')

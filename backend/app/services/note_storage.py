@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import tempfile
 import threading
 import time
@@ -19,6 +20,9 @@ from app.services import note_naming
 ROOT = Path(os.getenv("NOTE_OUTPUT_DIR", "note_results"))
 TASK_ID = re.compile(r"^[a-zA-Z0-9_-]{1,100}$")
 IMAGE_LINK = re.compile(r"(!\[[^\]]*\]\()([^\s)]+)(\))")
+IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".gif"})
+_JPEG_SOF_MARKERS = frozenset({0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF})
+_IMAGE_DIM_CACHE = {}
 LOCK = threading.RLock()
 _STRUCTURED_MODULE = None
 
@@ -176,6 +180,108 @@ def _manifest(task_id):
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
+def _parse_image_dimensions(path: Path):
+    """仅读文件头解析图片真实宽高，避免全量解码。"""
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(32)
+            if len(head) >= 24 and head[:8] == b"\x89PNG\r\n\x1a\n":
+                w, h = struct.unpack(">II", head[16:24])
+                return (w, h) if w > 0 and h > 0 else None
+            if len(head) >= 10 and head[:6] in (b"GIF87a", b"GIF89a"):
+                w, h = struct.unpack("<HH", head[6:10])
+                return (w, h) if w > 0 and h > 0 else None
+            if len(head) >= 25 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+                chunk = head[12:16]
+                if chunk == b"VP8X" and len(head) >= 30:
+                    w = 1 + int.from_bytes(head[24:27], "little")
+                    h = 1 + int.from_bytes(head[27:30], "little")
+                    return (w, h) if w > 0 and h > 0 else None
+                if chunk == b"VP8 " and len(head) >= 30 and head[23:26] == b"\x9d\x01\x2a":
+                    w = struct.unpack("<H", head[26:28])[0] & 0x3FFF
+                    h = struct.unpack("<H", head[28:30])[0] & 0x3FFF
+                    return (w, h) if w > 0 and h > 0 else None
+                if chunk == b"VP8L" and head[20] == 0x2F:
+                    bits = struct.unpack("<I", head[21:25])[0]
+                    w = (bits & 0x3FFF) + 1
+                    h = ((bits >> 14) & 0x3FFF) + 1
+                    return (w, h) if w > 0 and h > 0 else None
+            if len(head) >= 2 and head[:2] == b"\xff\xd8":
+                fh.seek(2)
+                for _ in range(128):
+                    byte = fh.read(1)
+                    if not byte:
+                        break
+                    if byte != b"\xff":
+                        continue
+                    marker_b = fh.read(1)
+                    while marker_b == b"\xff":
+                        marker_b = fh.read(1)
+                    if not marker_b:
+                        break
+                    marker = marker_b[0]
+                    if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+                        continue
+                    if marker in (0xD9, 0xDA):
+                        break
+                    seg_raw = fh.read(2)
+                    if len(seg_raw) < 2:
+                        break
+                    seg_len = struct.unpack(">H", seg_raw)[0]
+                    if seg_len < 2:
+                        break
+                    if marker in _JPEG_SOF_MARKERS:
+                        sof = fh.read(5)
+                        if len(sof) < 5:
+                            break
+                        _, h, w = struct.unpack(">BHH", sof)
+                        return (w, h) if w > 0 and h > 0 else None
+                    fh.seek(seg_len - 2, os.SEEK_CUR)
+    except (OSError, struct.error, ValueError):
+        return None
+    return None
+
+
+def _read_image_dimensions(path: Path):
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key = str(path)
+    cached = _IMAGE_DIM_CACHE.get(key)
+    if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+        return cached[2]
+    dims = _parse_image_dimensions(path)
+    if len(_IMAGE_DIM_CACHE) > 4096:
+        _IMAGE_DIM_CACHE.clear()
+    _IMAGE_DIM_CACHE[key] = (st.st_mtime_ns, st.st_size, dims)
+    return dims
+
+
+def _task_image_dimensions(task_id: str) -> dict:
+    folder = _note_dir(task_id)
+    if not folder:
+        return {}
+    images = folder / "images"
+    if not images.is_dir() or images.is_symlink():
+        return {}
+    dims = {}
+    try:
+        entries = list(images.iterdir())
+    except OSError:
+        return {}
+    for entry in entries:
+        try:
+            if entry.is_symlink() or not entry.is_file() or entry.suffix.lower() not in IMAGE_EXTENSIONS:
+                continue
+            size = _read_image_dimensions(entry)
+            if size:
+                dims[entry.name] = [size[0], size[1]]
+        except OSError:
+            continue
+    return dims
+
+
 def _public(task, updated_at=None):
     task = dict(task)
     if updated_at is not None:
@@ -205,6 +311,9 @@ def _public(task, updated_at=None):
             pass
     task.setdefault("note_title", None)
     task["resource_base"] = f"/api/notes/{task_id}/assets/"
+    image_dims = _task_image_dimensions(task_id)
+    if image_dims:
+        task["image_dimensions"] = image_dims
     if isinstance(task.get("markdown"), list):
         task["markdown"] = [dict(ver, resource_base=f"/api/notes/{task_id}/assets/versions/")
                             for ver in task["markdown"]]
@@ -969,6 +1078,24 @@ def status_path(task_id):
     return current if current and (current.exists() or not legacy.exists()) else legacy
 
 
+def checkpoint_path(task_id):
+    valid_id(task_id)
+    return _inside(ROOT / f"{task_id}.gpt.checkpoint.json", ROOT)
+
+
+def _delete_task_checkpoints(task_id):
+    """删除任务专属 GPT 分段检查点及临时写入文件，防 symlink 越界。"""
+    removed = []
+    base = checkpoint_path(task_id)
+    for candidate in (base, base.with_suffix(".tmp")):
+        if candidate.is_symlink():
+            raise ValueError("Linked checkpoint file; manual inspection required")
+        if candidate.exists():
+            candidate.unlink(missing_ok=True)
+            removed.append(candidate.name)
+    return removed
+
+
 def create_draft(task_id, form_data):
     existing = get_task(task_id)
     if existing:
@@ -990,6 +1117,7 @@ def delete_task(task_id):
         task = get_task(task_id)
         if not task:
             if (ROOT / "_tombstones" / f"{valid_id(task_id)}.json").exists():
+                _delete_task_checkpoints(task_id)
                 return True
             raise FileNotFoundError("Note not found")
         if not task.get("archived_at") or task.get("status") not in ("SUCCESS", "FAILED"):
@@ -1013,9 +1141,38 @@ def delete_task(task_id):
                 if path.is_symlink():
                     raise ValueError("Linked content in note directory; manual inspection required")
             shutil.rmtree(folder)
+        _delete_task_checkpoints(task_id)
         _atomic_json(tombstone, {"id": task_id, "deleted_at": datetime.now(timezone.utc).isoformat()})
         journal.unlink(missing_ok=True)
         return True
+
+
+def cleanup_deleted_checkpoints():
+    """启动时清理已确认永久删除（已有最终 tombstone）笔记遗留的 GPT 分段检查点。"""
+    tombstones = ROOT / "_tombstones"
+    if not tombstones.is_dir():
+        return []
+    removed = []
+    with LOCK:
+        for marker in tombstones.glob("*.json"):
+            task_id = marker.stem
+            if marker.is_symlink() or not TASK_ID.fullmatch(task_id):
+                continue
+            data = _read_json(marker)
+            if not data.get("deleted_at") or data.get("deletion_pending"):
+                continue
+            if _note_dir(task_id) is not None:
+                continue
+            base = _inside(ROOT / f"{task_id}.gpt.checkpoint.json", ROOT)
+            for candidate in (base, base.with_suffix(".tmp")):
+                if candidate.is_symlink() or not candidate.is_file():
+                    continue
+                try:
+                    candidate.unlink(missing_ok=True)
+                    removed.append(candidate.name)
+                except OSError:
+                    pass
+    return removed
 
 
 def cleanup_completed_runs(temp_root=None):

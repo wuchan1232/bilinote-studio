@@ -212,6 +212,8 @@ def _run_single_batch_item(
     screenshot: bool,
     link: bool,
     video_understanding: bool,
+    smart_visual_keyframes: bool = False,
+    bilibili_errata: bool = False,
     video_interval: int,
     grid_size: list[int],
     frame_mode: str,
@@ -240,6 +242,8 @@ def _run_single_batch_item(
         generation_options=generation_options,
         request_id=request_id,
         output_language=output_language,
+        smart_visual_keyframes=smart_visual_keyframes,
+        bilibili_errata=bilibili_errata,
     )
 
 
@@ -255,6 +259,8 @@ def enqueue_batch_items(
     screenshot: bool = False,
     link: bool = True,
     video_understanding: bool = False,
+    smart_visual_keyframes: bool = False,
+    bilibili_errata: bool = False,
     video_interval: int = 0,
     grid_size: list[int] | None = None,
     frame_mode: str = "dynamic",
@@ -286,6 +292,13 @@ def enqueue_batch_items(
     skipped: list[dict[str, Any]] = []
     fmt_list = list(formats or ["link"])
     grid_list = list(grid_size or [])
+    from app.models.generation_options import GenerationOptions
+    if not isinstance(generation_options, GenerationOptions):
+        generation_options = GenerationOptions.model_validate({} if generation_options is None else generation_options)
+    saved_options = generation_options.model_dump(mode="json")
+    saved_options["service_unavailable_retry_attempts"] = generation_options.resolve_503_retry_attempts(
+        enable_503_retry_default=True
+    )
 
     for idx, raw_item in enumerate(items, start=1):
         url = normalize_video_url(str(raw_item.get("url") or "").strip())
@@ -297,6 +310,8 @@ def enqueue_batch_items(
         task_id = str(uuid.uuid4())
         request_id = str(uuid.uuid4())
 
+        item_errata = bool(bilibili_errata and platform == "bilibili")
+        item_smart_keyframes = bool(smart_visual_keyframes)
         form_data = {
             "video_url": url,
             "platform": platform,
@@ -309,11 +324,14 @@ def enqueue_batch_items(
             "screenshot": screenshot,
             "link": link,
             "video_understanding": video_understanding,
+            "smart_visual_keyframes": item_smart_keyframes,
+            "bilibili_errata": item_errata,
             "video_interval": video_interval,
             "grid_size": grid_list,
             "frame_mode": frame_mode,
             "output_language": output_language,
             "request_id": request_id,
+            "generation_options": dict(saved_options),
             "batch_id": batch_id,
         }
         note_storage.create_draft(task_id, form_data)
@@ -338,6 +356,8 @@ def enqueue_batch_items(
             _url: str = url,
             _platform: str = platform,
             _request_id: str = request_id,
+            _smart_keyframes: bool = item_smart_keyframes,
+            _bilibili_errata: bool = item_errata,
         ):
             def _runner(_record, token, updater):
                 try:
@@ -363,6 +383,8 @@ def enqueue_batch_items(
                     screenshot=screenshot,
                     link=link,
                     video_understanding=video_understanding,
+                    smart_visual_keyframes=_smart_keyframes,
+                    bilibili_errata=_bilibili_errata,
                     video_interval=video_interval,
                     grid_size=grid_list,
                     frame_mode=frame_mode,
@@ -385,6 +407,7 @@ def enqueue_batch_items(
                 model_name=model_name,
                 provider_id=provider_id,
                 batch_id=batch_id,
+                payload={"request_id": request_id, "batch_id": batch_id},
             ),
             _make_runner(),
             on_cancel=lambda tid=task_id, rid=request_id: _cancel_item(tid, rid, batch_id if create_overview else None),

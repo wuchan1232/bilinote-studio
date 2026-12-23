@@ -4,8 +4,13 @@
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
+import stat
+import threading
+from contextlib import contextmanager
 import tempfile
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -78,45 +83,382 @@ def with_marker(content: str, task_id: str) -> str:
     return f"---\n{marker}\n---\n\n{text}"
 
 
-def _file_marker(path: Path) -> Optional[str]:
+def _linked(path):
+    info = path.lstat()
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & 0x400)
+
+
+def _folder(root, parts):
+    folder = root
+    for part in parts:
+        folder /= part
+        folder.mkdir(exist_ok=True)
+        if _linked(folder) or not folder.is_dir():
+            raise IntegrationError("目标目录不允许链接")
+    return folder
+
+
+def _matches(folder, task_id):
+    found = []
+    count = 0
+    for path in folder.iterdir():
+        if path.suffix.lower() != ".md":
+            continue
+        count += 1
+        if count > _MARKER_SCAN_LIMIT:
+            raise IntegrationError("同目录笔记过多，无法安全判断唯一性")
+        if _linked(path) or not stat.S_ISREG(path.lstat().st_mode):
+            continue
+        with path.open("rb") as f:
+            lines = f.read(_MARKER_SCAN_BYTES).decode("utf-8-sig", "replace").splitlines()
+        if not lines or lines[0] != "---":
+            continue
+        for line in lines[1:]:
+            if line.strip() in ("---", "..."):
+                break
+            if line.rstrip() in (_marker_line(task_id), f"{MARKER_KEY}: {task_id}"):
+                found.append(path)
+                break
+    return sorted(found)
+
+
+def _digest(path):
+    if _linked(path) or not stat.S_ISREG(path.lstat().st_mode):
+        raise IntegrationError("目标文件不能是链接或特殊文件")
+    h = hashlib.sha256()
+    with path.open("rb") as src:
+        for chunk in iter(lambda: src.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _free(folder, stem):
+    target = folder / (stem + ".md")
+    index = 1
+    while os.path.lexists(target):
+        index += 1
+        target = folder / f"{stem} ({index}).md"
+    return target
+
+
+def _state_file():
+    root = os.environ.get("NOTE_OUTPUT_DIR")
+    if not root:
+        from app.services import note_storage
+        root = str(note_storage.ROOT)
+    base = Path(root)
+    base.mkdir(parents=True, exist_ok=True)
+    return _folder(base.resolve(strict=True), ["_meta"]) / "obsidian_sync_state.json"
+
+
+def _pending_state_file(state_path):
+    path = state_path.with_name("obsidian_sync_pending.json")
+    if os.path.lexists(path) and (_linked(path) or not path.is_file()):
+        raise IntegrationError("待恢复基线文件不安全")
+    return path
+
+
+def _load_mapping(path):
+    if not os.path.lexists(path):
+        return {}
+    if _linked(path) or not path.is_file():
+        raise IntegrationError("同步基线文件不安全")
     try:
-        with path.open("r", encoding="utf-8", errors="ignore") as handle:
-            head = handle.read(_MARKER_SCAN_BYTES)
-    except OSError:
-        return None
-    if not head.lstrip("﻿").startswith("---"):
-        return None
-    match = re.search(rf'^{MARKER_KEY}:\s*"?([^"\r\n]+)"?\s*$', head, flags=re.MULTILINE)
-    return match.group(1).strip() if match else None
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeError, ValueError) as exc:
+        raise IntegrationError("同步基线损坏，未写入") from exc
+    if not isinstance(value, dict):
+        raise IntegrationError("同步基线格式错误")
+    return value
 
 
-def _find_existing(folder: Path, task_id: str) -> Optional[Path]:
-    if not folder.is_dir():
-        return None
-    for index, path in enumerate(sorted(folder.glob("*.md"))):
-        if index >= _MARKER_SCAN_LIMIT:
+def _save_mapping(path, value):
+    _atomic_write(path, json.dumps(value, ensure_ascii=False, sort_keys=True))
+
+
+_MAX_TOTAL_ASSET_BYTES = 64 * 1024 * 1024
+_SYNC_LOCKS_GUARD = threading.Lock()
+_SYNC_LOCKS: dict[str, threading.Lock] = {}
+_ASSET_TARGET_RE = re.compile(r"(!\[[^\]\r\n]*\]\()(bilinote-asset:[0-9]+)(\))")
+_FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+
+
+def _process_lock(lock_path: Path) -> threading.Lock:
+    key = os.path.normcase(str(lock_path))
+    with _SYNC_LOCKS_GUARD:
+        lock = _SYNC_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _SYNC_LOCKS[key] = lock
+        return lock
+
+
+def _acquire_os_lock(fd: int) -> None:
+    if os.name == "nt":
+        import msvcrt
+        if os.fstat(fd).st_size == 0:
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, b"\0")
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _release_os_lock(fd: int) -> None:
+    if os.name == "nt":
+        import msvcrt
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+@contextmanager
+def _sync_state(*, include_pending=False):
+    path = _state_file()
+    lock = path.with_suffix(".lock")
+    tlock = _process_lock(lock)
+    if not tlock.acquire(blocking=False):
+        raise IntegrationError("同步状态忙，请稍后重试")
+    fd = None
+    locked = False
+    try:
+        if os.path.lexists(lock):
+            if _linked(lock) or not stat.S_ISREG(lock.lstat().st_mode):
+                raise IntegrationError("同步锁文件不安全")
+        fd = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            _acquire_os_lock(fd)
+        except OSError as exc:
+            raise IntegrationError("同步状态忙，请稍后重试") from exc
+        locked = True
+        state = _load_mapping(path)
+        if include_pending:
+            pending_path = _pending_state_file(path)
+            yield path, state, pending_path, _load_mapping(pending_path)
+        else:
+            yield path, state
+    finally:
+        if locked and fd is not None:
+            try:
+                _release_os_lock(fd)
+            except OSError:
+                pass
+        if fd is not None:
+            os.close(fd)
+        tlock.release()
+
+
+def _publish_new(path, data):
+    # Publish completed bytes without replacing any file, including broken links.
+    fd, tmp = tempfile.mkstemp(prefix=".bilinote-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+        os.link(tmp, path)
+    finally:
+        os.unlink(tmp)
+
+
+def _controlled_asset(task_id, source, max_bytes: int = _MAX_TOTAL_ASSET_BYTES):
+    """通过受控 note_storage.asset 限量读取当前笔记任务名下的图片字节，拒绝任意路径或外链。"""
+    if max_bytes <= 0:
+        raise IntegrationError("附件总大小过大")
+    if not isinstance(source, str) or not source.strip():
+        raise IntegrationError("附件路径无效")
+    rel = source.strip().replace("\\", "/")
+    if rel.startswith("../images/"):
+        rel = rel[3:]
+    elif not rel.startswith("images/"):
+        prefix = f"/api/notes/{task_id}/assets/"
+        if rel.startswith(prefix):
+            rel = rel[len(prefix):]
+        else:
+            raise IntegrationError("附件路径不在本笔记受控图片范围内")
+    parts = rel.split("/")
+    if ".." in parts or parts[0] != "images" or len(parts) != 2 or not parts[1]:
+        raise IntegrationError("附件路径无效")
+    from app.services import note_storage
+    try:
+        asset_path = note_storage.asset(task_id, rel)
+    except (ValueError, FileNotFoundError) as exc:
+        raise IntegrationError(f"找不到受控附件：{rel}") from exc
+    if _linked(asset_path) or not stat.S_ISREG(asset_path.lstat().st_mode):
+        raise IntegrationError("附件文件不安全")
+    ext = asset_path.suffix.lower().lstrip(".")
+    if ext not in ("png", "jpg", "jpeg", "webp", "gif"):
+        raise IntegrationError("不支持的附件类型")
+    if asset_path.stat().st_size > max_bytes:
+        raise IntegrationError("附件总大小过大")
+    with asset_path.open("rb") as fh:
+        data = fh.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise IntegrationError("附件总大小过大")
+    import io
+    import warnings
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise IntegrationError("缺少图片校验组件，未写入附件") from exc
+    fmt = {"jpg": "JPEG", "jpeg": "JPEG", "png": "PNG", "gif": "GIF", "webp": "WEBP"}[ext]
+    if ((fmt == "PNG" and not data.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"))
+            or (fmt == "JPEG" and not data.endswith(b"\xff\xd9"))):
+        raise IntegrationError("附件图片不完整")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(data), formats=[fmt]) as image:
+                image.verify()
+            with Image.open(io.BytesIO(data), formats=[fmt]) as image:
+                image.load()
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError,
+            Image.DecompressionBombWarning) as exc:
+        raise IntegrationError("附件图片损坏或无法安全解码") from exc
+    return data, ext
+
+
+def _rewrite_inline_code_and_targets(segment: str, tokens: set[str], resolver=None) -> str:
+    """在单个连续正文段内切分（可跨行）反引号代码段，仅重写非代码段的图片目标。"""
+    def rewrite_prose(chunk: str) -> str:
+        def repl(match: re.Match[str]) -> str:
+            token = match.group(2)
+            tokens.add(token)
+            if resolver is None:
+                return match.group(0)
+            return f"{match.group(1)}{resolver(token)}{match.group(3)}"
+        return _ASSET_TARGET_RE.sub(repl, chunk)
+
+    parts: list[str] = []
+    pos = 0
+    n = len(segment)
+    while pos < n:
+        tick = segment.find("`", pos)
+        if tick == -1:
+            parts.append(rewrite_prose(segment[pos:]))
             break
-        if path.is_file() and _file_marker(path) == task_id:
-            return path
-    return None
+        if tick > pos:
+            parts.append(rewrite_prose(segment[pos:tick]))
+        end_tick = tick
+        while end_tick < n and segment[end_tick] == "`":
+            end_tick += 1
+        delim = segment[tick:end_tick]
+        close = segment.find(delim, end_tick)
+        while close != -1 and close + len(delim) < n and segment[close + len(delim)] == "`":
+            after = close + len(delim)
+            while after < n and segment[after] == "`":
+                after += 1
+            close = segment.find(delim, after)
+        if close == -1:
+            parts.append(segment[tick:end_tick])
+            pos = end_tick
+        else:
+            parts.append(segment[tick:close + len(delim)])
+            pos = close + len(delim)
+    return "".join(parts)
 
 
-def _free_path(folder: Path, stem: str, task_id: str) -> Path:
-    candidate = folder / f"{stem}.md"
-    counter = 2
-    # 同名文件如果不是这篇笔记写的，就换一个名字，绝不覆盖用户自己的笔记
-    while candidate.exists() and _file_marker(candidate) != task_id:
-        candidate = folder / f"{stem} ({counter}).md"
-        counter += 1
-    return candidate
+def _scan_and_rewrite_asset_targets(content: str, resolver=None) -> tuple[set[str], str]:
+    """仅扫描并替换非代码块（围栏/缩进/行内与跨行反引号）内的 Markdown 图片目标 bilinote-asset:<N>。"""
+    tokens: set[str] = set()
+    lines = content.splitlines(keepends=True)
+    out_parts: list[str] = []
+    prose_buf: list[str] = []
+    fence_char: str | None = None
+    fence_len = 0
+    can_start_indented = True
+
+    def flush_prose() -> None:
+        if prose_buf:
+            out_parts.append(_rewrite_inline_code_and_targets("".join(prose_buf), tokens, resolver))
+            prose_buf.clear()
+
+    for line in lines:
+        if fence_char is None:
+            fence_match = None if line.startswith("\t") else _FENCE_RE.match(line)
+            if fence_match and "\t" not in line[:fence_match.start(1)]:
+                flush_prose()
+                marker = fence_match.group(1)
+                fence_char = marker[0]
+                fence_len = len(marker)
+                out_parts.append(line)
+                can_start_indented = False
+                continue
+            if not line.strip():
+                flush_prose()
+                out_parts.append(line)
+                can_start_indented = True
+                continue
+            if can_start_indented and (line.startswith("    ") or line.startswith("\t")):
+                out_parts.append(line)
+                continue
+            prose_buf.append(line)
+            can_start_indented = False
+        else:
+            if not line.startswith("\t"):
+                stripped = line.lstrip(" ")
+                indent = len(line) - len(stripped)
+                if indent <= 3 and stripped.startswith(fence_char * fence_len):
+                    if not stripped.lstrip(fence_char).strip():
+                        fence_char = None
+                        fence_len = 0
+                        can_start_indented = True
+            out_parts.append(line)
+
+    flush_prose()
+    return tokens, "".join(out_parts)
 
 
-def _atomic_write(path: Path, content: str) -> None:
+def _media(folder, content, task_id, attachments):
+    mapping = {}
+    tokens, _ = _scan_and_rewrite_asset_targets(content)
+    if len(attachments) > 128:
+        raise IntegrationError("附件数量过多")
+    for item in attachments:
+        token = item["token"]
+        if not re.fullmatch(r"bilinote-asset:(?:0|[1-9][0-9]*)", token) or token in mapping:
+            raise IntegrationError("附件标记无效或重复")
+        mapping[token] = item["source"]
+    if tokens != set(mapping):
+        raise IntegrationError("附件标记与请求不一致")
+    names = {}
+    total = 0
+    for token, source in mapping.items():
+        remaining = _MAX_TOTAL_ASSET_BYTES - total
+        data, ext = _controlled_asset(task_id, source, remaining)
+        if ext not in ("png", "jpg", "jpeg", "webp", "gif") or not isinstance(data, bytes) or not data:
+            raise IntegrationError("不支持的附件类型")
+        total += len(data)
+        if total > _MAX_TOTAL_ASSET_BYTES:
+            raise IntegrationError("附件总大小过大")
+        digest = hashlib.sha256(data).hexdigest()
+        directory = _folder(folder, ["BiliNote-assets"])
+        for counter in range(1000):
+            suffix = f"-{counter}" if counter else ""
+            target = directory / f"{digest}{suffix}.{ext}"
+            try:
+                _publish_new(target, data)
+            except FileExistsError:
+                if _linked(target) or not target.is_file() or _digest(target) != digest:
+                    continue
+            names[token] = target.relative_to(folder).as_posix()
+            break
+        else:
+            raise IntegrationError("找不到安全的附件名称")
+    _, rewritten = _scan_and_rewrite_asset_targets(content, lambda t: names[t])
+    return rewritten
+
+
+def _atomic_write(path: Path, content: str, before_replace=None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".bilinote-", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(content)
+        if before_replace is not None:
+            before_replace()
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -133,8 +475,12 @@ def write_obsidian_note(
     content: str,
     task_id: str,
     subfolder: Optional[str] = None,
+    conflict_action: Optional[str] = None,
+    expected_target_path: Optional[str] = None,
+    expected_target_sha256: Optional[str] = None,
+    attachments=None,
 ) -> dict[str, Any]:
-    if not task_id or not _TASK_ID_PATTERN.match(task_id):
+    if not task_id or not _TASK_ID_PATTERN.fullmatch(task_id):
         raise IntegrationError("笔记 id 无效")
     if not content or not content.strip():
         raise IntegrationError("笔记内容为空")
@@ -151,24 +497,164 @@ def write_obsidian_note(
         raise IntegrationError("找不到这个 Obsidian 库文件夹")
     vault = vault.resolve()
 
-    folder = (vault / _sanitize_subfolder(subfolder)).resolve()
-    if folder != vault and vault not in folder.parents:
-        raise IntegrationError("子文件夹必须在 Obsidian 库里面")
+    if conflict_action not in (None, "overwrite", "save_copy"):
+        raise IntegrationError("未知的冲突处理方式")
+    parts = _sanitize_subfolder(subfolder).parts
+    folder = _folder(vault, parts)
+    key = json.dumps([os.path.normcase(str(folder)), task_id], ensure_ascii=False)
+    with _sync_state(include_pending=True) as (state_path, state, pending_path, pending):
+        seen = _matches(folder, task_id)
+        relative = lambda p: p.relative_to(vault).as_posix()
+        def conflict(reason, paths):
+            return {"status": "conflict", "conflict_reason": reason,
+                    "candidates": [{"path": relative(p), "sha256": _digest(p)} for p in paths],
+                    "looks_like_vault": (vault / ".obsidian").is_dir()}
+        copy = conflict_action == "save_copy"
+        confirmed = conflict_action == "overwrite"
+        warning = "正文已写入，但同步基线尚未保存；请保留文件并稍后重试。"
+        baseline_synced = True
+        entry = pending.get(key)
+        current = _digest(seen[0]) if len(seen) == 1 else None
+        if key in pending:
+            if (not isinstance(entry, dict) or not isinstance(entry.get("target"), str)
+                    or not isinstance(entry.get("candidate"), str)
+                    or not re.fullmatch("[0-9a-f]{64}", entry["candidate"])
+                    or "expected" not in entry or (entry["expected"] is not None and
+                    (not isinstance(entry["expected"], str) or
+                     not re.fullmatch("[0-9a-f]{64}", entry["expected"])))):
+                raise IntegrationError("待恢复基线格式错误")
+            # Only compare the saved relative name; never open a journal-provided path.
+            same = len(seen) == 1 and relative(seen[0]) == entry["target"]
+            if same and current == entry["candidate"]:
+                state[key] = current
+                try:
+                    _save_mapping(state_path, state)
+                except OSError:
+                    baseline_synced = False
+            elif not seen:
+                occupied = [p for p in folder.iterdir() if relative(p) == entry["target"]]
+                if occupied:
+                    # Marker removed or changed: do not silently create a duplicate.
+                    return conflict("external_edit", [p for p in occupied
+                                    if not _linked(p) and p.is_file()])
+            elif not (same and current == entry["expected"]) and not confirmed and not copy:
+                return conflict("external_edit" if key in state else "missing_baseline", seen)
+            if baseline_synced and (not seen or (same and current in
+                    (entry["expected"], entry["candidate"]))):
+                pending.pop(key)
+                try:
+                    _save_mapping(pending_path, pending)
+                except OSError:
+                    pending[key] = entry  # harmless stale entry, retry under the lock
+        def baseline_fields():
+            return {"baseline_synced": True} if baseline_synced else {
+                "baseline_synced": False, "warning": warning}
+        if confirmed:
+            selected = [p for p in seen if relative(p) == expected_target_path]
+            if len(selected) != 1 or _digest(selected[0]) != expected_target_sha256:
+                return conflict("target_changed_during_confirm", seen)
+            target = selected[0]
+            expected = expected_target_sha256
+        elif copy:
+            target = _free(folder, sanitize_name(filename) + " - 副本")
+            expected = None
+        elif len(seen) > 1:
+            return conflict("multiple_matches", seen)
+        elif seen:
+            target = seen[0]
+            expected = state.get(key)
+            if _digest(target) != expected:
+                return conflict("external_edit" if expected else "missing_baseline", seen)
+        else:
+            target = _free(folder, sanitize_name(filename))
+            expected = None
 
-    existing = _find_existing(folder, task_id)
-    target = existing or _free_path(folder, sanitize_name(filename), task_id)
-    target = target.resolve()
-    if vault not in target.parents:
-        raise IntegrationError("目标文件必须在 Obsidian 库里面")
+        marked = with_marker(content, task_id)
+        if copy:
+            marked = marked.replace(_marker_line(task_id), f'bilinote_source_id: "{task_id}"', 1)
+        if expected is not None and not copy and not (attachments or []):
+            cand_bytes = marked.encode("utf-8")
+            if hashlib.sha256(cand_bytes).hexdigest() == expected:
+                return {
+                    "status": "unchanged", **baseline_fields(),
+                    "path": str(target),
+                    "relative_path": relative(target),
+                    "looks_like_vault": (vault / ".obsidian").is_dir(),
+                }
+        marked = _media(folder, marked, task_id, attachments or [])
+        data = marked.encode("utf-8")
+        if expected is not None and not copy and hashlib.sha256(data).hexdigest() == expected:
+            return {
+                "status": "unchanged", **baseline_fields(),
+                "path": str(target),
+                "relative_path": relative(target),
+                "looks_like_vault": (vault / ".obsidian").is_dir(),
+            }
 
-    status = "updated" if target.exists() else "created"
-    _atomic_write(target, with_marker(content, task_id))
-    return {
-        "status": status,
-        "path": str(target),
-        "relative_path": target.relative_to(vault).as_posix(),
-        "looks_like_vault": (vault / ".obsidian").is_dir(),
-    }
+        class Changed(Exception):
+            pass
+
+        def check():
+            if folder.resolve() != folder or any(_linked(p) for p in (folder, *folder.parents)
+                                                   if p == vault or vault in p.parents):
+                raise IntegrationError("目标目录发生变化")
+            matches = _matches(folder, task_id)
+            if matches != seen or (expected is not None and
+                                   (target not in matches or _digest(target) != expected)):
+                raise Changed()
+
+        previous = pending.get(key)
+        candidate = hashlib.sha256(data).hexdigest()
+        staged = False
+
+        def undo_pending():
+            if not staged:
+                return
+            if previous is None:
+                pending.pop(key, None)
+            else:
+                pending[key] = previous
+            try:
+                _save_mapping(pending_path, pending)
+            except OSError:
+                pass  # The persisted intent is not a committed baseline.
+
+        try:
+            check()
+            if not copy:
+                pending[key] = {"candidate": candidate, "expected": expected, "target": relative(target)}
+                _save_mapping(pending_path, pending)
+                staged = True
+                check()
+            if expected is None:
+                _publish_new(target, data)
+            else:
+                _atomic_write(target, marked, before_replace=check)
+        except (Changed, FileExistsError, FileNotFoundError):
+            undo_pending()
+            return conflict("target_changed_during_confirm", _matches(folder, task_id))
+        except OSError:
+            undo_pending()
+            raise
+        if not copy:
+            state[key] = candidate
+            try:
+                _save_mapping(state_path, state)
+            except OSError:
+                baseline_synced = False
+            else:
+                baseline_synced = True
+                pending.pop(key)
+                try:
+                    _save_mapping(pending_path, pending)
+                except OSError:
+                    pass  # State is committed; next invocation reconciles this entry.
+        return {
+            **({} if copy else baseline_fields()),
+            "status": "copied" if copy else ("updated" if expected is not None else "created"),
+            "path": str(target), "relative_path": relative(target),
+            "looks_like_vault": (vault / ".obsidian").is_dir(),
+        }
 
 
 # ---------------------------------------------------------------------------

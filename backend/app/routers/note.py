@@ -277,7 +277,10 @@ def resume_note_task(task_id: str, request_id: str) -> None:
         _active_tasks.add(task_id)
         _active_requests[task_id] = (request_id, None)
     try:
+        # 先核验排队期间写入的取消标记，避免启动瞬间误清后继续执行。
+        note_storage.check_cancellation(task_id, request_id)
         form["request_id"] = request_id
+        form.pop("continued_from_request_id", None)
         note_storage.clear_cancellation(task_id)
         note_diagnostics.start_run(task_id, request_id)
         # 记录新的请求 ID，详情页的取消按钮据此匹配当前这次运行
@@ -288,7 +291,11 @@ def resume_note_task(task_id: str, request_id: str) -> None:
         except ValueError:
             quality = DownloadQuality.medium
         options = form.get("generation_options")
-        generation_options = GenerationOptions.model_validate(options) if isinstance(options, dict) else None
+        if options is None:
+            options = {}
+        if isinstance(options, dict) and options.get("service_unavailable_retry_attempts") is None:
+            options = {**options, "service_unavailable_retry_attempts": options.get("retry_attempts") or 1}
+        generation_options = GenerationOptions.model_validate(options)
     except Exception:
         with _active_lock:
             _active_tasks.discard(task_id)
@@ -468,6 +475,14 @@ def read_note(task_id: str):
         return R.error(str(exc), code=400)
 
 
+def _sync_job_note_state(task_id: str, *, deleted: bool = False) -> None:
+    try:
+        from app.jobs.manager import get_job_manager
+        get_job_manager().sync_note_state(task_id, deleted=deleted)
+    except Exception:
+        pass
+
+
 @router.post('/notes/{task_id}/archive')
 def archive_note(task_id: str):
     try:
@@ -476,6 +491,7 @@ def archive_note(task_id: str):
                 return R.error("正在生成，暂不能归档", code=409)
             updated = note_storage.set_archived(task_id, True)
         _sync_concepts(task_id, remove=True)
+        _sync_job_note_state(task_id, deleted=False)
         return R.success(updated)
     except (ValueError, FileNotFoundError) as exc:
         return R.error(str(exc), code=409)
@@ -495,6 +511,7 @@ def restore_note(task_id: str):
     try:
         updated = note_storage.set_archived(task_id, False)
         _sync_concepts(task_id, remove=False)
+        _sync_job_note_state(task_id, deleted=False)
         return R.success(updated)
     except (ValueError, FileNotFoundError) as exc:
         return R.error(str(exc), code=409)
@@ -508,6 +525,7 @@ def permanently_delete_note(task_id: str):
                 return R.error("正在生成，暂不能删除", code=409)
             note_storage.delete_task(task_id)
         _sync_concepts(task_id, remove=True)
+        _sync_job_note_state(task_id, deleted=True)
         return R.success({"task_id": task_id})
     except (ValueError, FileNotFoundError) as exc:
         return R.error(str(exc), code=409)
@@ -519,7 +537,10 @@ def permanently_delete_note(task_id: str):
 @router.get('/notes/{task_id}/assets/{relative:path}')
 def note_image(task_id: str, relative: str):
     try:
-        return FileResponse(note_storage.asset(task_id, relative))
+        return FileResponse(
+            note_storage.asset(task_id, relative),
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
     except (ValueError, FileNotFoundError):
         raise HTTPException(status_code=404, detail="图片不存在")
 
@@ -640,7 +661,14 @@ def generate_note(data: VideoRequest, background_tasks: BackgroundTasks):
         try:
             note_storage.clear_cancellation(task_id)
             note_diagnostics.start_run(task_id, data.request_id)
+            generation_options = getattr(data, "generation_options", None) or GenerationOptions()
             form_data = data.model_dump(mode="json", exclude={"prefetched_transcript"})
+            form_data["generation_options"] = {
+                **generation_options.model_dump(mode="json"),
+                "service_unavailable_retry_attempts": generation_options.resolve_503_retry_attempts(
+                    enable_503_retry_default=True
+                ),
+            }
             note_storage.create_draft(task_id, form_data)
             if existing:
                 # Merge metadata only; keep every prior markdown version and asset.
@@ -665,6 +693,7 @@ def generate_note(data: VideoRequest, background_tasks: BackgroundTasks):
                         title=str(existing_title or task_id)[:160],
                         model_name=data.model_name or "",
                         provider_id=data.provider_id or "",
+                        payload={"request_id": data.request_id} if data.request_id else {},
                     ),
                     on_cancel=lambda tid=task_id, rid=data.request_id: note_storage.request_cancellation(tid, rid),
                 )
@@ -673,7 +702,7 @@ def generate_note(data: VideoRequest, background_tasks: BackgroundTasks):
             background_tasks.add_task(run_note_task, task_id, data.video_url, data.platform, data.quality, data.link,
                                       data.screenshot, data.model_name, data.provider_id, data.format, data.style,
                                       data.extras, data.video_understanding, data.video_interval, data.grid_size, data.frame_mode,
-                                      getattr(data, 'generation_options', None), data.request_id, data.output_language,
+                                      generation_options, data.request_id, data.output_language,
                                       data.smart_visual_keyframes, data.bilibili_errata)
         except Exception as admission_error:
             note_diagnostics.record_failure(task_id, admission_error)
@@ -757,7 +786,7 @@ def export_note_diagnostics(task_id: str):
 
 
 @router.post('/notes/{task_id}/retry-save')
-def retry_note_save(task_id: str):
+def retry_note_save(task_id: str, expected_request_id: str | None = None, expected_batch_id: str | None = None):
     try:
         note_storage.valid_id(task_id)
     except ValueError:
@@ -765,6 +794,15 @@ def retry_note_save(task_id: str):
     with _active_lock:
         if task_id in _active_tasks:
             return R.error('任务正在运行，请勿重复保存', code=409)
+        if expected_request_id is not None or expected_batch_id is not None:
+            current = (note_storage.get_task(task_id) or {}).get('formData') or {}
+            if ((expected_request_id is not None and (current.get('request_id') or '') != expected_request_id)
+                    or (expected_batch_id is not None and (current.get('batch_id') or '') != expected_batch_id)):
+                return R.error('保存记录不再属于本次请求，请刷新队列', code=409)
+        folder = note_storage._note_dir(task_id)
+        journal = folder / '_meta' / 'save-recovery.json' if folder else None
+        if journal is not None and journal.exists() and not note_storage._read_json(journal):
+            return R.error('保存记录损坏，请保留现场并查看详情', code=409)
         recovery = note_storage.save_recovery_summary(task_id)
         if not recovery['available']:
             return R.error(recovery['reason'], code=409)
@@ -790,6 +828,14 @@ def retry_note_save(task_id: str):
     finally:
         with _active_lock:
             _active_tasks.discard(task_id)
+    # 正文已经提交；不能把队列或诊断刷新失败报告为正文保存失败。
+    try:
+        from app.jobs.manager import get_job_manager
+        form_data = (saved or {}).get('formData') or {}
+        get_job_manager().resolve_save_recovered_jobs(
+            task_id, request_id=form_data.get('request_id'), batch_id=form_data.get('batch_id'))
+    except Exception:
+        pass  # 列表刷新和进程重启时会根据持久化结果再次收敛。
     try:
         diagnostics = _diagnostics_payload(task_id)
     except (OSError, ValueError):

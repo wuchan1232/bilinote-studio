@@ -65,11 +65,18 @@ async def lifespan(app: FastAPI):
         logger.info("[startup 4/5] seed_default_providers() — 初始化默认 LLM 供应商")
         seed_default_providers()
 
-        from app.services.note_storage import cleanup_completed_runs, recover_interrupted_runs
+        from app.services.note_storage import (
+            cleanup_completed_runs,
+            cleanup_deleted_checkpoints,
+            recover_interrupted_runs,
+        )
         for task_id in recover_interrupted_runs():
             logger.warning("中断任务已标记为可重试: %s", task_id)
         for pending_dir in cleanup_completed_runs():
             logger.warning("临时截图清理待重试: %s", pending_dir)
+        cleaned_checkpoints = cleanup_deleted_checkpoints()
+        if cleaned_checkpoints:
+            logger.info("已清理 %d 份已删笔记遗留检查点", len(cleaned_checkpoints))
 
         # 默认只标记中断任务等待用户继续（继续会产生模型调用）；设置 BILINOTE_AUTO_RESUME_JOBS=1 时启动即自动继续。
         from app.jobs.manager import get_job_manager

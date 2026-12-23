@@ -104,6 +104,9 @@ export default function WorkspaceRail({
   const panelOpen = useDistillQueueStore(state => state.panelOpen)
   const setPanelOpen = useDistillQueueStore(state => state.setPanelOpen)
   const [hoverPopoverOpen, setHoverPopoverOpen] = useState(false)
+  const [queueDialogOpen, setQueueDialogOpen] = useState(false)
+  const queueDialogOpenRef = useRef(false)
+  const dialogDismissGuardTimerRef = useRef<number | null>(null)
   const createWrapRef = useRef<HTMLDivElement>(null)
   const hoverOpenTimerRef = useRef<number | null>(null)
   const hoverCloseTimerRef = useRef<number | null>(null)
@@ -118,6 +121,26 @@ export default function WorkspaceRail({
       hoverCloseTimerRef.current = null
     }
   }, [])
+
+  const handleQueueDialogOpenChange = useCallback((open: boolean) => {
+    if (dialogDismissGuardTimerRef.current !== null) {
+      window.clearTimeout(dialogDismissGuardTimerRef.current)
+      dialogDismissGuardTimerRef.current = null
+    }
+    if (open) {
+      queueDialogOpenRef.current = true
+      clearHoverTimers()
+      setQueueDialogOpen(true)
+      return
+    }
+    // Defer re-enabling window Escape/outside-pointerdown listeners by one macrotask so the
+    // event that closed the Radix Dialog cannot bubble into and also close this popover.
+    dialogDismissGuardTimerRef.current = window.setTimeout(() => {
+      dialogDismissGuardTimerRef.current = null
+      queueDialogOpenRef.current = false
+      setQueueDialogOpen(false)
+    }, 0)
+  }, [clearHoverTimers])
 
   const isCreateView = active === 'create'
   const showQueuePopover = panelOpen || (isCreateView && hoverPopoverOpen)
@@ -139,9 +162,11 @@ export default function WorkspaceRail({
 
   const handleQueueHoverLeave = useCallback(() => {
     clearHoverTimers()
-    if (!isCreateView) return
+    if (!isCreateView || queueDialogOpenRef.current) return
     hoverCloseTimerRef.current = window.setTimeout(() => {
-      setHoverPopoverOpen(false)
+      if (!queueDialogOpenRef.current) {
+        setHoverPopoverOpen(false)
+      }
     }, 220)
   }, [clearHoverTimers, isCreateView])
 
@@ -152,11 +177,18 @@ export default function WorkspaceRail({
     }
   }, [clearHoverTimers, isCreateView])
 
-  useEffect(() => () => clearHoverTimers(), [clearHoverTimers])
+  useEffect(() => () => {
+    clearHoverTimers()
+    if (dialogDismissGuardTimerRef.current !== null) {
+      window.clearTimeout(dialogDismissGuardTimerRef.current)
+      dialogDismissGuardTimerRef.current = null
+    }
+  }, [clearHoverTimers])
 
   useEffect(() => {
-    if (!showQueuePopover) return
+    if (!showQueuePopover || queueDialogOpen) return
     const onPointerDown = (event: PointerEvent) => {
+      if (queueDialogOpenRef.current) return
       const target = event.target as Element | null
       if (!target) return
       if (createWrapRef.current?.contains(target)) return
@@ -165,6 +197,7 @@ export default function WorkspaceRail({
       setHoverPopoverOpen(false)
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || queueDialogOpenRef.current) return
       if (event.key === 'Escape') {
         setPanelOpen(false)
         setHoverPopoverOpen(false)
@@ -176,7 +209,7 @@ export default function WorkspaceRail({
       window.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [setPanelOpen, showQueuePopover])
+  }, [queueDialogOpen, setPanelOpen, showQueuePopover])
 
   useLayoutEffect(() => {
     if (!isVisibleRoute) return
@@ -391,6 +424,7 @@ export default function WorkspaceRail({
             }}
             onPointerEnter={clearHoverTimers}
             onPointerLeave={handleQueueHoverLeave}
+            onDialogOpenChange={handleQueueDialogOpenChange}
           />
         )}
 

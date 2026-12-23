@@ -102,3 +102,103 @@ class TranscriberSettingsTests(unittest.TestCase):
         settings.save_transcriber_settings(self.manager, transcriber_type='groq',
             connection=self.connection(api_key='first-key'))
         self.assertEqual(self.stored_key(), 'first-key')
+
+    def test_is_model_ready_uses_model_download_state_and_blocks_generate_note(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from app.routers import config as config_router
+        from app.routers import note as note_router
+        from app.transcriber import model_download_state as dl_state
+
+        model_root = Path(self.temp.name) / 'models'
+        whisper_dir = model_root / 'whisper'
+        mlx_dir = model_root / 'mlx-whisper'
+        whisper_dir.mkdir(parents=True)
+        mlx_dir.mkdir(parents=True)
+
+        def cleanup_keys():
+            for key in ('tiny', 'mlx-tiny'):
+                dl_state._status.pop(key, None)
+                dl_state._errors.pop(key, None)
+
+        self.addCleanup(cleanup_keys)
+        cleanup_keys()
+
+        with patch.object(config_router, 'get_model_dir', side_effect=lambda sub='whisper': str(model_root / sub)), \
+             patch('app.edition.require_local_transcriber'):
+            # fast-whisper 未下载
+            self.manager.update_config('fast-whisper', whisper_model_size='tiny')
+            res = self.manager.is_model_ready()
+            self.assertFalse(res['ready'])
+            self.assertFalse(res['downloading'])
+            self.assertIn('tiny', res['reason'])
+
+            # fast-whisper 正在下载
+            dl_state.mark_downloading('tiny')
+            res = self.manager.is_model_ready()
+            self.assertFalse(res['ready'])
+            self.assertTrue(res['downloading'])
+            self.assertIn('正在下载', res['reason'])
+
+            # fast-whisper 下载落盘后就绪
+            dl_state.mark_done('tiny')
+            tiny_dir = whisper_dir / 'whisper-tiny'
+            tiny_dir.mkdir()
+            (tiny_dir / 'model.bin').write_bytes(b'ok')
+            res = self.manager.is_model_ready()
+            self.assertTrue(res['ready'])
+            self.assertFalse(res['downloading'])
+
+            # mlx-whisper 未下载与下载中
+            (tiny_dir / 'model.bin').unlink()
+            self.manager.update_config('mlx-whisper', mlx_whisper_model_size='tiny')
+            res = self.manager.is_model_ready()
+            self.assertFalse(res['ready'])
+            self.assertFalse(res['downloading'])
+
+            dl_state.mark_downloading('mlx-tiny')
+            res = self.manager.is_model_ready()
+            self.assertFalse(res['ready'])
+            self.assertTrue(res['downloading'])
+
+            # mlx-whisper 下载落盘后就绪
+            dl_state.mark_done('mlx-tiny')
+            with patch.object(config_router, '_check_mlx_whisper_model_exists', return_value=True):
+                res = self.manager.is_model_ready()
+            self.assertTrue(res['ready'])
+            self.assertFalse(res['downloading'])
+
+            # 依赖导入失败时：本地引擎 fail-closed 拦截，在线引擎仍放行
+            with patch.dict('sys.modules', {'app.transcriber.model_download_state': None, 'app.routers.config': None}):
+                res_local = self.manager.is_model_ready()
+                self.assertFalse(res_local['ready'])
+                self.assertIn('无法检查本地转写模型状态', res_local['reason'])
+                self.manager.update_config('groq')
+                res_online = self.manager.is_model_ready()
+                self.assertTrue(res_online['ready'])
+
+            # 在线引擎始终就绪
+            for online in ('groq', 'bcut'):
+                self.manager.update_config(online)
+                res = self.manager.is_model_ready()
+                self.assertTrue(res['ready'])
+                self.assertFalse(res['downloading'])
+
+            # /api/generate_note 提交前拦截返回 300102
+            self.manager.update_config('fast-whisper', whisper_model_size='tiny')
+            app = FastAPI()
+            app.include_router(note_router.router, prefix='/api')
+            client = TestClient(app)
+            with patch('app.services.transcriber_config_manager.TranscriberConfigManager', return_value=self.manager), \
+                 patch.object(note_router.note_storage, 'get_task', return_value=None):
+                resp = client.post('/api/generate_note', json={
+                    'video_url': 'https://www.bilibili.com/video/BV1test00001',
+                    'platform': 'bilibili',
+                    'quality': 'fast',
+                    'model_name': 'm',
+                    'provider_id': 'p',
+                })
+            body = resp.json()
+            self.assertEqual(body['code'], 300102)
+            self.assertEqual(body['data']['reason'], 'transcriber_model_not_ready')
+            self.assertEqual(body['data']['transcriber_type'], 'fast-whisper')

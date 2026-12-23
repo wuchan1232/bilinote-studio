@@ -11,12 +11,21 @@ from app.utils.response import ResponseWrapper as R
 router = APIRouter(tags=["integrations"])
 
 
+class ObsidianAttachment(BaseModel):
+    token: str
+    source: str
+
+
 class ObsidianWriteRequest(BaseModel):
     vault_path: str
     filename: str
     content: str
     task_id: str
     subfolder: Optional[str] = None
+    conflict_action: Optional[str] = None
+    expected_target_path: Optional[str] = None
+    expected_target_sha256: Optional[str] = None
+    attachments: List[ObsidianAttachment] = Field(default_factory=list)
 
 
 class AnkiCard(BaseModel):
@@ -42,13 +51,26 @@ def write_obsidian(data: ObsidianWriteRequest):
             content=data.content,
             task_id=data.task_id,
             subfolder=data.subfolder,
+            conflict_action=data.conflict_action,
+            expected_target_path=data.expected_target_path,
+            expected_target_sha256=data.expected_target_sha256,
+            attachments=[item.model_dump() for item in data.attachments],
         )
     except integrations.IntegrationError as exc:
         return R.error(str(exc), code=400)
     except OSError as exc:
         return R.error(f"写入 Obsidian 库失败：{exc.strerror or exc}", code=500)
-    msg = "已更新 Obsidian 笔记" if result["status"] == "updated" else "已写入 Obsidian 库"
-    return R.success(result, msg=msg)
+    if result["status"] == "conflict":
+        return R.success(result, msg="目标笔记存在冲突，未写入正文")
+    if result.get("baseline_synced") is False:
+        return R.success(result, msg=result["warning"])
+    msg_map = {
+        "updated": "已更新 Obsidian 笔记",
+        "unchanged": "内容未变化，无需重写",
+        "copied": "已另存副本，原文件已保留",
+        "created": "已写入 Obsidian 库",
+    }
+    return R.success(result, msg=msg_map.get(result["status"], "已写入 Obsidian 库"))
 
 
 @router.get("/integrations/anki/status")

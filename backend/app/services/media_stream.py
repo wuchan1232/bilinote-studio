@@ -54,9 +54,86 @@ def _validate_media_candidate(raw_path: str, allowed_roots: list[Path] | None = 
     resolved = candidate.resolve()
     if _is_forbidden_system_path(resolved):
         return None
-    if allowed_roots:
-        if not any(resolved.is_relative_to(root.resolve()) for root in allowed_roots if root is not None):
+    if allowed_roots is not None:
+        if not allowed_roots or not any(resolved.is_relative_to(root.resolve()) for root in allowed_roots if root is not None):
             return None
+    return resolved
+
+
+def _allowed_media_roots() -> list[Path] | None:
+    env_roots = os.getenv("MEDIA_STREAM_ALLOWED_ROOTS")
+    if env_roots is None or env_roots == "":
+        return None
+    return [Path(p.strip()) for p in env_roots.split(os.pathsep) if p.strip()]
+
+
+def _has_symlink_or_reparse_in_chain(path: Path) -> bool:
+    current = path
+    seen: set[Path] = set()
+    while current not in seen:
+        seen.add(current)
+        parent = current.parent
+        if parent == current:
+            break
+        try:
+            info = current.lstat()
+        except OSError:
+            return True
+        if stat.S_ISLNK(info.st_mode) or (getattr(info, "st_file_attributes", 0) & 0x400):
+            return True
+        current = parent
+    return False
+
+
+def relink_note_media_path(task_id: str, raw_path: str) -> Path:
+    """Validate and atomically relink a local audio/video file to an existing note."""
+    note_storage.valid_id(task_id)
+    task = note_storage.get_task(task_id)
+    if not task:
+        raise FileNotFoundError("笔记不存在")
+    if task.get("archived_at"):
+        raise ValueError("已归档笔记不能修改原片关联，请先恢复")
+    if task.get("deletion_pending"):
+        raise ValueError("笔记正在删除，无法修改原片关联")
+
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise ValueError("请填写本机音视频文件的完整路径")
+    text = raw_path.strip()
+    if re.match(r"^https?://", text, re.IGNORECASE):
+        raise ValueError("仅支持关联本地音视频文件路径，不支持网络链接")
+    if text.startswith("\\\\") or text.startswith("//"):
+        raise ValueError("仅支持本机磁盘文件路径，不支持网络共享路径")
+    candidate = Path(text)
+    if not candidate.is_absolute():
+        raise ValueError("请填写本机音视频文件的完整绝对路径")
+    if ".." in candidate.parts:
+        raise ValueError("路径不能包含 .. 越界片段")
+    if candidate.suffix.lower() not in ALLOWED_MEDIA_EXTENSIONS:
+        raise ValueError("不支持的音视频格式，请选择常见视频或音频文件")
+    try:
+        linfo = candidate.lstat()
+    except OSError:
+        raise ValueError("找不到指定文件，请检查路径是否正确")
+    if stat.S_ISLNK(linfo.st_mode) or (getattr(linfo, "st_file_attributes", 0) & 0x400):
+        raise ValueError("不允许关联符号链接或重解析点")
+    if _has_symlink_or_reparse_in_chain(candidate):
+        raise ValueError("不允许关联符号链接或重解析点目录内的文件")
+    if not stat.S_ISREG(linfo.st_mode):
+        raise ValueError("目标路径不是普通文件")
+
+    allowed_roots = _allowed_media_roots()
+    if allowed_roots is not None and not allowed_roots:
+        raise ValueError("MEDIA_STREAM_ALLOWED_ROOTS 配置无效（未包含有效目录），已拒绝关联")
+    resolved = _validate_media_candidate(text, allowed_roots=allowed_roots)
+    if resolved is None:
+        raise ValueError("不允许访问该路径，请选择允许目录内的普通音视频文件")
+
+    media_type = guess_media_type(resolved)
+    if media_type.startswith("audio/"):
+        updates = {"file_path": str(resolved), "video_path": None}
+    else:
+        updates = {"video_path": str(resolved), "file_path": None}
+    note_storage.update_audio_metadata(task_id, updates)
     return resolved
 
 
@@ -93,8 +170,7 @@ def resolve_note_media_path(task_id: str) -> Path:
         candidates.append(form_data["video_url"])
 
     # Optional strict sandbox root override via env (defaults to trusting verified note metadata paths outside system dirs).
-    env_roots = os.getenv("MEDIA_STREAM_ALLOWED_ROOTS", "").strip()
-    allowed_roots = [Path(p.strip()) for p in env_roots.split(os.pathsep) if p.strip()] if env_roots else None
+    allowed_roots = _allowed_media_roots()
 
     for raw in candidates:
         valid = _validate_media_candidate(raw, allowed_roots=allowed_roots)
