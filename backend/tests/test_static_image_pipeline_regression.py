@@ -189,6 +189,7 @@ class StaticImagePipelineRegressionTests(unittest.TestCase):
             }, ensure_ascii=False))
 
         gpt, calls = _make_stub_gpt(self.base / "checkpoints", handler)
+        gpt.max_chunk_text_chars = 8000
         result_raw = gpt.summarize(source)
         parsed = json.loads(result_raw)
         self.assertEqual(parsed["title"], "X 长文多图实测")
