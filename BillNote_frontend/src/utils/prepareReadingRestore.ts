@@ -1,74 +1,101 @@
-/** Keep the saved location off screen until its image/layout measurements settle. */
+/**
+ * Restore saved reading position before paint without stalling on lazy or pre-sized images.
+ *
+ * Pre-sized images (`data-sized="true"`) already occupy their final box height before decode,
+ * and `loading="lazy"` images below the fold will not load while hidden—so never block reveal
+ * waiting for them or inject synthetic height placeholders.
+ */
+const MAX_RESTORE_WAIT_MS = 120
+
 export function prepareReadingRestore(viewport: HTMLElement, article: HTMLElement, restore: () => void, ready: () => void) {
   let disposed = false
   let shown = false
   let frame = 0
-  let previous = ''
-  let stableFrames = 0
+  let deadline: ReturnType<typeof setTimeout> | undefined
   let deadlineReached = false
   let fontsReady = !document.fonts || document.fonts.status === 'loaded'
-  const placeholders = new Map<HTMLImageElement, string>()
-  // Only track content images that can shift scroll height; exclude fixed-size header thumbnails.
-  const isTrackedImage = (image: HTMLImageElement) =>
-    image.dataset.restoreIgnore !== 'true' && !image.closest('.video-source-row')
-  const images = () => Array.from(article.querySelectorAll('img')).filter(isTrackedImage)
-  const reservePendingImages = () => {
-    // A stalled request must not hide the note forever. Keep a usable image box
-    // until load/error; the position tracker compensates when it is replaced.
-    images().filter(image => !image.complete).forEach(image => {
-      if (placeholders.has(image)) return
-      placeholders.set(image, image.style.minHeight)
-      image.style.minHeight = '500px'
+
+  const hasBlockingImage = () => {
+    const vpBottom = viewport.getBoundingClientRect().bottom
+    const nodes = Array.from(article.querySelectorAll('img'))
+    return nodes.some(image => {
+      if (image.complete) return false
+      if (image.dataset.restoreIgnore === 'true' || image.dataset.sized === 'true') return false
+      if (image.closest('.video-source-row')) return false
+      if (image.loading === 'lazy' || image.getAttribute('loading') === 'lazy') return false
+      return image.getBoundingClientRect().top <= vpBottom
     })
   }
-  const check = () => {
+
+  const reveal = () => {
+    if (disposed || shown) return
+    shown = true
+    if (deadline !== undefined) clearTimeout(deadline)
+    if (frame) { cancelAnimationFrame(frame); frame = 0 }
+    observer?.disconnect()
+    article.removeEventListener('load', settled, true)
+    article.removeEventListener('error', settled, true)
+    restore()
+    ready()
+  }
+
+  const armDeadline = () => {
+    if (deadline !== undefined || disposed || shown) return
+    deadline = setTimeout(() => {
+      deadlineReached = true
+      if (!disposed && !shown && viewport.clientHeight > 0) reveal()
+    }, MAX_RESTORE_WAIT_MS)
+  }
+
+  const tryReveal = () => {
     frame = 0
     if (disposed || shown || !viewport.clientHeight) return
-    if (!deadlineReached && (!fontsReady || images().some(image => !image.complete))) return
     restore()
-    const box = viewport.getBoundingClientRect()
-    const geometry = [box.top, box.width, box.height, article.getBoundingClientRect().height, viewport.scrollTop].join(':')
-    stableFrames = geometry === previous ? stableFrames + 1 : 0
-    previous = geometry
-    if (stableFrames >= 2) {
-      shown = true
-      clearTimeout(deadline)
-      observer.disconnect()
-      ready()
-    } else frame = requestAnimationFrame(check)
-  }
-  const schedule = () => {
-    if (!disposed && !shown && !frame) frame = requestAnimationFrame(check)
-  }
-  const settled = (event: Event) => {
-    const image = event.target
-    if (image instanceof HTMLImageElement && placeholders.has(image)) {
-      image.style.minHeight = placeholders.get(image)!
-      placeholders.delete(image)
-      restore()
+    if (deadlineReached || (fontsReady && !hasBlockingImage())) {
+      reveal()
+      return
     }
-    schedule()
+    armDeadline()
   }
-  const observer = new ResizeObserver(schedule)
+
+  const schedule = () => {
+    if (!disposed && !shown && !frame) frame = requestAnimationFrame(tryReveal)
+  }
+
+  const settled = () => {
+    if (!disposed && !shown && viewport.clientHeight > 0) schedule()
+  }
+
+  let observer: ResizeObserver | null = null
+
+  // Fast path: viewport is already laid out and nothing blocks geometry -> reveal synchronously before first paint.
+  if (viewport.clientHeight > 0) {
+    restore()
+    if (fontsReady && !hasBlockingImage()) {
+      shown = true
+      ready()
+      return () => { disposed = true }
+    }
+    armDeadline()
+  }
+
+  observer = new ResizeObserver(() => {
+    if (disposed || shown) return
+    if (viewport.clientHeight > 0) tryReveal()
+  })
   observer.observe(viewport)
   observer.observe(article)
   article.addEventListener('load', settled, true)
   article.addEventListener('error', settled, true)
   if (!fontsReady) void document.fonts.ready.then(() => { fontsReady = true; schedule() })
-  const deadline = setTimeout(() => {
-    if (disposed || shown) return
-    deadlineReached = true
-    reservePendingImages()
-    schedule()
-  }, 2000)
-  schedule()
+  if (viewport.clientHeight > 0) schedule()
+
   return () => {
     disposed = true
-    clearTimeout(deadline)
-    cancelAnimationFrame(frame)
-    observer.disconnect()
+    if (deadline !== undefined) clearTimeout(deadline)
+    if (frame) cancelAnimationFrame(frame)
+    observer?.disconnect()
     article.removeEventListener('load', settled, true)
     article.removeEventListener('error', settled, true)
-    placeholders.forEach((minHeight, image) => { image.style.minHeight = minHeight })
   }
 }

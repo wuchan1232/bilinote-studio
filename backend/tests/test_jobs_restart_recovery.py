@@ -424,3 +424,159 @@ def test_jobs_router_resume_interrupted_endpoint(tmp_path: Path, fake_recovery):
     finally:
         reset_job_manager()
         manager.shutdown()
+
+
+def test_resume_interrupted_respects_confirmed_job_ids_and_list_keeps_old_interrupted(tmp_path: Path, fake_recovery):
+    """51 条非活动记录含最早/最新 2 条中断：list_jobs 不截断旧中断，且按 job_ids 只恢复确认项。"""
+    from fastapi.testclient import TestClient
+
+    from app import create_app
+    from app.jobs.manager import JobManager, reset_job_manager, set_job_manager
+
+    state = tmp_path / "jobs_state.json"
+    jobs = [_job("old-int", "task-old", "QUEUED", created_at="2026-12-01T00:00:00+00:00")]
+    jobs += [
+        _job(f"ok-{i}", f"task-ok-{i}", "SUCCESS", created_at=f"2026-12-05T{i // 60:02d}:{i % 60:02d}:00+00:00")
+        for i in range(49)
+    ]
+    jobs.append(_job("new-int", "task-new", "TRANSCRIBING", created_at="2026-12-10T10:00:00+00:00"))
+    _write_state(state, jobs)
+
+    manager = JobManager(max_concurrency=1, state_file=state)
+    try:
+        snap = manager.list_jobs()
+        interrupted_ids = [j["job_id"] for j in snap.recent if j["interrupted"]]
+        assert set(interrupted_ids) == {"old-int", "new-int"}
+
+        set_job_manager(manager)
+        client = TestClient(create_app(lifespan=None))
+        resp = client.post("/api/jobs/resume-interrupted", json={"job_ids": ["new-int"]})
+        assert resp.status_code == 200
+        body = resp.json()["data"]
+        assert [j["task_id"] for j in body["resumed"]] == ["task-new"]
+        assert fake_recovery.calls == ["task-new"]
+        assert manager.get_job("old-int") is not None
+        assert manager.get_job("old-int").interrupted is True
+    finally:
+        reset_job_manager()
+        manager.shutdown()
+
+
+def test_clear_finished_keeps_failed_and_interrupted_and_dismiss_removes_single(tmp_path: Path, fake_recovery):
+    """清空已完成仅移除 SUCCESS，保留失败/取消/中断记录；单条放弃接口仅移除目标项。"""
+    from fastapi.testclient import TestClient
+
+    from app import create_app
+    from app.jobs.manager import JobManager, reset_job_manager, set_job_manager
+    from app.jobs.models import JobKind, JobSpec
+
+    state = tmp_path / "jobs_state.json"
+    _write_state(state, [
+        _job("j-ok", "t-ok", "SUCCESS", created_at="2026-12-10T09:00:00+00:00"),
+        _job("j-fail", "t-fail", "FAILED", created_at="2026-12-10T09:01:00+00:00", error_summary="网络错误"),
+        _job("j-cancel", "t-cancel", "CANCELLED", created_at="2026-12-10T09:02:00+00:00"),
+        _job("j-int", "t-int", "SUMMARIZING", created_at="2026-12-10T09:03:00+00:00"),
+    ])
+    manager = JobManager(max_concurrency=1, state_file=state)
+    gate = threading.Event()
+    try:
+        set_job_manager(manager)
+        client = TestClient(create_app(lifespan=None))
+
+        clr = client.post("/api/jobs/clear-finished")
+        assert clr.status_code == 200
+        assert clr.json()["data"]["cleared"] == 1
+        remaining_ids = {j["job_id"] for j in manager.list_jobs().recent}
+        assert remaining_ids == {"j-fail", "j-cancel", "j-int"}
+
+        # 单条放弃中断记录
+        dismiss = client.post("/api/jobs/j-int/dismiss")
+        assert dismiss.status_code == 200
+        assert dismiss.json()["data"]["dismissed"] is True
+        assert manager.get_job("j-int") is None
+        assert {j["job_id"] for j in manager.list_jobs().recent} == {"j-fail", "j-cancel"}
+
+        # 活跃任务不能被 dismiss
+        running = manager.enqueue(JobSpec(task_id="t-run", kind=JobKind.GENERATE), lambda r, t, u: gate.wait(3))
+        bad = client.post(f"/api/jobs/{running.job_id}/dismiss")
+        assert bad.json()["code"] == 409
+    finally:
+        gate.set()
+        reset_job_manager()
+        manager.shutdown()
+
+
+def test_archived_and_deleted_notes_are_not_retryable_or_counted_interrupted(tmp_path: Path, monkeypatch):
+    """已归档笔记在队列中不标 retryable、不计入 interrupted_count；恢复归档后重新可重试；已删笔记自动剔除。"""
+    from app.jobs.manager import JobManager
+    from app.services import note_storage
+
+    monkeypatch.setattr(note_storage, "ROOT", tmp_path / "notes")
+    form = {"video_url": "https://www.bilibili.com/video/BV1xx", "platform": "bilibili",
+            "model_name": "m", "provider_id": "p"}
+    _save_note(note_storage, "note-arch", form)
+    _save_note(note_storage, "note-live", form)
+    note_storage.set_status("note-arch", "FAILED")
+    note_storage.set_archived("note-arch", True)
+
+    tombstones = note_storage.ROOT / "_tombstones"
+    tombstones.mkdir(parents=True, exist_ok=True)
+    (tombstones / "note-gone.json").write_text(
+        json.dumps({"id": "note-gone", "deleted_at": "2026-12-01T00:00:00Z"}),
+        encoding="utf-8",
+    )
+
+    state = tmp_path / "jobs_state.json"
+    _write_state(state, [
+        _job("j-arch", "note-arch", "SUMMARIZING", created_at="2026-12-10T10:00:00+00:00"),
+        _job("j-live", "note-live", "QUEUED", created_at="2026-12-10T10:01:00+00:00"),
+        _job("j-gone", "note-gone", "FAILED", created_at="2026-12-10T10:02:00+00:00"),
+    ])
+    manager = JobManager(max_concurrency=1, state_file=state)
+    try:
+        assert manager.interrupted_count() == 1
+        recent = {j["job_id"]: j for j in manager.list_jobs().recent}
+        assert "j-gone" not in recent
+        assert recent["j-arch"]["retryable"] is False
+        assert recent["j-arch"]["note_archived"] is True
+        assert recent["j-live"]["retryable"] is True
+        assert recent["j-live"]["note_archived"] is False
+
+        # 恢复归档后立即可重新重试并计入中断数
+        note_storage.set_archived("note-arch", False)
+        manager.sync_note_state("note-arch", deleted=False)
+        assert manager.interrupted_count() == 2
+        refreshed = {j["job_id"]: j for j in manager.list_jobs().recent}
+        assert refreshed["j-arch"]["retryable"] is True
+        assert refreshed["j-arch"]["note_archived"] is False
+
+        # 永久删除同步清理队列记录
+        manager.sync_note_state("note-arch", deleted=True)
+        assert manager.get_job("j-arch") is None
+    finally:
+        manager.shutdown()
+
+
+def test_restart_summarizing_warns_unknown_external_request_and_cost(tmp_path: Path, fake_recovery):
+    from app.jobs.manager import JobManager
+
+    state = tmp_path / "jobs_state.json"
+    _write_state(state, [
+        _job("j-sum", "note-sum", "SUMMARIZING", created_at="2026-12-10T10:00:00+00:00"),
+        _job("j-tr", "note-tr", "TRANSCRIBING", created_at="2026-12-10T10:01:00+00:00"),
+        _job("j-q", "note-q", "QUEUED", created_at="2026-12-10T10:02:00+00:00"),
+    ])
+    manager = JobManager(max_concurrency=1, state_file=state)
+    try:
+        sum_job = manager.get_job("j-sum")
+        tr_job = manager.get_job("j-tr")
+        q_job = manager.get_job("j-q")
+        assert sum_job.interrupted is True
+        assert "外部请求状态未知" in sum_job.stage_message
+        assert "额外调用费用" in sum_job.error_summary
+        assert tr_job.stage_message == "上次运行已中断，可继续"
+        assert tr_job.error_summary == "应用重启导致任务中断"
+        assert q_job.stage_message == "上次运行已中断，可继续"
+        assert q_job.error_summary == "应用重启导致任务中断"
+    finally:
+        manager.shutdown()

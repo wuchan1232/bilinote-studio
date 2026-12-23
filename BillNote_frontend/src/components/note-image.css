@@ -1,5 +1,11 @@
 .note-image-thumbnail { display: block; max-width: 100%; margin: 1.5rem auto; padding: 0; border: 0; background: transparent; cursor: zoom-in; border-radius: 8px; }
+.note-image-thumbnail[data-sized="true"] { position: relative; overflow: hidden; }
+.note-image-thumbnail[data-sized="true"][data-loaded="false"][data-error="false"] { background: color-mix(in srgb, var(--surface-text, currentColor) 5%, transparent); }
 .markdown-body .note-image-thumbnail img { display: block; max-height: 500px; max-width: 100%; object-fit: contain; border-radius: 8px; background: transparent; }
+.markdown-body .note-image-thumbnail[data-sized="true"] img { width: 100%; height: 100%; transition: opacity 140ms var(--ease-apple, ease-out); }
+.markdown-body .note-image-thumbnail[data-sized="true"][data-loaded="false"][data-error="false"] img { opacity: 0; }
+html[data-reduced-motion="true"] .markdown-body .note-image-thumbnail[data-sized="true"] img { transition: none; }
+@media (prefers-reduced-motion: reduce) { .markdown-body .note-image-thumbnail[data-sized="true"] img { transition: none; } }
 .note-image-thumbnail:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; }
 .note-image-backdrop { position: fixed; inset: 0; z-index: 100; background: rgb(8 10 14 / 82%); backdrop-filter: blur(6px); }
 .note-image-dialog { position: fixed; inset: 0; z-index: 101; color: #f1f3f5; outline: none; background: transparent; }

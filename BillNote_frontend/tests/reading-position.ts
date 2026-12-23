@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict'
-import { captureReadingPosition, findReadingAnchor, parseReadingPosition, trackReadingPosition } from '../src/utils/readingPosition'
+import { captureReadingPosition, findReadingAnchor, isTopReadingPosition, parseReadingPosition, trackReadingPosition } from '../src/utils/readingPosition'
+import { prepareReadingRestore } from '../src/utils/prepareReadingRestore'
+import {
+  clearImageDimensionsCache,
+  extractImageFilename,
+  normalizeImageCacheKey,
+  noteImageAspectRatioCss,
+  noteImageMaxWidthCss,
+  rememberImageDimensions,
+  resolveNoteImageDimensions,
+} from '../src/utils/noteImageDimensions'
 import { interfaceDefaults } from '../src/store/interfaceStore'
 import { READER_PAN_START, READER_PAN_END } from '../src/utils/readerPan'
 
@@ -140,3 +150,103 @@ assert.equal(progress, 63, '松手同步最终百分比')
 tracker.dispose()
 assert.equal((saved.at(-1) as { progress: number }).progress, .625, '笔输入最终位置可立即保存')
 console.log('PASS pen/touch reading position: restoration takeover, deferred feedback, final save')
+
+// Top-position detection skips opening overlay when saved at top.
+assert.equal(isTopReadingPosition(null), true)
+assert.equal(isTopReadingPosition({ progress: 0 }), true)
+assert.equal(isTopReadingPosition({ progress: 0, block: 0, offset: 0 }), true)
+assert.equal(isTopReadingPosition({ progress: 0.0005, block: 0, offset: 1 }), true)
+assert.equal(isTopReadingPosition({ progress: 0.05 }), false)
+assert.equal(isTopReadingPosition({ progress: 0, block: 2, offset: 0 }), false)
+assert.equal(isTopReadingPosition({ progress: 0, block: 0, offset: 24 }), false)
+
+// Structured note anchor resolution works when .structured-note-shell is present.
+const structBlockTops = [0, 220, 680]
+const structViewport = new Viewport()
+structViewport.scrollHeight = 1400
+const structShell = {
+  querySelectorAll: () => structBlockTops.map(top => ({ getBoundingClientRect: () => ({ top: top - structViewport.scrollTop }) })),
+}
+const structArticle = {
+  querySelector: (selector: string) => (selector === '.structured-note-shell' ? structShell : null),
+  querySelectorAll: () => [{ getBoundingClientRect: () => ({ top: -structViewport.scrollTop }) }],
+} as unknown as HTMLElement
+const structTracker = trackReadingPosition(structViewport as unknown as HTMLElement, structArticle, {
+  autoRestore: true,
+  saved: { progress: 0.4, block: 1, offset: 30 },
+  onProgress: () => {},
+  onSave: () => {},
+})
+assert.equal(structViewport.scrollTop, 250, '结构化笔记应按语义块而非整壳 div 锚定滚动位置')
+structTracker.dispose()
+
+// prepareReadingRestore must never deadlock on loading="lazy" or pre-sized images.
+Object.assign(globalThis, { document: { fonts: { status: 'loaded', ready: Promise.resolve() } } })
+const makeFakeImg = (opts: { complete: boolean; lazy?: boolean; sized?: boolean; top?: number }) => ({
+  complete: opts.complete,
+  loading: opts.lazy ? 'lazy' : 'eager',
+  dataset: { sized: opts.sized ? 'true' : 'false' },
+  style: { minHeight: '' },
+  getAttribute: (name: string) => (name === 'loading' && opts.lazy ? 'lazy' : null),
+  closest: () => null,
+  getBoundingClientRect: () => ({ top: opts.top ?? 0 }),
+})
+const lazyImgs = Array.from({ length: 32 }, (_, idx) => makeFakeImg({ complete: false, lazy: true, sized: true, top: idx * 450 }))
+const restoreViewport = new Viewport()
+restoreViewport.clientHeight = 700
+restoreViewport.getBoundingClientRect = () => ({ top: 0, right: 800, bottom: 700 })
+const restoreArticle = Object.assign(new EventTarget(), {
+  querySelectorAll: (sel: string) => (sel === 'img' ? lazyImgs : []),
+}) as unknown as HTMLElement
+let restoredCount = 0
+let readyCount = 0
+const stopLazy = prepareReadingRestore(
+  restoreViewport as unknown as HTMLElement,
+  restoreArticle,
+  () => { restoredCount++ },
+  () => { readyCount++ },
+)
+assert.equal(readyCount, 1, '带 32 张未加载懒加载图时应同步立刻放行，绝不等 2 秒超时')
+assert.ok(restoredCount >= 1, '放行前已执行位置恢复')
+assert.equal(lazyImgs.every(img => img.style.minHeight === ''), true, '绝不注入 500px 假占位高度')
+stopLazy()
+
+// Hidden viewport waits for clientHeight > 0 via ResizeObserver, then reveals immediately.
+const hiddenViewport = new Viewport()
+hiddenViewport.clientHeight = 0
+hiddenViewport.getBoundingClientRect = () => ({ top: 0, right: 800, bottom: 0 })
+let hiddenReady = 0
+const stopHidden = prepareReadingRestore(
+  hiddenViewport as unknown as HTMLElement,
+  restoreArticle,
+  () => {},
+  () => { hiddenReady++ },
+)
+assert.equal(hiddenReady, 0, '容器隐藏（高度为 0）时保持等待')
+hiddenViewport.clientHeight = 700
+hiddenViewport.getBoundingClientRect = () => ({ top: 0, right: 800, bottom: 700 })
+resized?.()
+assert.equal(hiddenReady, 1, '容器变为可见后立即可视放行')
+stopHidden()
+
+// Image dimension lookup & exact box formula tests.
+clearImageDimensionsCache()
+assert.equal(
+  normalizeImageCacheKey('http://127.0.0.1:8483/api/notes/t1/assets/images/shot_1.jpg?token=secret123#frag'),
+  'http://127.0.0.1:8483/api/notes/t1/assets/images/shot_1.jpg',
+)
+assert.equal(extractImageFilename('http://127.0.0.1:8483/api/notes/t1/assets/images/shot%201.jpg?token=abc'), 'shot 1.jpg')
+assert.deepEqual(
+  resolveNoteImageDimensions('http://127.0.0.1:8483/api/notes/t1/assets/images/shot_1.jpg?token=abc', { 'shot_1.jpg': [1862, 1168] }),
+  [1862, 1168],
+)
+rememberImageDimensions('http://127.0.0.1:8483/api/notes/t1/assets/images/shot_1.jpg?token=old', 1280, 720)
+assert.deepEqual(
+  resolveNoteImageDimensions('http://127.0.0.1:8483/api/notes/t1/assets/images/shot_1.jpg?token=new', null),
+  [1280, 720],
+  '跨 token 切换仍命中前端尺寸记忆缓存',
+)
+assert.equal(noteImageMaxWidthCss([1862, 1168]), 'min(100%, 1862px, calc(500px * 1862 / 1168))')
+assert.equal(noteImageAspectRatioCss([1862, 1168]), '1862 / 1168')
+clearImageDimensionsCache()
+console.log('PASS instant restore & exact image dimensions: top skip, structured anchors, zero-wait lazy images, dimension cache & box formula')

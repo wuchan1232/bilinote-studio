@@ -14,6 +14,7 @@ interface RegenerateConfirmDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   onConfirm: () => Promise<void> | void
+  onCloseAutoFocus?: (event: Event) => void
   disabled?: boolean
   title?: string
   description?: string
@@ -25,6 +26,7 @@ export function RegenerateConfirmDialog({
   open,
   onOpenChange,
   onConfirm,
+  onCloseAutoFocus,
   disabled = false,
   title = '重新生成笔记？',
   description = '按原设置重新发起生成请求，可能产生模型调用费用；已有版本将保留。',
@@ -66,6 +68,7 @@ export function RegenerateConfirmDialog({
       <DialogContent
         role="alertdialog"
         showCloseButton={!submitting}
+        onCloseAutoFocus={onCloseAutoFocus}
         onEscapeKeyDown={event => {
           if (submitting) event.preventDefault()
         }}
@@ -104,6 +107,7 @@ interface CancelGenerationDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   onConfirm: () => Promise<void> | void
+  onCloseAutoFocus?: (event: Event) => void
   disabled?: boolean
   title?: string
   description?: string
@@ -115,6 +119,7 @@ export function CancelGenerationDialog({
   open,
   onOpenChange,
   onConfirm,
+  onCloseAutoFocus,
   disabled = false,
   title = '取消这次生成？',
   description = '已发出的请求可能继续计费；结束后不再发起后续请求。已有笔记版本会保留。',
@@ -156,6 +161,7 @@ export function CancelGenerationDialog({
       <DialogContent
         role="alertdialog"
         showCloseButton={!submitting}
+        onCloseAutoFocus={onCloseAutoFocus}
         onEscapeKeyDown={event => {
           if (submitting) event.preventDefault()
         }}

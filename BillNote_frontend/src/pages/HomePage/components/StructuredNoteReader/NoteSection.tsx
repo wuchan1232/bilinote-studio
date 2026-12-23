@@ -1,6 +1,8 @@
-import { Fragment, memo, useMemo, type MouseEvent } from 'react'
+import { Fragment, memo, useContext, useMemo, type MouseEvent } from 'react'
 import { RefreshCw } from 'lucide-react'
 import NoteImage from '@/components/NoteImage'
+import { NoteImageDimensionsContext } from '@/components/NoteImageChatContext'
+import { noteImageMaxWidthCss, resolveNoteImageDimensions } from '@/utils/noteImageDimensions'
 import type { UserAnnotationRecord } from '@/services/note'
 import {
   sectionPlainSummary,
@@ -163,6 +165,7 @@ function NoteSection({
   onDeleteTakeaway,
   onDeleteBlock,
 }: NoteSectionProps) {
+  const imageDimensions = useContext(NoteImageDimensionsContext)
   const annoById = useMemo(
     () => new Map((section.annotations || []).map(a => [a.id, a])),
     [section.annotations],
@@ -417,11 +420,16 @@ function NoteSection({
       const resolvedSrc = resolveImageSrc(block.image_url, baseURL, resourceBase)
       const imageUrl = localFlashcardPath(resolvedSrc, baseURL || window.location.origin)
       const caption = block.caption || `视频截图 ${block.label || ''}`.trim()
+      const dims = resolveNoteImageDimensions(resolvedSrc, imageDimensions)
       noteText = `![${caption}](${block.image_url})`
       node = (
         <figure className="note-screenshot-figure">
-          <div className="note-screenshot-frame">
-            <NoteImage src={resolvedSrc} alt={caption} />
+          <div
+            className="note-screenshot-frame"
+            data-sized={dims ? 'true' : 'false'}
+            style={dims ? { width: noteImageMaxWidthCss(dims) } : undefined}
+          >
+            <NoteImage src={resolvedSrc} alt={caption} intrinsicDimensions={dims} fillContainer={Boolean(dims)} />
             {imageUrl && onCreateImageOcclusion && (
               <button type="button" className="screenshot-occlusion-btn"
                 onClick={e => {

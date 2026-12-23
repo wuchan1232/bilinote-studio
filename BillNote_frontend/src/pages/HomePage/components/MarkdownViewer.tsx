@@ -3,14 +3,17 @@ import { useSourceNavigationStore } from '@/store/sourceNavigationStore'
 import { usePlaybackClockStore } from '@/store/playbackClockStore'
 import { resolveQuoteTargets } from '@/utils/quoteSource'
 import { resolveSearchTarget, scrollToSearchMatch } from '@/utils/searchLocation'
-import { Play, Headphones, Sparkles, Loader2, Pencil, Undo2, Redo2, X } from 'lucide-react'
+import { Play, Headphones, Sparkles, Loader2, Pencil, Undo2, Redo2, X, Link2 } from 'lucide-react'
 import { toast } from 'react-hot-toast'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 import {
   createUserAnnotation,
   deleteUserAnnotation,
   getNoteLearningState,
   getNoteMediaInfo,
   noteMediaStreamUrl,
+  relinkNoteMedia,
   translateNoteCaptions,
   updateNoteContent,
   updateNoteLearningState,
@@ -23,7 +26,7 @@ import { findSegmentIndexForTime, resolveOnlineVideoEmbed, resolveTimestampActio
 import type { MediaSeekCommand } from './MiniMediaPlayer'
 import { buildOriginTimeUrl } from '@/types/structuredNote'
 import { usePurposeModelStore } from '@/store/purposeModelStore'
-import { NoteImageChatContext, type NoteImageChatTarget } from '@/components/NoteImageChatContext'
+import { NoteImageChatContext, NoteImageDimensionsContext, type NoteImageChatTarget } from '@/components/NoteImageChatContext'
 import ReadingChatLayout from './ReadingChatLayout'
 import 'github-markdown-css/github-markdown-light.css'
 import { useTaskStore } from '@/store/taskStore'
@@ -148,6 +151,10 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const lastSeekSource = useRef<typeof source | null>(null)
   const [miniPlayerOpen, setMiniPlayerOpen] = useState(false)
   const [mediaSeekCommand, setMediaSeekCommand] = useState<MediaSeekCommand | null>(null)
+  const [relinkOpen, setRelinkOpen] = useState(false)
+  const [relinkPath, setRelinkPath] = useState('')
+  const [relinkSubmitting, setRelinkSubmitting] = useState(false)
+  const [relinkError, setRelinkError] = useState('')
   const [structuredAnchor, setStructuredAnchor] = useState<StructuredFocusAnchor | null>(null)
   const [upgradingStructured, setUpgradingStructured] = useState(false)
   const [noteEditMode, setNoteEditMode] = useState(false)
@@ -164,6 +171,9 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   useEffect(() => {
     setMiniPlayerOpen(false)
     setMediaSeekCommand(null)
+    setRelinkOpen(false)
+    setRelinkError('')
+    setRelinkSubmitting(false)
     pendingSeek.current = null
     lastSeekSource.current = null
     setStudyTask('')
@@ -679,6 +689,49 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     setMiniPlayerOpen(false)
   }, [])
 
+  const canRelinkLocalMedia = Boolean(
+    currentTaskId
+    && hasReadableBody
+    && taskPlatform === 'local'
+    && mediaInfo
+    && !mediaAvailable
+    && !onlineEmbed
+    && !currentTask?.archived_at,
+  )
+
+  const openRelinkDialog = useCallback(() => {
+    const audioMeta = currentTask?.audioMeta as (typeof currentTask extends { audioMeta: infer A } ? A & { video_path?: string | null } : { file_path?: string; video_path?: string | null }) | undefined
+    const fallbackPath = audioMeta?.video_path || audioMeta?.file_path || currentTask?.formData?.video_url || ''
+    setRelinkPath(typeof fallbackPath === 'string' && !/^https?:\/\//i.test(fallbackPath) ? fallbackPath : '')
+    setRelinkError('')
+    setRelinkOpen(true)
+  }, [currentTask])
+
+  const submitRelinkMedia = useCallback(async () => {
+    if (!currentTaskId || relinkSubmitting) return
+    const trimmed = relinkPath.trim()
+    if (!trimmed) {
+      setRelinkError('请填写本机音视频文件的完整路径')
+      return
+    }
+    setRelinkSubmitting(true)
+    setRelinkError('')
+    try {
+      const next = await relinkNoteMedia(currentTaskId, trimmed)
+      setMediaInfo(next)
+      setRelinkOpen(false)
+      toast.success('已重新关联本地原片')
+    } catch (error) {
+      const msg = (error as { response?: { data?: { detail?: string; msg?: string } }; message?: string })
+        ?.response?.data?.detail
+        || (error as { response?: { data?: { msg?: string } } })?.response?.data?.msg
+        || (error instanceof Error ? error.message : '关联失败，请检查路径后重试')
+      setRelinkError(msg)
+    } finally {
+      setRelinkSubmitting(false)
+    }
+  }, [currentTaskId, relinkPath, relinkSubmitting, setMediaInfo])
+
   const handleCloseRightDock = useCallback(() => {
     freezeForRightDock(true)
     setRightDockTab(null)
@@ -1060,6 +1113,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                     </button>
                   </div>
                 )}
+                <NoteImageDimensionsContext.Provider value={currentTask.image_dimensions ?? null}>
                 <NoteImageChatContext.Provider value={imageChatTarget}>
                 <ReadingSelection
                   key={`${currentTask.id}:${activeVersionId}`}
@@ -1143,6 +1197,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                   </Suspense>
                 )}
                 </NoteImageChatContext.Provider>
+                </NoteImageDimensionsContext.Provider>
               </ReaderPane>
             </div>
           )
@@ -1203,6 +1258,25 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
             </button>
           )
         })()}
+        {canRelinkLocalMedia && (
+          <button
+            type="button"
+            className="apple-pip-reopen-fab !w-auto !px-3.5 gap-1.5 text-xs font-medium"
+            style={{
+              background: 'var(--glass-bg)',
+              backdropFilter: 'var(--glass-blur)',
+              WebkitBackdropFilter: 'var(--glass-blur)',
+              border: '1px solid var(--glass-border)',
+              color: 'var(--reading-accent, var(--primary))',
+            }}
+            aria-label="重新关联原片"
+            title="原片文件已移动或重命名，点击重新关联"
+            onClick={openRelinkDialog}
+          >
+            <Link2 size={14} strokeWidth={1.85} aria-hidden="true" />
+            <span>重新关联原片</span>
+          </button>
+        )}
         {(miniPlayerMounted || (miniPlayerOpen && playerAvailable)) && (
           <Suspense fallback={null}>
             <MiniMediaPlayer
@@ -1296,6 +1370,55 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
             />
           </Suspense>
         )}
+        <Dialog open={relinkOpen} onOpenChange={open => { if (!relinkSubmitting) setRelinkOpen(open) }}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>重新关联本地原片</DialogTitle>
+            </DialogHeader>
+            <form
+              className="grid gap-3"
+              onSubmit={event => {
+                event.preventDefault()
+                void submitRelinkMedia()
+              }}
+            >
+              <Input
+                value={relinkPath}
+                onChange={event => {
+                  setRelinkPath(event.target.value)
+                  if (relinkError) setRelinkError('')
+                }}
+                placeholder="例如 D:\Videos\lesson.mp4"
+                aria-label="本地原片文件路径"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                disabled={relinkSubmitting}
+              />
+              {relinkError && (
+                <p className="text-xs text-destructive" role="alert">{relinkError}</p>
+              )}
+              <DialogFooter>
+                <button
+                  type="button"
+                  className="rounded-full border border-[var(--surface-border)] px-3.5 py-1.5 text-xs text-foreground transition-colors hover:bg-[var(--surface-hover)]"
+                  disabled={relinkSubmitting}
+                  onClick={() => setRelinkOpen(false)}
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[var(--action-primary-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--action-primary-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                  disabled={relinkSubmitting}
+                >
+                  {relinkSubmitting && <Loader2 size={12} className="generation-spin" aria-hidden="true" />}
+                  确认关联
+                </button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
       </ReadingChatLayout>
     </MarkdownHeader>
   )

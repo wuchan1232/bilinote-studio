@@ -112,7 +112,7 @@ STRUCTURED_NOTE_SCHEMA_TEMPLATE = '''输出 JSON Schema（严格遵守以下顶�
   ]
 }'''
 
-STRUCTURED_NOTE_INSTRUCTIONS = '''
+_STRUCTURED_PREAMBLE = '''
 你正在为 BiliNote-Studio 生成「结构化 JSON 笔记（Schema v1）」。仅输出单个合法 JSON 对象，严禁输出 Markdown 文本或 ```json 代码块围栏。
 语言规则：默认使用简体中文撰写标题、主干正文、表格、详注与自测题；代码、命令、API/参数名、产品专有名词与英文界面原菜单项保留原文（若下方的输出语言规则或用户整理偏好指定了其他语言，则以其为准）。
 
@@ -123,7 +123,9 @@ STRUCTURED_NOTE_INSTRUCTIONS = '''
 - 未收到图片时，不得声称看过画面；截图候选时间及理由只是定位线索，不是视觉证据。
 - 作者纠正前文时，保留最终正确做法及纠错原因，不把错误示范当推荐步骤。
 
-正文三档去水份裁剪规则（告别均匀流水账）：
+'''
+
+STRUCTURED_NOTE_INSTRUCTIONS = _STRUCTURED_PREAMBLE + '''正文三档去水份裁剪规则（告别均匀流水账）：
 1. core_takeaways（核心重锤）：每节提炼 1~2 句最关键判断或红线结论；关键句用 emphasis="hl"、关键原则用 "ul"、风险/边界警告用 "wave"、参数/命令/数值胶囊用 "code"。
 2. blocks（精简主干）：写短平快的实操/原理短句，删去“作者认为/接下来介绍/换句话说”等过渡套话；过场铺垫一句话带过。严禁在正文或标题文本内穿插 *Content-[...] 或时间戳！所有时间定位统一放在 section.time_ranges 与 annotation.timestamp 中。
 3. annotations（隐藏详注，宁缺毋滥，直白处不硬凑）：仅在重难点处通过 span.annotation_id 挂载：
@@ -149,6 +151,22 @@ STRUCTURED_NOTE_INSTRUCTIONS = '''
   - explanation：<=2 句精炼解析
 
 ''' + STRUCTURED_NOTE_SCHEMA_TEMPLATE + '\n'
+
+# The single-pass knowledge path has no intermediate cards. Compact forms
+# expand to Schema v1 in structured_note before display, export or editing.
+KNOWLEDGE_DIRECT_INSTRUCTIONS = _STRUCTURED_PREAMBLE + '''
+直接按知识关系成章。先提炼问题和关键例子，把散落的补充与原片时间段归到对应主题，不输出中间分析或素材卡。每节 1~2 句 core_takeaways，先用直白语言说明机制或判断，再用原片细节解释。保留关键限定、数字、单位、公式和纠错依据。正文和标题不用时间戳或 *Content 标记。
+用结构替代重复叙述，同一信息只讲一次：
+- 有连续推导、状态变化或信息传递时，用 flow_chain 表示 3~6 个短步骤，保留中间因果，不另写相同长段。并列案例、易混概念、条件差异用 comparison 表；数值与参数用 params 表，排错用 troubleshooting 表。最多 4 列，单格不超 30 字。独立例子可用 list。无合适关系时保留短段落。
+- 核心概念节优先挂 1~2 个有增量的批注，用 why 解释难点、case 展开原例、pit 指出误区或边界。annotation_id 必须挂在对应短句，不重复主干；short_hint 至多24字，timestamp 指向证据。关键判断可用 hl、ul，风险用 wave，参数用 code。
+- 对有原理、典型例子或易错判断的主要章节，各出一道能检验理解的三选一情境题，优先复用原例。掩去答案仍应有唯一解，另两项对应不同的真实误解。正确位置分散。背景、过渡、纯罗列及同质内容不出题。题干短、解析点明原因。
+下例仅示字段与紧凑写法，不复制占位词，不要求每节出现所有组件。普通段落用 text，表格每行是单元格数组，步骤、列表项及选项用字符串。强调或挂批注时用 spans。省略空字段、默认样式和无用空格，切勿输出图片 URL。
+{"schema_version":1,"note_style":"knowledge","title":"主题","sections":[{"id":"sec-1","title":"概念标题","time_ranges":[{"start":"01:20","end":"03:45"}],"core_takeaways":[{"spans":[{"text":"核心判断","emphasis":"hl","annotation_id":"a1"}]}],"blocks":[{"type":"paragraph","text":"解释关键条件"},{"type":"flow_chain","steps":["起因","机制","结果"]},{"type":"table","table_kind":"comparison","columns":["条件","结果"],"rows":[["条件甲","结果甲"],["条件乙","结果乙"]]},{"type":"list","items":["示例一","示例二"]}],"annotations":[{"id":"a1","kind":"why","short_hint":"提示","full_detail":"原理详解","timestamp":"01:45"}],"quiz":{"short_prompt":"简短问题","full_question":"场景判断题","options":["选项一","选项二","选项三"],"correct_key":"A","explanation":"简述依据"}}]}
+'''
+
+KNOWLEDGE_SCREENSHOT_RULES = '''
+已启用配图。在有视觉证据的主要知识点，优先从提供的画面中选一张最能说明原例、关系图、演算过程或前后变化的图，紧跟对应内容插入 {"type":"screenshot","timestamp":"mm:ss","caption":"点明读图重点"}。不同章节不重复配图，无信息增量则略过。只用给出的原片时间（超一小时用 hh:mm:ss），无图时仅依据转写定位并标明待核对。
+'''
 
 STRUCTURED_SCREENSHOT_RULES = '''
 视觉配图规则（已启用截图）：

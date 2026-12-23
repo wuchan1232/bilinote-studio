@@ -15,6 +15,7 @@ import os
 import re
 import threading
 import time
+from email.utils import parsedate_to_datetime
 from collections import deque
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -173,6 +174,13 @@ def retry_after_seconds(exc) -> float | None:
         seconds = parse_duration(headers.get(key))
         if seconds is not None:
             return seconds
+        if key == "retry-after" and headers.get(key):
+            try:
+                instant = parsedate_to_datetime(str(headers[key]))
+                if instant.tzinfo is not None:
+                    return max(0.0, instant.timestamp() - time.time())
+            except (TypeError, ValueError, OverflowError, OSError):
+                pass
     match = _TRY_AGAIN.search(str(exc))
     if match:
         return parse_duration(match.group(1).strip().rstrip("."))

@@ -6,6 +6,7 @@ import hashlib
 import json
 import time
 import re
+import random
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -41,10 +42,12 @@ class UniversalGPT(GPT):
         self.link = False
         self.max_request_bytes = int(os.getenv("OPENAI_MAX_REQUEST_BYTES", str(45 * 1024 * 1024)))
         # Local workload policies, not claims about any supplier's hard limits.
-        self.max_chunk_seconds = max(1, int(os.getenv("OPENAI_NOTE_CHUNK_SECONDS", "600")))
-        self.max_chunk_text_chars = max(1, int(os.getenv("OPENAI_NOTE_CHUNK_TEXT_CHARS", "8000")))
-        self.max_merge_text_chars = max(1, int(os.getenv("OPENAI_NOTE_MERGE_TEXT_CHARS", "24000")))
+        self.max_chunk_seconds = max(1, int(os.getenv("OPENAI_NOTE_CHUNK_SECONDS", "1800")))
+        self.max_chunk_text_chars = max(1, int(os.getenv("OPENAI_NOTE_CHUNK_TEXT_CHARS", "30000")))
+        self.max_chunk_images = max(1, int(os.getenv("OPENAI_NOTE_CHUNK_IMAGES", "16")))
+        self.max_merge_text_chars = max(1, int(os.getenv("OPENAI_NOTE_MERGE_TEXT_CHARS", "60000")))
         self.max_length_split_depth = min(3, max(0, int(os.getenv("OPENAI_NOTE_LENGTH_SPLIT_DEPTH", "2"))))
+        self._intermediate_step = False
         self.checkpoint_dir = Path(os.getenv("NOTE_OUTPUT_DIR", "note_results"))
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         # 初始化时缓存重试配置，避免每次请求重复读取环境变量
@@ -60,7 +63,28 @@ class UniversalGPT(GPT):
         # Optional callable(seconds, reason) so the job can show why it is waiting.
         self.rate_limit_notifier = None
 
-    def configure_generation(self, options=None, recorder=None):
+    def _resolve_sdk_timeout_seconds(self, *, enable_503_retry_default: bool) -> float:
+        raw_override = os.getenv("OPENAI_REQUEST_TIMEOUT_SECONDS", "").strip()
+        if raw_override:
+            try:
+                parsed = float(raw_override)
+                if parsed == parsed and parsed not in (float("inf"), float("-inf")):
+                    return min(600.0, max(10.0, parsed))
+            except ValueError:
+                pass
+        if enable_503_retry_default:
+            raw_note = os.getenv("OPENAI_NOTE_TIMEOUT_SECONDS", "").strip()
+            if raw_note:
+                try:
+                    parsed = float(raw_note)
+                    if parsed == parsed and parsed not in (float("inf"), float("-inf")):
+                        return min(600.0, max(30.0, parsed))
+                except ValueError:
+                    pass
+            return 240.0
+        return 120.0
+
+    def configure_generation(self, options=None, recorder=None, *, enable_503_retry_default=False):
         # Imported lazily to preserve offline legacy clients that only build prompts.
         from app.models.generation_options import GenerationOptions
         options = options if isinstance(options, GenerationOptions) else GenerationOptions.model_validate(options or {})
@@ -70,21 +94,26 @@ class UniversalGPT(GPT):
         self.max_chunk_seconds = options.chunk_seconds
         self.max_chunk_text_chars = options.chunk_text_chars
         self._max_retry_attempts = options.retry_attempts
+        # Only the note admission path may opt in; comparisons can carry note options too.
+        self._note_503_attempts = options.resolve_503_retry_attempts(
+            enable_503_retry_default=enable_503_retry_default
+        )
         self._max_http_attempts = options.max_requests
         self._http_attempt_count = self._logical_request_count = 0
+        timeout_seconds = self._resolve_sdk_timeout_seconds(enable_503_retry_default=enable_503_retry_default)
         # One explicit retry layer owns billing/attempt accounting.
         if callable(getattr(self.client, 'with_options', None)):
-            self.client = self.client.with_options(max_retries=0, timeout=120.0)
+            self.client = self.client.with_options(max_retries=0, timeout=timeout_seconds)
         elif hasattr(self.client, 'max_retries'):
             self.client.max_retries = 0
             if hasattr(self.client, 'timeout'):
-                self.client.timeout = 120.0
+                self.client.timeout = timeout_seconds
         if recorder:
             recorder.set_effective(dict(temperature=options.temperature,
                 reasoning_effort=None if options.reasoning_effort == 'auto' else options.reasoning_effort,
                 max_output_tokens=options.max_output_tokens, output_token_parameter=self._output_token_parameter(), chunk_seconds=options.chunk_seconds,
                 chunk_text_chars=options.chunk_text_chars, max_requests=options.max_requests,
-                retry_attempts=options.retry_attempts, sdk_max_retries=0, sdk_timeout_seconds=120.0))
+                retry_attempts=options.retry_attempts, service_unavailable_retry_attempts=self._note_503_attempts, sdk_max_retries=0, sdk_timeout_seconds=timeout_seconds))
         return self
 
     def _audit_event(self, event, **context):
@@ -252,16 +281,17 @@ class UniversalGPT(GPT):
             "model": self.model,
             # Billing and retry ceilings govern continuation, not source identity.
             # Raising them must resume completed chunks rather than bill them again.
-            "generation_options": (self._generation_options.model_dump(mode='json', exclude={'price', 'max_requests', 'retry_attempts'})
+            "generation_options": (self._generation_options.model_dump(mode='json', exclude={'price', 'max_requests', 'retry_attempts', 'service_unavailable_retry_attempts'})
                 if getattr(self, '_generation_options', None) else None),
             "backend_identity": getattr(self, 'backend_identity', ''),
             "temperature": self.temperature,
             "max_request_bytes": self.max_request_bytes,
             "chunk_contract": "time-text-bounded-2",
             "length_split_call_budget": 15,
-            "max_chunk_seconds": getattr(self, 'max_chunk_seconds', 600),
-            "max_chunk_text_chars": getattr(self, 'max_chunk_text_chars', 8000),
-            "max_merge_text_chars": getattr(self, 'max_merge_text_chars', 24000),
+            "max_chunk_seconds": getattr(self, 'max_chunk_seconds', 1800),
+            "max_chunk_text_chars": getattr(self, 'max_chunk_text_chars', 30000),
+            "max_chunk_images": getattr(self, 'max_chunk_images', 16),
+            "max_merge_text_chars": getattr(self, 'max_merge_text_chars', 60000),
             "max_length_split_depth": getattr(self, 'max_length_split_depth', 2),
             "title": source.title,
             "tags": source.tags,
@@ -378,10 +408,33 @@ class UniversalGPT(GPT):
             or "only the default" in raw
         )
 
+    def _intermediate_reasoning_effort(self):
+        """中间机械步骤（抽卡片、卡片压缩、格式修复）在思考自动时对已知推理模型降到 low。"""
+        model_tail = (self.model or '').lower().split('/')[-1]
+        if model_tail in ('deepseek-flash', 'deepseek-v4-pro'):
+            return 'low'
+        protocol = getattr(self.client, 'protocol', 'openai-chat')
+        if not isinstance(protocol, str):
+            protocol = 'openai-chat'
+        try:
+            from app.services.ai_runtime import reasoning_choices
+            if 'low' in reasoning_choices(self.model, protocol):
+                return 'low'
+            return None
+        except Exception:
+            if protocol == 'anthropic':
+                return None
+            if re.match(r'(?:gemini-(?:2\.5|3)|gpt-[56]|o[134])(?:[.-]|$)', model_tail):
+                return 'low'
+            return None
+
     def _create_once(self, messages, *, reason='initial', omit_temperature=False):
         cancel_check = getattr(self, 'generation_cancel_check', None)
         if callable(cancel_check):
             cancel_check()
+        retry_stop = getattr(self, '_busy_retry_http_stop', None)
+        if retry_stop is not None and self._http_attempt_count >= retry_stop:
+            raise ValueError('已达到该请求 HTTP 503 的尝试上限，未再次调用模型。')
         if getattr(self, '_http_attempt_count', 0) >= getattr(self, '_max_http_attempts', 64):
             self._audit_event('request_budget_exhausted', **getattr(self, '_generation_context', {}))
             raise ValueError('已达到本次生成的总 HTTP 请求上限；已完成分片保留，未继续调用模型。')
@@ -391,6 +444,10 @@ class UniversalGPT(GPT):
             parameters['temperature'] = self.temperature
         if options and options.reasoning_effort != 'auto':
             parameters['reasoning_effort'] = options.reasoning_effort
+        elif getattr(self, '_intermediate_step', False) and (options is None or options.reasoning_effort == 'auto'):
+            auto_effort = self._intermediate_reasoning_effort()
+            if auto_effort:
+                parameters['reasoning_effort'] = auto_effort
         if options and options.max_output_tokens is not None:
             parameters[self._output_token_parameter()] = options.max_output_tokens
         recorder = getattr(self, '_generation_recorder', None)
@@ -445,10 +502,17 @@ class UniversalGPT(GPT):
     def _chat_completion_create(self, messages: list):
         self._logical_request_count = getattr(self, '_logical_request_count', 0) + 1
         last_exc = None
-        for attempt in range(self._max_retry_attempts):
+        busy_replay = False
+        busy_limit = getattr(self, '_note_503_attempts', None)
+        first_http = getattr(self, '_http_attempt_count', 0)
+        for attempt in range(max(self._max_retry_attempts, busy_limit or 0)):
             self._retry_index = attempt
             try:
-                response = self._rate_limited_create(messages)
+                self._busy_retry_http_stop = first_http + busy_limit if busy_replay else None
+                try:
+                    response = self._rate_limited_create(messages)
+                finally:
+                    self._busy_retry_http_stop = None
                 # Only numeric billing metadata; never log prompts, URLs or credentials.
                 print('[universal_gpt] usage=' + json.dumps(self._usage_metrics(response)))
                 return response
@@ -465,7 +529,33 @@ class UniversalGPT(GPT):
                         f'安全规模诊断：messages_json_bytes={self._estimate_messages_bytes(messages)}，'
                         f'text_chars={chars}，image_count={images}，local_budget_bytes={self.max_request_bytes}。'
                         '该估算不包含协议封装，不能代表上游硬限制；请降低本地分片字符/时长或网格图片大小后手动重试。') from exc
-                if attempt == self._max_retry_attempts - 1 or not self._is_retryable_error(exc):
+                if busy_limit is not None:
+                    from app.utils.rate_limit import _status_of, retry_after_seconds, is_quota_error
+                    if _status_of(exc) == 503:
+                        used = self._http_attempt_count - first_http
+                        if (used >= busy_limit or self._http_attempt_count >= self._max_http_attempts
+                                or is_quota_error(exc) or self._is_insufficient_quota_error(exc)):
+                            raise
+                        requested = retry_after_seconds(exc)
+                        # Local maximum single wait, not a promise about provider recovery.
+                        if requested is not None and requested > 60.0:
+                            raise
+                        delay = max(requested or 0.0, (2.0 if used == 1 else 5.0) + random.uniform(0, 0.5))
+                        notify = getattr(self, 'rate_limit_notifier', None)
+                        cancel = getattr(self, 'generation_cancel_check', None)
+                        if callable(cancel):
+                            cancel()
+                        if callable(notify):
+                            notify(delay, f"模型服务繁忙（HTTP 503），等待第 {used + 1}/{busy_limit} 次尝试")
+                        while delay > 0:
+                            step = min(0.1, delay)
+                            time.sleep(step)
+                            delay -= step
+                            if callable(cancel):
+                                cancel()
+                        busy_replay = True
+                        continue
+                if attempt + 1 >= self._max_retry_attempts or not self._is_retryable_error(exc):
                     raise
                 sleep_seconds = self._retry_base_backoff * (2 ** attempt)
                 time.sleep(sleep_seconds)
@@ -537,11 +627,11 @@ class UniversalGPT(GPT):
         while len(current_partials) > 1:
             # Large complete notes are already useful. Do not force them through
             # an unbounded synthesis request that may truncate their content.
-            if rounds >= 4 or sum(map(len, current_partials)) > getattr(self, 'max_merge_text_chars', 24000):
+            if rounds >= 4 or sum(map(len, current_partials)) > getattr(self, 'max_merge_text_chars', 60000):
                 return self._assemble_partials(current_partials)
             try:
                 groups = merge_chunker.group_texts_by_budget(current_partials, build_messages,
-                    max_text_chars=getattr(self, 'max_merge_text_chars', 24000))
+                    max_text_chars=getattr(self, 'max_merge_text_chars', 60000))
             except ValueError:
                 return self._assemble_partials(current_partials)
             if len(groups) >= len(current_partials):
@@ -619,8 +709,9 @@ class UniversalGPT(GPT):
             total_chars = sum(len(segment.text) for segment in chunk.segments)
             if total_chars > 1:
                 smaller = RequestChunker(message_builder, self.max_request_bytes, self._request_size,
-                    max(1, min(getattr(self, 'max_chunk_text_chars', 8000) // (2 ** (depth + 1)), total_chars // 2)),
-                    max(1, getattr(self, 'max_chunk_seconds', 600) // (2 ** (depth + 1))))
+                    max(1, min(getattr(self, 'max_chunk_text_chars', 30000) // (2 ** (depth + 1)), total_chars // 2)),
+                    max(1, getattr(self, 'max_chunk_seconds', 1800) // (2 ** (depth + 1))),
+                    max(1, getattr(self, 'max_chunk_images', 16) // (2 ** (depth + 1))))
                 subchunks = smaller.chunk(chunk.segments, chunk.image_urls,
                     video_image_ranges=getattr(chunk, 'video_image_ranges', None), **kwargs)
             elif not chunk.segments and len(chunk.image_urls) > 1:
@@ -658,12 +749,16 @@ class UniversalGPT(GPT):
             f"将下面内容无损整理为单个合法 JSON 对象（{schema_hint}），不要增删事实，不要输出任何额外说明或代码块围栏：\n\n"
             + raw_text[:18000]
         )
+        prev_intermediate = getattr(self, '_intermediate_step', False)
+        self._intermediate_step = True
         try:
             self._generation_context = dict(phase='summarize', node='json_repair', depth=0)
             resp = self._chat_completion_create([{"role": "user", "content": prompt}])
             return self._validated_response(resp, '格式整理')
         except Exception:
             return raw_text
+        finally:
+            self._intermediate_step = prev_intermediate
 
     def _parse_or_fallback_structured(self, raw_text: str, source: GPTSource, note_style: str) -> dict:
         sn = self._structured_module()
@@ -784,7 +879,7 @@ class UniversalGPT(GPT):
         if lang_rule:
             batch_prompt = batch_prompt + "\n" + lang_rule
             pass2_prompt = pass2_prompt + "\n" + lang_rule
-        max_chars = getattr(self, 'max_merge_text_chars', 24000)
+        max_chars = getattr(self, 'max_merge_text_chars', 60000)
 
         def build_pass2_messages(card_items: list[dict]) -> list:
             payload = {
@@ -814,6 +909,8 @@ class UniversalGPT(GPT):
                     if len(group) == 1:
                         merged_cards.extend(json.loads(group[0]))
                         continue
+                    prev_intermediate = getattr(self, '_intermediate_step', False)
+                    self._intermediate_step = True
                     try:
                         self._generation_context = dict(phase='merge', node=f'cards-group-{g_idx}', depth=0)
                         resp = self._chat_completion_create(batch_msg(group))
@@ -822,6 +919,8 @@ class UniversalGPT(GPT):
                     except IncompleteOutputError:
                         for raw_card in group:
                             merged_cards.extend(json.loads(raw_card))
+                    finally:
+                        self._intermediate_step = prev_intermediate
                 cards = merged_cards
 
         messages = build_pass2_messages(cards)
@@ -880,7 +979,7 @@ class UniversalGPT(GPT):
         current_texts = [json.dumps(doc, ensure_ascii=False) for doc in docs]
         rounds = 0
         while len(current_texts) > 1:
-            if rounds >= 4 or sum(map(len, current_texts)) > getattr(self, 'max_merge_text_chars', 24000):
+            if rounds >= 4 or sum(map(len, current_texts)) > getattr(self, 'max_merge_text_chars', 60000):
                 combined = self._assemble_structured_sections(
                     [self._parse_or_fallback_structured(t, source, "tutorial") for t in current_texts],
                     source,
@@ -889,7 +988,7 @@ class UniversalGPT(GPT):
                 return json.dumps(combined, ensure_ascii=False)
             try:
                 groups = merge_chunker.group_texts_by_budget(
-                    current_texts, build_messages, max_text_chars=getattr(self, 'max_merge_text_chars', 24000)
+                    current_texts, build_messages, max_text_chars=getattr(self, 'max_merge_text_chars', 60000)
                 )
             except ValueError:
                 break
@@ -946,7 +1045,8 @@ class UniversalGPT(GPT):
 
         chunker = RequestChunker(
             base_builder, self.max_request_bytes, self._request_size,
-            getattr(self, 'max_chunk_text_chars', 8000), getattr(self, 'max_chunk_seconds', 600)
+            getattr(self, 'max_chunk_text_chars', 30000), getattr(self, 'max_chunk_seconds', 1800),
+            getattr(self, 'max_chunk_images', 16),
         )
         chunks = chunker.chunk(
             source.segment,
@@ -1012,6 +1112,8 @@ class UniversalGPT(GPT):
             def save_progress():
                 if checkpoint_key and source_signature:
                     self._save_checkpoint(checkpoint_key, source_signature, partials, 'summarize', chunk_progress)
+            prev_intermediate = getattr(self, '_intermediate_step', False)
+            self._intermediate_step = is_knowledge_multi
             try:
                 text = self._summarize_chunk(
                     chunk, source, base_builder, progress=chunk_progress,
@@ -1022,6 +1124,8 @@ class UniversalGPT(GPT):
                 if checkpoint_key and source_signature:
                     self._save_checkpoint(checkpoint_key, source_signature, partials, "summarize", chunk_progress)
                 raise
+            finally:
+                self._intermediate_step = prev_intermediate
             partials.append(text)
             chunk_progress = {}
             if checkpoint_key and source_signature:
@@ -1057,7 +1161,8 @@ class UniversalGPT(GPT):
             return self.create_messages(segments, video_img_urls=image_urls, **kwargs)
 
         chunker = RequestChunker(message_builder, self.max_request_bytes, self._request_size,
-            getattr(self, 'max_chunk_text_chars', 8000), getattr(self, 'max_chunk_seconds', 600))
+            getattr(self, 'max_chunk_text_chars', 30000), getattr(self, 'max_chunk_seconds', 1800),
+            getattr(self, 'max_chunk_images', 16))
 
         chunks = chunker.chunk(
             source.segment,

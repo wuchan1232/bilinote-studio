@@ -577,6 +577,9 @@
   line-height: 0;
   border-radius: 8px;
 }
+.structured-note-shell .note-screenshot-frame[data-sized="true"] {
+  display: block;
+}
 .structured-note-shell .note-screenshot-frame .note-image-thumbnail {
   display: block;
   margin: 0;

@@ -12,12 +12,14 @@ class ChunkPayload:
 
 class RequestChunker:
     def __init__(self, message_builder: Callable, max_bytes: int, size_estimator: Optional[Callable] = None,
-                 max_text_chars: Optional[int] = None, max_duration_seconds: Optional[float] = None):
+                 max_text_chars: Optional[int] = None, max_duration_seconds: Optional[float] = None,
+                 max_images: Optional[int] = None):
         self.message_builder = message_builder
         self.max_bytes = max_bytes
         self.size_estimator = size_estimator
         self.max_text_chars = max_text_chars
         self.max_duration_seconds = max_duration_seconds
+        self.max_images = max_images
 
     def _fits(self, segments, image_urls, **kwargs):
         if self.max_text_chars and sum(len(self._get_text(s)) for s in segments) > self.max_text_chars:
@@ -26,6 +28,8 @@ class RequestChunker:
             spans = [self._segment_range(s) for s in segments]
             if max(b for _, b in spans) - min(a for a, _ in spans) > self.max_duration_seconds:
                 return False
+        if self.max_images and len(segments) > 1 and len(image_urls) > self.max_images:
+            return False
         # An indivisible subtitle retains its true timestamps. Never invent a
         # proportional timeline when splitting its text into smaller requests.
         return self._messages_size(segments, image_urls, **kwargs) <= self.max_bytes
@@ -189,7 +193,7 @@ class RequestChunker:
                 appended = False
                 for chunk in chunks[-1:]:
                     candidate_images = chunk.image_urls + [image]
-                    if self._messages_size(chunk.segments, candidate_images, **kwargs) <= self.max_bytes:
+                    if (not self.max_images or len(candidate_images) <= self.max_images) and self._messages_size(chunk.segments, candidate_images, **kwargs) <= self.max_bytes:
                         chunk.image_urls = candidate_images
                         appended = True
                         break
@@ -211,7 +215,7 @@ class RequestChunker:
             for chunk_idx in range(preferred_idx, len(chunks)):
                 chunk = chunks[chunk_idx]
                 candidate_images = chunk.image_urls + [image]
-                if self._messages_size(chunk.segments, candidate_images, **kwargs) <= self.max_bytes:
+                if (not self.max_images or len(candidate_images) <= self.max_images) and self._messages_size(chunk.segments, candidate_images, **kwargs) <= self.max_bytes:
                     chunk.image_urls = candidate_images
                     placed = True
                     break

@@ -3,6 +3,7 @@ import toast from 'react-hot-toast'
 import {
   cancelJob,
   clearFinishedJobs,
+  dismissJob,
   listJobs,
   resumeInterruptedJobs,
   retryJob,
@@ -50,7 +51,8 @@ interface DistillQueueState {
   refresh: () => Promise<void>
   cancel: (jobId: string) => Promise<void>
   retry: (jobId: string) => Promise<void>
-  resumeInterrupted: () => Promise<void>
+  dismiss: (jobId: string) => Promise<void>
+  resumeInterrupted: (jobIds?: string[]) => Promise<void>
   clearFinished: () => Promise<void>
   hasActiveJobForTask: (taskId: string) => DistillJobRecord | undefined
 }
@@ -59,9 +61,17 @@ let activeUnsubscribe: (() => void) | null = null
 let activeSubscribers = 0
 let trackerState: NotificationTrackerState = createInitialTrackerState()
 let noteSyncTimer: number | null = null
+const pendingNoteSyncIds = new Set<string>()
 
 function sortByCreatedDesc(items: DistillJobRecord[]): DistillJobRecord[] {
   return [...items].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))
+}
+
+function normalizeRecentJobs(items: DistillJobRecord[]): DistillJobRecord[] {
+  const ordered = sortByCreatedDesc(items)
+  const interrupted = ordered.filter(item => item.interrupted && item.retryable)
+  const others = ordered.filter(item => !(item.interrupted && item.retryable)).slice(0, MAX_RECENT_JOBS)
+  return [...interrupted, ...others]
 }
 
 function upsertJobLists(
@@ -81,22 +91,23 @@ function upsertJobLists(
   nextRecent.unshift(job)
   return {
     activeJobs: nextActive,
-    recentJobs: sortByCreatedDesc(nextRecent).slice(0, MAX_RECENT_JOBS),
+    recentJobs: normalizeRecentJobs(nextRecent),
   }
 }
 
 function scheduleNoteSync(taskId?: string): void {
   if (typeof window === 'undefined') return
+  if (taskId) pendingNoteSyncIds.add(taskId)
   if (noteSyncTimer !== null) {
     window.clearTimeout(noteSyncTimer)
   }
   noteSyncTimer = window.setTimeout(() => {
     noteSyncTimer = null
+    const taskIds = [...pendingNoteSyncIds]
+    pendingNoteSyncIds.clear()
     const taskStore = useTaskStore.getState()
     void taskStore.syncNotes().catch(() => undefined)
-    if (taskId) {
-      void taskStore.loadTask(taskId).catch(() => undefined)
-    }
+    taskIds.forEach(id => { void taskStore.loadTask(id).catch(() => undefined) })
   }, 180)
 }
 
@@ -137,7 +148,7 @@ function createDistillQueueStore() {
 
     if (event.type === 'snapshot') {
       const active = sortByCreatedDesc(event.data.active || [])
-      const recent = sortByCreatedDesc(event.data.recent || []).slice(0, MAX_RECENT_JOBS)
+      const recent = normalizeRecentJobs(event.data.recent || [])
       const { next, notifications } = evaluateNotificationTransition(
         trackerState,
         { type: 'snapshot', active, recent },
@@ -282,10 +293,14 @@ function createDistillQueueStore() {
         const targetTaskId = retried?.task_id
           || get().recentJobs.find(item => item.job_id === jobId)?.task_id
           || get().activeJobs.find(item => item.job_id === jobId)?.task_id
-        if (targetTaskId) {
-          markTaskRequeued(targetTaskId)
+        if (retried?.status === 'SUCCESS') {
+          scheduleNoteSync(targetTaskId)
+          await get().refresh()
+          toast.success('已恢复保存已有正文，未重复调用模型')
+        } else {
+          if (targetTaskId) markTaskRequeued(targetTaskId)
+          toast.success('已重新加入蒸馏队列')
         }
-        toast.success('已重新加入蒸馏队列')
       } catch (error) {
         const msg = (error as { msg?: string; message?: string })?.msg || '重试任务失败'
         toast.error(msg)
@@ -298,18 +313,54 @@ function createDistillQueueStore() {
       }
     },
 
-    resumeInterrupted: async () => {
+    dismiss: async (jobId) => {
+      if (get().busyJobIds[jobId]) return
+      set(state => ({ busyJobIds: { ...state.busyJobIds, [jobId]: true } }))
+      try {
+        await dismissJob(jobId)
+        set(state => ({
+          recentJobs: state.recentJobs.filter(item => item.job_id !== jobId),
+        }))
+      } catch (error) {
+        const msg = (error as { msg?: string; message?: string })?.msg || '移除队列记录失败'
+        toast.error(msg)
+      } finally {
+        set(state => {
+          const next = { ...state.busyJobIds }
+          delete next[jobId]
+          return { busyJobIds: next }
+        })
+      }
+    },
+
+    resumeInterrupted: async (jobIds) => {
       if (get().resumingInterrupted) return
       set({ resumingInterrupted: true })
       try {
-        const result = await resumeInterruptedJobs()
-        result.resumed.forEach(job => markTaskRequeued(job.task_id))
-        if (result.resumed.length && !result.failed.length) {
-          toast.success(`已继续 ${result.resumed.length} 个任务`)
-        } else if (result.resumed.length) {
-          toast(`已继续 ${result.resumed.length} 个，${result.failed.length} 个需在详情中重新生成`)
+        const result = await resumeInterruptedJobs(jobIds)
+        let saved = 0
+        let requeued = 0
+        result.resumed.forEach(job => {
+          if (job.status === 'SUCCESS') {
+            saved += 1
+            scheduleNoteSync(job.task_id)
+          } else {
+            requeued += 1
+            markTaskRequeued(job.task_id)
+          }
+        })
+        if (saved || requeued) {
+          const summary = [
+            saved ? `已恢复保存 ${saved} 个（未重复调用模型）` : '',
+            requeued ? `已重新排队 ${requeued} 个` : '',
+          ].filter(Boolean).join('，')
+          if (result.failed.length) {
+            toast(`${summary}，${result.failed.length} 个未能继续，请查看详情`)
+          } else {
+            toast.success(summary)
+          }
         } else if (result.failed.length) {
-          toast.error(result.failed[0].reason || '中断任务无法继续，请在详情中重新生成')
+          toast.error(result.failed[0].reason || '中断任务无法继续，请查看详情')
         }
         await get().refresh()
       } catch (error) {
@@ -325,7 +376,10 @@ function createDistillQueueStore() {
       set({ clearingFinished: true })
       try {
         await clearFinishedJobs()
-        set({ recentJobs: [] })
+        set(state => ({
+          recentJobs: state.recentJobs.filter(job => job.status !== 'SUCCESS'),
+        }))
+        await get().refresh()
       } catch (error) {
         const msg = (error as { msg?: string; message?: string })?.msg || '清空已完成记录失败'
         toast.error(msg)

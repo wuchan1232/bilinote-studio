@@ -331,6 +331,38 @@ html.dark .distill-job-card {
   cursor: not-allowed;
 }
 
+.distill-job-action-btn--subtle {
+  color: var(--muted-foreground);
+}
+
+.distill-job-action-btn--subtle:hover:not(:disabled) {
+  color: var(--foreground);
+}
+
+.distill-job-dismiss-btn {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-apple), color 150ms var(--ease-apple);
+}
+
+.distill-job-dismiss-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--foreground);
+}
+
+.distill-job-dismiss-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .distill-job-progress-track {
   position: relative;
   height: 3.5px;

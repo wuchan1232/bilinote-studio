@@ -22,6 +22,10 @@ class TranslateCaptionsRequest(BaseModel):
     model_name: Optional[str] = None
 
 
+class RelinkMediaRequest(BaseModel):
+    media_path: str
+
+
 def _resolve_concat_segments(task_id: str, media_path: Path) -> list[dict]:
     """读取自动拼接视频的时间分界点（优先笔记元数据，其次同目录 .clips.json）。"""
     from app.services import note_storage
@@ -75,6 +79,31 @@ def get_note_media_info(task_id: str):
             "url": None,
             "concat_segments": [],
         })
+
+    file_size = media_path.stat().st_size
+    media_type = media_stream.guess_media_type(media_path)
+    concat_segments = _resolve_concat_segments(task_id, media_path)
+    return R.success({
+        "available": True,
+        "media_type": media_type,
+        "size": file_size,
+        "url": f"/api/media/{task_id}",
+        "concat_segments": concat_segments,
+    })
+
+
+@router.put("/notes/{task_id}/media-link")
+@router.put("/media/{task_id}/link")
+def relink_note_media_endpoint(task_id: str, req: RelinkMediaRequest):
+    """受控重新关联移动或重命名后的本地音视频原片，不改动笔记正文与转写。"""
+    from app.services import media_stream
+
+    try:
+        media_path = media_stream.relink_note_media_path(task_id, req.media_path)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
     file_size = media_path.stat().st_size
     media_type = media_stream.guess_media_type(media_path)

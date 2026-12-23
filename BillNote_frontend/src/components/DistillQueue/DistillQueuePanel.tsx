@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { HairlineCloseIcon } from '@/pages/HomePage/components/StructuredNoteReader/AnnotationIcons'
 import { CancelGenerationDialog, RegenerateConfirmDialog } from '@/components/RegenerateConfirmDialog'
@@ -12,6 +12,7 @@ interface DistillQueuePanelProps {
   onClose?: () => void
   onPointerEnter?: () => void
   onPointerLeave?: () => void
+  onDialogOpenChange?: (open: boolean) => void
 }
 
 const NOTIFY_OPTIONS: Array<{ value: DistillNotificationMode; label: string; title: string }> = [
@@ -45,6 +46,7 @@ export default function DistillQueuePanel({
   onClose,
   onPointerEnter,
   onPointerLeave,
+  onDialogOpenChange,
 }: DistillQueuePanelProps) {
   const navigate = useNavigate()
   const activeJobs = useDistillQueueStore(state => state.activeJobs)
@@ -56,6 +58,7 @@ export default function DistillQueuePanel({
   const clearingFinished = useDistillQueueStore(state => state.clearingFinished)
   const cancel = useDistillQueueStore(state => state.cancel)
   const retry = useDistillQueueStore(state => state.retry)
+  const dismiss = useDistillQueueStore(state => state.dismiss)
   const clearFinished = useDistillQueueStore(state => state.clearFinished)
   const resumeInterrupted = useDistillQueueStore(state => state.resumeInterrupted)
   const resumingInterrupted = useDistillQueueStore(state => state.resumingInterrupted)
@@ -63,7 +66,56 @@ export default function DistillQueuePanel({
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [confirmRetryJobId, setConfirmRetryJobId] = useState<string | null>(null)
   const [confirmCancelJobId, setConfirmCancelJobId] = useState<string | null>(null)
-  const [confirmResumeAll, setConfirmResumeAll] = useState(false)
+  const [confirmResumeJobIds, setConfirmResumeJobIds] = useState<string[] | null>(null)
+  const popoverRef = useRef<HTMLElement | null>(null)
+  const lastDialogTriggerRef = useRef<HTMLButtonElement | null>(null)
+
+  const hasOpenDialog = Boolean(
+    confirmRetryJobId
+    || confirmCancelJobId
+    || (confirmResumeJobIds && confirmResumeJobIds.length > 0),
+  )
+
+  useLayoutEffect(() => {
+    onDialogOpenChange?.(hasOpenDialog)
+  }, [hasOpenDialog, onDialogOpenChange])
+
+  useEffect(() => () => {
+    onDialogOpenChange?.(false)
+  }, [onDialogOpenChange])
+
+  const openCancelDialog = (event: MouseEvent<HTMLButtonElement>, jobId: string) => {
+    lastDialogTriggerRef.current = event.currentTarget
+    onDialogOpenChange?.(true)
+    setConfirmCancelJobId(jobId)
+  }
+
+  const openResumeDialog = (event: MouseEvent<HTMLButtonElement>, jobIds: string[]) => {
+    lastDialogTriggerRef.current = event.currentTarget
+    onDialogOpenChange?.(true)
+    setConfirmResumeJobIds(jobIds)
+  }
+
+  const openRetryDialog = (event: MouseEvent<HTMLButtonElement>, jobId: string) => {
+    lastDialogTriggerRef.current = event.currentTarget
+    onDialogOpenChange?.(true)
+    setConfirmRetryJobId(jobId)
+  }
+
+  const handleDialogCloseAutoFocus = useCallback((event: Event) => {
+    event.preventDefault()
+    const trigger = lastDialogTriggerRef.current
+    if (trigger && trigger.isConnected && !trigger.disabled) {
+      trigger.focus()
+      return
+    }
+    const closeBtn = popoverRef.current?.querySelector<HTMLButtonElement>('.distill-queue-close')
+    if (closeBtn && closeBtn.isConnected && !closeBtn.disabled) {
+      closeBtn.focus()
+      return
+    }
+    popoverRef.current?.focus()
+  }, [])
 
   useEffect(() => {
     if (activeJobs.length === 0) return
@@ -84,15 +136,23 @@ export default function DistillQueuePanel({
     onClose?.()
   }
 
-  const displayRecent = variant === 'inline' ? recentJobs.slice(0, 6) : recentJobs.slice(0, 20)
-  const interruptedCount = recentJobs.filter(job => job.interrupted && job.retryable).length
-  const confirmRetryInterrupted = Boolean(
-    confirmRetryJobId && recentJobs.find(job => job.job_id === confirmRetryJobId)?.interrupted,
-  )
+  const resumableInterruptedJobs = recentJobs.filter(job => job.interrupted && job.retryable && !job.note_archived)
+  const interruptedCount = resumableInterruptedJobs.length
+  const completedCount = recentJobs.filter(job => job.status === 'SUCCESS').length
+  const recentLimit = variant === 'inline' ? 6 : 20
+  const displayRecent = recentJobs.slice(0, Math.max(recentLimit, interruptedCount))
+  const confirmRetryJob = recentJobs.find(job => job.job_id === confirmRetryJobId)
+  const confirmSaveOnlyCount = (confirmResumeJobIds ?? []).filter(id =>
+    resumableInterruptedJobs.some(job => job.job_id === id && job.save_recovery_available),
+  ).length
+  const confirmResumeAllSaveOnly = confirmSaveOnlyCount > 0
+    && confirmSaveOnlyCount === confirmResumeJobIds?.length
 
   return (
     <section
       id={variant === 'popover' ? 'distill-queue-popover' : undefined}
+      ref={popoverRef}
+      tabIndex={variant === 'popover' ? -1 : undefined}
       role="region"
       aria-label="蒸馏队列"
       className={variant === 'popover' ? 'distill-queue-surface distill-queue-popover' : 'distill-queue-inline'}
@@ -174,7 +234,7 @@ export default function DistillQueuePanel({
                               type="button"
                               className="distill-job-action-btn"
                               disabled={busy}
-                              onClick={() => setConfirmCancelJobId(job.job_id)}
+                              onClick={event => openCancelDialog(event, job.job_id)}
                             >
                               {busy ? '取消中…' : '取消'}
                             </button>
@@ -210,19 +270,21 @@ export default function DistillQueuePanel({
                         type="button"
                         className="distill-queue-link-btn"
                         disabled={resumingInterrupted}
-                        onClick={() => setConfirmResumeAll(true)}
+                        onClick={event => openResumeDialog(event, resumableInterruptedJobs.map(job => job.job_id))}
                       >
                         {resumingInterrupted ? '继续中…' : `全部继续（${interruptedCount}）`}
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className="distill-queue-link-btn"
-                      disabled={clearingFinished}
-                      onClick={() => void clearFinished()}
-                    >
-                      {clearingFinished ? '清空中…' : '清空已完成'}
-                    </button>
+                    {completedCount > 0 && (
+                      <button
+                        type="button"
+                        className="distill-queue-link-btn"
+                        disabled={clearingFinished}
+                        onClick={() => void clearFinished()}
+                      >
+                        {clearingFinished ? '清空中…' : '清空已完成'}
+                      </button>
+                    )}
                   </span>
                 </div>
                 <div className="distill-queue-list">
@@ -251,6 +313,7 @@ export default function DistillQueuePanel({
                             <div className="distill-job-sub">
                               <span className={`distill-job-status-dot ${dotClass}`} aria-hidden="true" />
                               <span>{statusLabel}</span>
+                              {job.note_archived && <span>· 已归档</span>}
                               {job.model_name && <span>· {job.model_name}</span>}
                             </div>
                           </div>
@@ -265,16 +328,40 @@ export default function DistillQueuePanel({
                               </button>
                             ) : (
                               <>
-                                {job.retryable && (
+                                {job.retryable && !job.note_archived && (
                                   <button
                                     type="button"
                                     className="distill-job-action-btn"
                                     disabled={busy}
-                                    onClick={() => setConfirmRetryJobId(job.job_id)}
+                                    onClick={event => openRetryDialog(event, job.job_id)}
                                   >
-                                    {busy
-                                      ? (job.interrupted ? '继续中…' : '重试中…')
-                                      : (job.interrupted ? '继续' : '重试')}
+                                    {job.save_recovery_available
+                                      ? (busy ? '恢复中…' : '恢复保存')
+                                      : busy
+                                        ? (job.interrupted ? '继续中…' : '重试中…')
+                                        : (job.interrupted ? '继续' : '重试')}
+                                  </button>
+                                )}
+                                {job.interrupted ? (
+                                  <button
+                                    type="button"
+                                    className="distill-job-action-btn distill-job-action-btn--subtle"
+                                    disabled={busy}
+                                    title="放弃继续并从队列移除"
+                                    onClick={() => void dismiss(job.job_id)}
+                                  >
+                                    放弃
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="distill-job-dismiss-btn"
+                                    disabled={busy}
+                                    aria-label="移除这条记录"
+                                    title="从队列移除"
+                                    onClick={() => void dismiss(job.job_id)}
+                                  >
+                                    <HairlineCloseIcon size={12} />
                                   </button>
                                 )}
                                 <button
@@ -288,9 +375,10 @@ export default function DistillQueuePanel({
                             )}
                           </div>
                         </div>
-                        {job.status === 'FAILED' && !job.interrupted && job.error_summary && (
+                        {job.status === 'FAILED' && (!job.interrupted || !job.retryable) && job.error_summary && (
                           <p className="distill-job-error" title={job.error_summary}>
                             {job.error_summary}
+                            {job.interrupted && !job.retryable && '。可在详情页确认。'}
                           </p>
                         )}
                       </div>
@@ -305,31 +393,49 @@ export default function DistillQueuePanel({
       <RegenerateConfirmDialog
         open={Boolean(confirmRetryJobId)}
         onOpenChange={open => { if (!open) setConfirmRetryJobId(null) }}
+        onCloseAutoFocus={handleDialogCloseAutoFocus}
         disabled={Boolean(confirmRetryJobId && busyJobIds[confirmRetryJobId])}
-        {...(confirmRetryInterrupted
+        {...(confirmRetryJob?.save_recovery_available
           ? {
-              title: '继续这个任务？',
-              description: '按原设置从中断处继续，已完成的转写会复用；可能产生模型调用费用。',
-              confirmLabel: '继续',
+              title: '恢复保存已有正文？',
+              description: '只完成已有正文的保存，不会重复调用模型。',
+              confirmLabel: '恢复保存',
             }
-          : {})}
+          : confirmRetryJob?.interrupted
+            ? {
+                title: '继续这个任务？',
+                description: '按原设置从中断处继续，已完成的转写会复用；可能产生模型调用费用。',
+                confirmLabel: '继续',
+              }
+            : {})}
         onConfirm={async () => {
           if (!confirmRetryJobId) return
           await retry(confirmRetryJobId)
         }}
       />
       <RegenerateConfirmDialog
-        open={confirmResumeAll}
-        onOpenChange={setConfirmResumeAll}
+        open={Boolean(confirmResumeJobIds && confirmResumeJobIds.length > 0)}
+        onOpenChange={open => { if (!open) setConfirmResumeJobIds(null) }}
+        onCloseAutoFocus={handleDialogCloseAutoFocus}
         disabled={resumingInterrupted}
-        title={`继续 ${interruptedCount} 个中断的任务？`}
-        description="按原设置重新排队，已完成的转写会复用；可能产生模型调用费用。"
-        confirmLabel="全部继续"
-        onConfirm={resumeInterrupted}
+        title={confirmResumeAllSaveOnly
+          ? `恢复保存 ${confirmSaveOnlyCount} 个任务？`
+          : `继续 ${confirmResumeJobIds?.length ?? 0} 个中断的任务？`}
+        description={confirmResumeAllSaveOnly
+          ? '只完成已有正文的保存，不会重复调用模型。'
+          : confirmSaveOnlyCount
+            ? '已有完整正文的任务仅恢复保存；其余任务按原设置继续，可能产生模型调用费用。'
+            : '按原设置重新排队，已完成的转写会复用；可能产生模型调用费用。'}
+        confirmLabel={confirmResumeAllSaveOnly ? '全部恢复保存' : '全部继续'}
+        onConfirm={async () => {
+          if (!confirmResumeJobIds?.length) return
+          await resumeInterrupted(confirmResumeJobIds)
+        }}
       />
       <CancelGenerationDialog
         open={Boolean(confirmCancelJobId)}
         onOpenChange={open => { if (!open) setConfirmCancelJobId(null) }}
+        onCloseAutoFocus={handleDialogCloseAutoFocus}
         disabled={Boolean(confirmCancelJobId && busyJobIds[confirmCancelJobId])}
         onConfirm={async () => {
           if (!confirmCancelJobId) return

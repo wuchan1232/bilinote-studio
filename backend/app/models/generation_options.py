@@ -27,9 +27,17 @@ class GenerationOptions(BaseModel):
     reasoning_effort: Literal['auto', 'none', 'low', 'medium', 'high', 'max'] = 'auto'
     temperature: float | None = Field(default=0.7, ge=0, le=2)
     max_output_tokens: int | None = Field(default=None, ge=256, le=65536)
-    chunk_seconds: int = Field(default=600, ge=60, le=1800)
-    chunk_text_chars: int = Field(default=8000, ge=1000, le=24000)
+    chunk_seconds: int = Field(default=1800, ge=60, le=3600)
+    chunk_text_chars: int = Field(default=30000, ge=1000, le=60000)
+    service_unavailable_retry_attempts: int | None = Field(default=None, ge=1, le=3)
     max_requests: int = Field(default=64, ge=1, le=200)
     # Total attempts per logical request, including its initial attempt.
     retry_attempts: int = Field(default=1, ge=1, le=3)
     price: GenerationPrice | None = None
+
+    def resolve_503_retry_attempts(self, *, enable_503_retry_default: bool) -> int | None:
+        if not enable_503_retry_default:
+            return None
+        if self.service_unavailable_retry_attempts is not None:
+            return self.service_unavailable_retry_attempts
+        return self.retry_attempts if 'retry_attempts' in self.model_fields_set else 3

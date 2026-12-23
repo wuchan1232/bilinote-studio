@@ -197,6 +197,151 @@ class Phase1Batch3Tests(unittest.TestCase):
         bank_after = learning_state.query_review_bank(kind='wrong_quiz', status='pending')
         self.assertEqual(bank_after['counts']['wrong_quizzes'], 0)
 
+    def test_relink_local_media_endpoint_and_sandbox_validation(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from app.domains.media import router as media_router
+
+        old_video = self.root / 'old_video.mp4'
+        moved_video = self.root / 'moved_video.mp4'
+        moved_audio = self.root / 'moved_audio.mp3'
+        bad_txt = self.root / 'notes.txt'
+        old_video.write_bytes(b'old-mp4')
+        moved_video.write_bytes(b'new-mp4-bytes')
+        moved_audio.write_bytes(b'new-mp3-bytes')
+        bad_txt.write_text('secret', encoding='utf-8')
+
+        self._create_structured_task('note-relink-01', video_path=str(old_video))
+        self._create_structured_task('note-relink-arch', video_path=str(old_video))
+        note_storage.set_archived('note-relink-arch', True)
+        before_task = note_storage.get_task('note-relink-01')
+
+        # 模拟原文件移走
+        old_video.unlink()
+        app = FastAPI()
+        app.include_router(media_router.router, prefix='/api')
+        client = TestClient(app)
+
+        self.assertEqual(client.get('/api/media/note-relink-01').status_code, 404)
+        self.assertFalse(client.get('/api/media/note-relink-01/info').json()['data']['available'])
+
+        # 重新关联到新 mp4
+        resp = client.put('/api/notes/note-relink-01/media-link', json={'media_path': str(moved_video)})
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()['data']
+        self.assertTrue(data['available'])
+        self.assertEqual(data['media_type'], 'video/mp4')
+        self.assertEqual(data['size'], len(b'new-mp4-bytes'))
+        self.assertEqual(media_stream.resolve_note_media_path('note-relink-01'), moved_video.resolve())
+
+        # 正文、版本与转写不被改动
+        after_task = note_storage.get_task('note-relink-01')
+        self.assertEqual(after_task['markdown'], before_task['markdown'])
+        self.assertEqual(after_task['transcript'], before_task['transcript'])
+
+        # 切换为音频时清空旧 video_path
+        resp_audio = client.put('/api/media/note-relink-01/link', json={'media_path': str(moved_audio)})
+        self.assertEqual(resp_audio.status_code, 200)
+        self.assertEqual(resp_audio.json()['data']['media_type'], 'audio/mpeg')
+        meta = note_storage.get_task('note-relink-01')['audioMeta']
+        self.assertEqual(meta['file_path'], str(moved_audio.resolve()))
+        self.assertIsNone(meta['video_path'])
+
+        # 拒绝非法输入与已归档笔记
+        for bad_path in (
+            '',
+            'https://example.com/v.mp4',
+            'moved_video.mp4',
+            r'\\server\share\video.mp4',
+            str(bad_txt),
+            str(self.root / 'missing.mp4'),
+            str(self.root / '..' / 'moved_video.mp4'),
+        ):
+            with self.subTest(bad_path=bad_path):
+                bad_resp = client.put('/api/notes/note-relink-01/media-link', json={'media_path': bad_path})
+                self.assertEqual(bad_resp.status_code, 400)
+
+        # 设置 MEDIA_STREAM_ALLOWED_ROOTS 时严格限制允许目录；显式非空但无有效目录时 fail-closed 拒绝
+        allowed_dir = self.root / 'allowed_media'
+        allowed_dir.mkdir()
+        in_root_video = allowed_dir / 'inside.mp4'
+        in_root_video.write_bytes(b'inside')
+        with patch.dict('os.environ', {'MEDIA_STREAM_ALLOWED_ROOTS': str(allowed_dir)}):
+            self.assertEqual(
+                client.put('/api/notes/note-relink-01/media-link', json={'media_path': str(moved_video)}).status_code,
+                400,
+            )
+            self.assertEqual(
+                client.put('/api/notes/note-relink-01/media-link', json={'media_path': str(in_root_video)}).status_code,
+                200,
+            )
+        import os as _os_sep
+        for invalid_roots in ('   ', f'{_os_sep.pathsep}{_os_sep.pathsep}', f' {_os_sep.pathsep} '):
+            with self.subTest(invalid_roots=invalid_roots):
+                with patch.dict('os.environ', {'MEDIA_STREAM_ALLOWED_ROOTS': invalid_roots}):
+                    inv_resp = client.put('/api/notes/note-relink-01/media-link', json={'media_path': str(in_root_video)})
+                    self.assertEqual(inv_resp.status_code, 400)
+                    self.assertIn('配置无效', inv_resp.json()['detail'])
+
+        # 拒绝符号链接文件与祖先软链/权限异常（系统不支持 symlink 时仍通过确定性 mock 验证）
+        import os as _os
+        import stat as _stat
+        from pathlib import Path as _Path
+        from types import SimpleNamespace
+        link_path = self.root / 'link_video.mp4'
+        try:
+            _os.symlink(moved_video, link_path)
+        except (OSError, NotImplementedError):
+            pass
+        else:
+            self.assertEqual(
+                client.put('/api/notes/note-relink-01/media-link', json={'media_path': str(link_path)}).status_code,
+                400,
+            )
+
+        real_dir = self.root / 'real_media_dir'
+        real_dir.mkdir()
+        dir_video = real_dir / 'inside_real.mp4'
+        dir_video.write_bytes(b'real-dir-mp4')
+        link_dir = self.root / 'link_media_dir'
+        try:
+            _os.symlink(real_dir, link_dir, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            pass
+        else:
+            self.assertEqual(
+                client.put('/api/notes/note-relink-01/media-link', json={'media_path': str(link_dir / 'inside_real.mp4')}).status_code,
+                400,
+            )
+
+        orig_lstat = _Path.lstat
+
+        def _fake_parent_symlink_lstat(path_obj, *args, **kwargs):
+            if path_obj == real_dir:
+                return SimpleNamespace(st_mode=_stat.S_IFLNK | 0o777, st_file_attributes=0)
+            return orig_lstat(path_obj, *args, **kwargs)
+
+        def _fake_parent_oserror_lstat(path_obj, *args, **kwargs):
+            if path_obj == real_dir:
+                raise PermissionError('mocked lstat failure')
+            return orig_lstat(path_obj, *args, **kwargs)
+
+        with patch.object(_Path, 'lstat', new=_fake_parent_symlink_lstat):
+            self.assertEqual(
+                client.put('/api/notes/note-relink-01/media-link', json={'media_path': str(dir_video)}).status_code,
+                400,
+            )
+        with patch.object(_Path, 'lstat', new=_fake_parent_oserror_lstat):
+            self.assertEqual(
+                client.put('/api/notes/note-relink-01/media-link', json={'media_path': str(dir_video)}).status_code,
+                400,
+            )
+
+        arch_resp = client.put('/api/notes/note-relink-arch/media-link', json={'media_path': str(moved_video)})
+        self.assertEqual(arch_resp.status_code, 400)
+        missing_resp = client.put('/api/notes/no-such-note/media-link', json={'media_path': str(moved_video)})
+        self.assertEqual(missing_resp.status_code, 404)
+
 
 if __name__ == '__main__':
     unittest.main()

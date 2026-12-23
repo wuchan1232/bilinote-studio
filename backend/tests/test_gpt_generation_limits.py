@@ -19,6 +19,13 @@ RequestChunker = chunker_module.RequestChunker
 UniversalGPT.summarize.__globals__['RequestChunker'] = RequestChunker
 UniversalGPT.create_messages.__globals__['generate_base_prompt'] = lambda **kwargs: kwargs.get('segment_text', '')
 
+_go_spec = importlib.util.spec_from_file_location('limits_generation_options', ROOT / 'app/models/generation_options.py')
+_GEN_OPTS_MOD = importlib.util.module_from_spec(_go_spec)
+_go_spec.loader.exec_module(_GEN_OPTS_MOD)
+_rl_spec = importlib.util.spec_from_file_location('limits_rate_limit', ROOT / 'app/utils/rate_limit.py')
+_RATE_LIMIT_MOD = importlib.util.module_from_spec(_rl_spec)
+_rl_spec.loader.exec_module(_RATE_LIMIT_MOD)
+
 
 def segment(start, end, text):
     return types.SimpleNamespace(start=start, end=end, text=text)
@@ -36,6 +43,118 @@ def source(segments, images=(), ranges=None):
 
 
 class GenerationLimitsTests(unittest.TestCase):
+    @staticmethod
+    def status_error(status, headers=None):
+        error = RuntimeError('offline upstream failure')
+        error.response = types.SimpleNamespace(status_code=status, headers=headers or {})
+        return error
+
+    def test_c1_note_503_caps_and_backoff(self):
+        from unittest.mock import Mock, patch
+        import sys as _sys
+        with tempfile.TemporaryDirectory() as directory:
+            ns = UniversalGPT._chat_completion_create.__globals__
+            error = self.status_error(503)
+            gpt, calls = self.make_gpt(directory, [error, error, reply('ok')])
+            with patch.dict(_sys.modules, {'app.models.generation_options': _GEN_OPTS_MOD, 'app.utils.rate_limit': _RATE_LIMIT_MOD}):
+                gpt.configure_generation({}, enable_503_retry_default=True)
+                gpt.rate_limit_notifier = Mock()
+                with patch.object(ns['time'], 'sleep') as sleep, patch.object(ns['random'], 'uniform', return_value=0.25):
+                    gpt._chat_completion_create([])
+                self.assertEqual(len(calls), 3)
+                self.assertEqual([c.args[0] for c in gpt.rate_limit_notifier.call_args_list], [2.25, 5.25])
+                self.assertLessEqual(max(c.args[0] for c in sleep.call_args_list), 0.1)
+                self.assertAlmostEqual(sum(c.args[0] for c in sleep.call_args_list), 7.5)
+                gpt, calls = self.make_gpt(directory, [error] * 4)
+                gpt.configure_generation({}, enable_503_retry_default=True)
+                with patch.object(ns['time'], 'sleep'), self.assertRaises(RuntimeError):
+                    gpt._chat_completion_create([])
+                self.assertEqual(len(calls), 3)
+
+    def test_c2_retry_after_seconds_and_http_date(self):
+        from unittest.mock import patch
+        import sys as _sys
+        from email.utils import formatdate
+        retry_after_seconds = _RATE_LIMIT_MOD.retry_after_seconds
+        ns = UniversalGPT._chat_completion_create.__globals__
+        with tempfile.TemporaryDirectory() as directory, patch.object(ns['time'], 'time', return_value=1000), patch.dict(_sys.modules, {'app.models.generation_options': _GEN_OPTS_MOD, 'app.utils.rate_limit': _RATE_LIMIT_MOD}):
+            for header, delay in [('9', 9), (formatdate(1010, usegmt=True), 10)]:
+                error = self.status_error(503, {'Retry-After': header})
+                self.assertEqual(retry_after_seconds(error), delay)
+                gpt, calls = self.make_gpt(directory, [error, reply('ok')])
+                gpt.configure_generation({}, enable_503_retry_default=True)
+                with patch.object(ns['time'], 'sleep') as sleep:
+                    gpt._chat_completion_create([])
+                self.assertEqual(len(calls), 2)
+                self.assertAlmostEqual(sum(c.args[0] for c in sleep.call_args_list), delay)
+            error = self.status_error(503, {'Retry-After': formatdate(1061, usegmt=True)})
+            gpt, calls = self.make_gpt(directory, [error])
+            gpt.configure_generation({}, enable_503_retry_default=True)
+            with patch.object(ns['time'], 'sleep') as sleep, self.assertRaises(RuntimeError):
+                gpt._chat_completion_create([])
+            sleep.assert_not_called()
+            self.assertEqual(len(calls), 1)
+
+    def test_c3_cancel_and_budget_stop_before_replay(self):
+        from unittest.mock import Mock, patch
+        import sys as _sys
+        ns = UniversalGPT._chat_completion_create.__globals__
+        with tempfile.TemporaryDirectory() as directory, patch.dict(_sys.modules, {'app.models.generation_options': _GEN_OPTS_MOD, 'app.utils.rate_limit': _RATE_LIMIT_MOD}):
+            err = self.status_error(503)
+            gpt, calls = self.make_gpt(directory, [err])
+            gpt.configure_generation({'max_requests': 1}, enable_503_retry_default=True)
+            with patch.object(ns['time'], 'sleep') as sleep, self.assertRaises(RuntimeError):
+                gpt._chat_completion_create([])
+            sleep.assert_not_called()
+            self.assertEqual(len(calls), 1)
+            gpt.configure_generation({}, enable_503_retry_default=True)
+            calls.clear()
+            gpt.generation_cancel_check = Mock(side_effect=[None, None, InterruptedError('stopped')])
+            with patch.object(ns['time'], 'sleep') as sleep, self.assertRaises(InterruptedError):
+                gpt._chat_completion_create([])
+            sleep.assert_called_once_with(0.1)
+            self.assertEqual(len(calls), 1)
+
+    def test_c4_other_errors_history_and_other_consumers(self):
+        from unittest.mock import patch
+        import sys as _sys
+        ns = UniversalGPT._chat_completion_create.__globals__
+        with tempfile.TemporaryDirectory() as directory, patch.dict(_sys.modules, {'app.models.generation_options': _GEN_OPTS_MOD, 'app.utils.rate_limit': _RATE_LIMIT_MOD}):
+            for error in [self.status_error(n) for n in (401, 429, 500, 502, 504)] + [TimeoutError('timeout'), RuntimeError('service unavailable')]:
+                gpt, calls = self.make_gpt(directory, [error])
+                gpt.configure_generation({}, enable_503_retry_default=True)
+                with self.assertRaises(RuntimeError if isinstance(error, RuntimeError) else TimeoutError):
+                    gpt._chat_completion_create([])
+                self.assertEqual(len(calls), 1)
+            for note, options, count in [
+                (False, {'service_unavailable_retry_attempts': 3}, 1),
+                (True, {'retry_attempts': 1}, 1),
+                (True, {'retry_attempts': 2}, 2),
+                (True, {'retry_attempts': 2, 'service_unavailable_retry_attempts': None}, 2),
+                (True, {'retry_attempts': 1, 'service_unavailable_retry_attempts': 2}, 2),
+                (True, {'retry_attempts': 3, 'service_unavailable_retry_attempts': 1}, 1),
+                (True, {'service_unavailable_retry_attempts': 3, 'max_requests': 2}, 2),
+            ]:
+                gpt, calls = self.make_gpt(directory, [self.status_error(503)] * count)
+                gpt.configure_generation(options, enable_503_retry_default=note)
+                with patch.object(ns['time'], 'sleep'), self.assertRaises(RuntimeError):
+                    gpt._chat_completion_create([])
+                self.assertEqual(len(calls), count)
+
+    def test_c5_retry_options_do_not_change_source_signature(self):
+        import sys as _sys
+        with tempfile.TemporaryDirectory() as directory, patch.dict(_sys.modules, {'app.models.generation_options': _GEN_OPTS_MOD, 'app.utils.rate_limit': _RATE_LIMIT_MOD}) if False else tempfile.TemporaryDirectory():
+            pass
+        from unittest.mock import patch as _patch
+        with tempfile.TemporaryDirectory() as directory, _patch.dict(_sys.modules, {'app.models.generation_options': _GEN_OPTS_MOD, 'app.utils.rate_limit': _RATE_LIMIT_MOD}):
+            gpt, _ = self.make_gpt(directory, [])
+            item = source([segment(0, 1, 'fixture')])
+            gpt.configure_generation({})
+            first = gpt._build_source_signature(item)
+            gpt.configure_generation({'retry_attempts': 2, 'max_requests': 7,
+                                      'service_unavailable_retry_attempts': 1}, enable_503_retry_default=True)
+            self.assertEqual(gpt._build_source_signature(item), first)
+
     def test_same_model_from_different_provider_cannot_reuse_checkpoint(self):
         with tempfile.TemporaryDirectory() as directory:
             gpt, _ = self.make_gpt(directory, [])
@@ -204,6 +323,140 @@ class GenerationLimitsTests(unittest.TestCase):
             gpt.max_merge_text_chars = 10
             self.assertIn('complete-A', gpt._merge_partials(['complete-A', 'complete-B'], None, None))
             self.assertEqual(calls, [])
+
+    def test_request_chunker_max_images_splits_dense_visual_streams_without_dropping_images(self):
+        segments = [segment(i * 60, (i + 1) * 60, '字' * 100) for i in range(20)]
+        ranges = [{'start': i * 60, 'end': (i + 1) * 60} for i in range(20)]
+        images = [f'grid-{i}' for i in range(20)]
+        builder = lambda batch, pictures, **kwargs: [{'role': 'user', 'content': ''.join(s.text for s in batch) + ''.join(pictures)}]
+        chunks = RequestChunker(builder, 45 * 1024 * 1024, None, 30000, 1800, max_images=8).chunk(
+            segments, images, video_image_ranges=ranges
+        )
+        self.assertGreaterEqual(len(chunks), 3)
+        self.assertTrue(all(len(c.image_urls) <= 8 for c in chunks))
+        self.assertEqual(set(img for c in chunks for img in c.image_urls), set(images))
+
+    def test_30min_28k_char_video_fits_single_default_chunk(self):
+        segments = [segment(i * 10, (i + 1) * 10, '字' * 180) for i in range(156)]  # 26 min, 28,080 chars
+        ranges = [{'start': i * 170, 'end': (i + 1) * 170} for i in range(9)]
+        images = [f'grid-{i}' for i in range(9)]
+        builder = lambda batch, pictures, **kwargs: [{'role': 'user', 'content': ''.join(s.text for s in batch) + ''.join(pictures)}]
+        chunks = RequestChunker(builder, 45 * 1024 * 1024, None, 30000, 1800, max_images=16).chunk(
+            segments, images, video_image_ranges=ranges
+        )
+        self.assertEqual(len(chunks), 1)
+        self.assertEqual(len(chunks[0].image_urls), 9)
+
+    def test_intermediate_step_downgrades_auto_reasoning_only_for_supported_models(self):
+        with tempfile.TemporaryDirectory() as directory:
+            recorded = []
+            def create(**kwargs):
+                recorded.append(kwargs.get('reasoning_effort'))
+                return reply('ok')
+            client = types.SimpleNamespace(chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=create)))
+
+            gpt_flash = UniversalGPT(client, 'deepseek-flash')
+            gpt_flash.checkpoint_dir = pathlib.Path(directory)
+            gpt_flash._intermediate_step = True
+            gpt_flash._create_once([{'role': 'user', 'content': 'draft'}])
+            gpt_flash._intermediate_step = False
+            gpt_flash._create_once([{'role': 'user', 'content': 'final'}])
+
+            gpt_gemini = UniversalGPT(client, 'gemini-3.8-flash')
+            gpt_gemini.checkpoint_dir = pathlib.Path(directory)
+            gpt_gemini._intermediate_step = True
+            gpt_gemini._create_once([{'role': 'user', 'content': 'draft'}])
+
+            gpt_legacy = UniversalGPT(client, 'gpt-4o')
+            gpt_legacy.checkpoint_dir = pathlib.Path(directory)
+            gpt_legacy._intermediate_step = True
+            gpt_legacy._create_once([{'role': 'user', 'content': 'draft'}])
+
+            self.assertEqual(recorded, ['low', None, 'low', None])
+
+    def test_sdk_timeout_resolution_for_note_vs_legacy_and_env_clamp(self):
+        import os
+        import sys as _sys
+        from unittest.mock import patch
+
+        class FakeRecorder:
+            def __init__(self):
+                self.effective = None
+
+            def set_effective(self, data):
+                self.effective = data
+
+        class TimeoutClient:
+            def __init__(self):
+                self.max_retries = 2
+                self.timeout = 60.0
+                self.calls = []
+
+            def with_options(self, **kwargs):
+                self.calls.append(kwargs)
+                return self
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(_sys.modules, {'app.models.generation_options': _GEN_OPTS_MOD}):
+            clean_env = {k: v for k, v in os.environ.items() if k not in ('OPENAI_REQUEST_TIMEOUT_SECONDS', 'OPENAI_NOTE_TIMEOUT_SECONDS')}
+            with patch.dict(os.environ, clean_env, clear=True):
+                gpt_note, _ = self.make_gpt(directory, [])
+                gpt_note.client = TimeoutClient()
+                rec_note = FakeRecorder()
+                gpt_note.configure_generation({}, rec_note, enable_503_retry_default=True)
+                self.assertEqual(rec_note.effective['sdk_timeout_seconds'], 240.0)
+                self.assertEqual(gpt_note.client.calls[-1], {'max_retries': 0, 'timeout': 240.0})
+
+                gpt_legacy, _ = self.make_gpt(directory, [])
+                gpt_legacy.client = TimeoutClient()
+                rec_legacy = FakeRecorder()
+                gpt_legacy.configure_generation({}, rec_legacy, enable_503_retry_default=False)
+                self.assertEqual(rec_legacy.effective['sdk_timeout_seconds'], 120.0)
+                self.assertEqual(gpt_legacy.client.calls[-1], {'max_retries': 0, 'timeout': 120.0})
+
+            with patch.dict(os.environ, {**clean_env, 'OPENAI_REQUEST_TIMEOUT_SECONDS': '5'}, clear=True):
+                gpt_low, _ = self.make_gpt(directory, [])
+                gpt_low.client = TimeoutClient()
+                rec_low = FakeRecorder()
+                gpt_low.configure_generation({}, rec_low, enable_503_retry_default=True)
+                self.assertEqual(rec_low.effective['sdk_timeout_seconds'], 10.0)
+
+            with patch.dict(os.environ, {**clean_env, 'OPENAI_REQUEST_TIMEOUT_SECONDS': '9999'}, clear=True):
+                gpt_high, _ = self.make_gpt(directory, [])
+                gpt_high.client = TimeoutClient()
+                rec_high = FakeRecorder()
+                gpt_high.configure_generation({}, rec_high, enable_503_retry_default=False)
+                self.assertEqual(rec_high.effective['sdk_timeout_seconds'], 600.0)
+
+            # 全局变量优先于笔记专用变量；仅设笔记专用变量不影响非笔记路径
+            with patch.dict(os.environ, {
+                **clean_env,
+                'OPENAI_REQUEST_TIMEOUT_SECONDS': '150',
+                'OPENAI_NOTE_TIMEOUT_SECONDS': '300',
+            }, clear=True):
+                gpt_both_note, _ = self.make_gpt(directory, [])
+                gpt_both_note.client = TimeoutClient()
+                rec_both_note = FakeRecorder()
+                gpt_both_note.configure_generation({}, rec_both_note, enable_503_retry_default=True)
+                self.assertEqual(rec_both_note.effective['sdk_timeout_seconds'], 150.0)
+
+                gpt_both_legacy, _ = self.make_gpt(directory, [])
+                gpt_both_legacy.client = TimeoutClient()
+                rec_both_legacy = FakeRecorder()
+                gpt_both_legacy.configure_generation({}, rec_both_legacy, enable_503_retry_default=False)
+                self.assertEqual(rec_both_legacy.effective['sdk_timeout_seconds'], 150.0)
+
+            with patch.dict(os.environ, {**clean_env, 'OPENAI_NOTE_TIMEOUT_SECONDS': '320'}, clear=True):
+                gpt_only_note, _ = self.make_gpt(directory, [])
+                gpt_only_note.client = TimeoutClient()
+                rec_only_note = FakeRecorder()
+                gpt_only_note.configure_generation({}, rec_only_note, enable_503_retry_default=True)
+                self.assertEqual(rec_only_note.effective['sdk_timeout_seconds'], 320.0)
+
+                gpt_only_legacy, _ = self.make_gpt(directory, [])
+                gpt_only_legacy.client = TimeoutClient()
+                rec_only_legacy = FakeRecorder()
+                gpt_only_legacy.configure_generation({}, rec_only_legacy, enable_503_retry_default=False)
+                self.assertEqual(rec_only_legacy.effective['sdk_timeout_seconds'], 120.0)
 
 
 if __name__ == '__main__':

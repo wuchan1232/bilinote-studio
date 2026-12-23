@@ -19,6 +19,7 @@ JobRunner = Callable[[JobRecord, CancellationToken, Callable[..., None]], Any]
 class RecoveryPlan:
     runner: JobRunner
     on_cancel: Callable[[], None] | None = None
+    payload_updates: dict[str, Any] | None = None
 
 
 RecoveryFactory = Callable[[JobSpec], RecoveryPlan]
@@ -75,8 +76,12 @@ def _note_generation_factory(spec: JobSpec) -> RecoveryPlan:
         raise RecoveryUnavailable("缺少原始生成参数，请在笔记详情中重新生成")
 
     task_id = spec.task_id
+    prev_request_id = form.get("request_id") or None
     # 新请求 ID：旧 ID 可能已被取消标记或已登记为完成，沿用会被幂等逻辑直接跳过。
     request_id = str(uuid.uuid4())
+    payload_updates: dict[str, Any] = {'request_id': request_id}
+    if prev_request_id and prev_request_id != request_id:
+        payload_updates['continued_from_request_id'] = prev_request_id
 
     def _runner(_record: JobRecord, token: CancellationToken, _updater: Callable[..., None]) -> None:
         from app.routers.note import resume_note_task
@@ -93,6 +98,7 @@ def _note_generation_factory(spec: JobSpec) -> RecoveryPlan:
     return RecoveryPlan(
         runner=_runner,
         on_cancel=lambda: note_storage.request_cancellation(task_id, request_id),
+        payload_updates=payload_updates,
     )
 
 

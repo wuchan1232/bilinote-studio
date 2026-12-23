@@ -1,11 +1,35 @@
 import type { GenerationComparisonPayload, GenerationOptions, GenerationRequest, GenerationRun, GenerationUsage } from '@/services/generationRuns'
 
+export const CHUNK_PRESETS = {
+  long: { chunk_seconds: 1800, chunk_text_chars: 30000 },
+  conservative: { chunk_seconds: 600, chunk_text_chars: 8000 },
+} as const
+
+export type ChunkPreset = keyof typeof CHUNK_PRESETS | 'custom'
+
+export function chunkPresetOf(value: Pick<GenerationOptions, 'chunk_seconds' | 'chunk_text_chars'>): ChunkPreset {
+  if (value.chunk_seconds === CHUNK_PRESETS.long.chunk_seconds && value.chunk_text_chars === CHUNK_PRESETS.long.chunk_text_chars) return 'long'
+  if (value.chunk_seconds === CHUNK_PRESETS.conservative.chunk_seconds && value.chunk_text_chars === CHUNK_PRESETS.conservative.chunk_text_chars) return 'conservative'
+  return 'custom'
+}
+
 export const DEFAULT_GENERATION_OPTIONS: GenerationOptions = {
   reasoning_effort: 'auto', temperature: 0.7, max_output_tokens: null,
-  chunk_seconds: 600, chunk_text_chars: 8000, max_requests: 64, retry_attempts: 1,
+  chunk_seconds: CHUNK_PRESETS.long.chunk_seconds, chunk_text_chars: CHUNK_PRESETS.long.chunk_text_chars, max_requests: 64, retry_attempts: 1,
+  service_unavailable_retry_attempts: 3,
 }
+const CHUNK_POLICY_VERSION = 2
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 const bounded = (value: unknown, fallback: number, min: number, max: number) => finite(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback
+export function upgradeLegacyChunkDefaults(value?: (Partial<GenerationOptions> & { _chunk_policy_v?: number }) | null): Partial<GenerationOptions> | null {
+  if (!value || typeof value !== 'object') return null
+  if (value._chunk_policy_v !== CHUNK_POLICY_VERSION
+    && value.chunk_seconds === CHUNK_PRESETS.conservative.chunk_seconds
+    && value.chunk_text_chars === CHUNK_PRESETS.conservative.chunk_text_chars) {
+    return { ...value, ...CHUNK_PRESETS.long }
+  }
+  return value
+}
 export function normalizeGenerationOptions(value?: Partial<GenerationOptions> | null): GenerationOptions {
   const defaults = DEFAULT_GENERATION_OPTIONS
   const price = value?.price
@@ -13,10 +37,12 @@ export function normalizeGenerationOptions(value?: Partial<GenerationOptions> | 
     reasoning_effort: ['auto', 'none', 'low', 'medium', 'high', 'max'].includes(value?.reasoning_effort || '') ? value!.reasoning_effort! : 'auto',
     temperature: value?.temperature === null ? null : finite(value?.temperature) ? Math.min(2, Math.max(0, value.temperature)) : defaults.temperature,
     max_output_tokens: value?.max_output_tokens == null ? null : bounded(value.max_output_tokens, 8192, 256, 65536),
-    chunk_seconds: bounded(value?.chunk_seconds, defaults.chunk_seconds, 60, 1800),
-    chunk_text_chars: bounded(value?.chunk_text_chars, defaults.chunk_text_chars, 1000, 24000),
+    chunk_seconds: bounded(value?.chunk_seconds, defaults.chunk_seconds, 60, 3600),
+    chunk_text_chars: bounded(value?.chunk_text_chars, defaults.chunk_text_chars, 1000, 60000),
     max_requests: bounded(value?.max_requests, defaults.max_requests, 1, 200),
     retry_attempts: bounded(value?.retry_attempts, defaults.retry_attempts, 1, 3),
+    service_unavailable_retry_attempts: bounded(value?.service_unavailable_retry_attempts,
+      value != null && !('service_unavailable_retry_attempts' in value) ? bounded(value.retry_attempts, 1, 1, 3) : 3, 1, 3),
     ...(price && ['tokens', 'per_call'].includes(price.mode) && ['USD', 'CNY'].includes(price.currency)
       && (price.mode === 'tokens' ? finite(price.input_per_million) && finite(price.output_per_million) : finite(price.per_call)) ? { price: {
       mode: price.mode, currency: price.currency,
@@ -30,13 +56,13 @@ export function normalizeGenerationOptions(value?: Partial<GenerationOptions> | 
 export interface DefaultsStorage { getItem(key: string): string | null; setItem(key: string, value: string): void }
 const defaultsKey = (providerId: string, modelName: string) => `bilinote-generation-defaults-v1:${JSON.stringify([providerId, modelName])}`
 export function readGenerationDefaults(providerId: string, modelName: string, storage: DefaultsStorage = localStorage): GenerationOptions {
-  try { return normalizeGenerationOptions(JSON.parse(storage.getItem(defaultsKey(providerId, modelName)) || 'null')) }
+  try { return normalizeGenerationOptions(upgradeLegacyChunkDefaults(JSON.parse(storage.getItem(defaultsKey(providerId, modelName)) || 'null'))) }
   catch { return normalizeGenerationOptions() }
 }
 // Called exclusively by the explicit "save model defaults" action.
 export function saveGenerationDefaults(providerId: string, modelName: string, options: GenerationOptions, storage: DefaultsStorage = localStorage) {
   if (!providerId || !modelName) throw new Error('请先选择模型')
-  storage.setItem(defaultsKey(providerId, modelName), JSON.stringify(normalizeGenerationOptions(options)))
+  storage.setItem(defaultsKey(providerId, modelName), JSON.stringify({ ...normalizeGenerationOptions(options), _chunk_policy_v: CHUNK_POLICY_VERSION }))
 }
 export function formatUsage(value?: number | null) { return finite(value) && value >= 0 ? value.toLocaleString('zh-CN') : '未知' }
 export function comparisonBound(options: GenerationOptions) {
@@ -82,7 +108,7 @@ export function normalizeGenerationAttempt(item: GenerationRequest): GenerationR
   }
 }
 export function safeEffectiveSettings(settings: Record<string, unknown>) {
-  return Object.fromEntries(['temperature', 'reasoning_effort', 'max_output_tokens', 'max_tokens', 'max_completion_tokens', 'output_token_parameter', 'chunk_seconds', 'chunk_text_chars', 'max_requests', 'retry_attempts', 'sdk_max_retries'].filter(key => key in settings && (settings[key] === null || ['string', 'number', 'boolean'].includes(typeof settings[key]))).map(key => [key, settings[key]]))
+  return Object.fromEntries(['temperature', 'reasoning_effort', 'max_output_tokens', 'max_tokens', 'max_completion_tokens', 'output_token_parameter', 'chunk_seconds', 'chunk_text_chars', 'max_requests', 'retry_attempts', 'service_unavailable_retry_attempts', 'sdk_max_retries'].filter(key => key in settings && (settings[key] === null || ['string', 'number', 'boolean'].includes(typeof settings[key]))).map(key => [key, settings[key]]))
 }
 // Export an allowlist; never export raw prompts, credentials, source text or error bodies.
 export function exportGenerationReport(run: GenerationRun) {

@@ -555,6 +555,14 @@ export const getNoteMediaInfo = async (taskId: string): Promise<NoteMediaInfo> =
   })
 }
 
+export const relinkNoteMedia = async (taskId: string, mediaPath: string): Promise<NoteMediaInfo> => {
+  return await request.put(
+    `/notes/${encodeURIComponent(taskId)}/media-link`,
+    { media_path: mediaPath },
+    { suppressToast: true, timeout: 10000 },
+  )
+}
+
 export interface TranslatedTranscriptSegment {
   start: number
   end: number
@@ -636,6 +644,8 @@ export interface EnqueueBatchPayload {
   screenshot?: boolean
   link?: boolean
   video_understanding?: boolean
+  smart_visual_keyframes?: boolean
+  bilibili_errata?: boolean
   video_interval?: number
   grid_size?: number[]
   frame_mode?: 'dynamic' | 'fixed'

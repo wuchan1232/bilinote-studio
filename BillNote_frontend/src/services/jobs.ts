@@ -58,8 +58,13 @@ export interface ResumeInterruptedResult {
   failed: Array<{ job_id: string; task_id: string; title: string; reason: string }>
 }
 
-export async function resumeInterruptedJobs(): Promise<ResumeInterruptedResult> {
-  return await request.post('/jobs/resume-interrupted', undefined, { suppressToast: true })
+export async function resumeInterruptedJobs(jobIds?: string[]): Promise<ResumeInterruptedResult> {
+  const payload = Array.isArray(jobIds) ? { job_ids: jobIds } : undefined
+  return await request.post('/jobs/resume-interrupted', payload, { suppressToast: true })
+}
+
+export async function dismissJob(jobId: string): Promise<{ job_id: string; dismissed: boolean }> {
+  return await request.post(`/jobs/${encodeURIComponent(jobId)}/dismiss`, undefined, { suppressToast: true })
 }
 
 export async function clearFinishedJobs(): Promise<{ cleared: number }> {

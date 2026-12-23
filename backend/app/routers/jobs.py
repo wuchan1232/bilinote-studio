@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Body
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from app.jobs.manager import get_job_manager
 from app.utils.response import ResponseWrapper as R
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
+
+
+class ResumeInterruptedRequest(BaseModel):
+    job_ids: list[str] | None = None
 
 
 @router.get("")
@@ -56,9 +61,22 @@ def retry_job(job_id: str):
 
 
 @router.post("/resume-interrupted")
-def resume_interrupted_jobs():
+def resume_interrupted_jobs(data: ResumeInterruptedRequest | None = Body(default=None)):
     manager = get_job_manager()
-    return R.success(manager.resume_interrupted())
+    job_ids = data.job_ids if data is not None else None
+    return R.success(manager.resume_interrupted(job_ids=job_ids))
+
+
+@router.post("/{job_id}/dismiss")
+def dismiss_job(job_id: str):
+    manager = get_job_manager()
+    try:
+        manager.dismiss_job(job_id)
+        return R.success({"job_id": job_id, "dismissed": True})
+    except KeyError as exc:
+        return R.error(str(exc), code=404)
+    except ValueError as exc:
+        return R.error(str(exc), code=409)
 
 
 @router.post("/clear-finished")

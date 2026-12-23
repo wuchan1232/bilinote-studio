@@ -103,12 +103,16 @@ def generate_structured_prompt(title, segment_text, tags, _format=None, style=No
                                output_language=None, post_context=None, errata_context=None):
     normalized_style = normalize_note_style(style)
     instructions = getattr(_prompt_mod, 'STRUCTURED_NOTE_INSTRUCTIONS', BASE_INSTRUCTIONS)
+    if normalized_style == 'knowledge':
+        instructions = getattr(_prompt_mod, 'KNOWLEDGE_DIRECT_INSTRUCTIONS', instructions)
     prompt = instructions
     lang_rule = _language_rule(output_language)
     if lang_rule:
         prompt += '\n' + lang_rule
     if 'screenshot' in (_format or []):
         screenshot_rules = getattr(_prompt_mod, 'STRUCTURED_SCREENSHOT_RULES', '')
+        if normalized_style == 'knowledge':
+            screenshot_rules = getattr(_prompt_mod, 'KNOWLEDGE_SCREENSHOT_RULES', screenshot_rules)
         if screenshot_rules:
             prompt += '\n' + screenshot_rules
     prompt += '\n' + get_style_format(normalized_style)

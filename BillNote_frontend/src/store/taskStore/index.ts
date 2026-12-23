@@ -80,6 +80,7 @@ export interface Task {
   updated_at?: string
   archived_at?: string | null
   resource_base?: string
+  image_dimensions?: Record<string, [number, number]>
   formData: {
     request_id?: string
     video_url: string

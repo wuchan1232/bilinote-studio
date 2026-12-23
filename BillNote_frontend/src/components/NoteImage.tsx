@@ -3,14 +3,24 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { ChevronLeft, ChevronRight, Maximize, X, ZoomIn, ZoomOut, MessageSquarePlus, Loader2 } from 'lucide-react'
 import './note-image.css'
 import { holdImageViewerWindowControls } from '@/store/imageViewerStore'
-import { NoteImageChatContext } from './NoteImageChatContext'
+import { NoteImageChatContext, NoteImageDimensionsContext } from './NoteImageChatContext'
 import { readNoteImage } from '@/utils/noteImageAttachment'
 import { clampImageZoom, computeImageZoomBounds, MIN_IMAGE_ZOOM, nextDoubleClickZoom } from '@/utils/imageZoom'
+import {
+  noteImageAspectRatioCss,
+  noteImageMaxWidthCss,
+  rememberImageDimensions,
+  resolveNoteImageDimensions,
+  type ImageDimensions,
+} from '@/utils/noteImageDimensions'
 
 export { clampImageZoom, computeImageZoomBounds, MIN_IMAGE_ZOOM, nextDoubleClickZoom }
 
 type Picture = { src: string; alt: string; blockId?: string }
-type Props = ImgHTMLAttributes<HTMLImageElement>
+type Props = ImgHTMLAttributes<HTMLImageElement> & {
+  intrinsicDimensions?: ImageDimensions | null
+  fillContainer?: boolean
+}
 const clamp = (value: number, limit: number) => Math.max(-limit, Math.min(limit, value))
 
 function ImageCanvas({ picture, onClose, action }: { picture: Picture; onClose: () => void; action?: (ready: boolean) => ReactNode }) {
@@ -105,11 +115,25 @@ function ImageCanvas({ picture, onClose, action }: { picture: Picture; onClose: 
   </div>
 }
 
-export default function NoteImage({ src = '', alt = '', ...props }: Props) {
+export default function NoteImage({
+  src = '',
+  alt = '',
+  intrinsicDimensions,
+  fillContainer = false,
+  onLoad,
+  onError,
+  ...imgProps
+}: Props) {
   const chatTarget = useContext(NoteImageChatContext)
+  const taskDimensions = useContext(NoteImageDimensionsContext)
   const currentTarget = useRef(chatTarget)
   currentTarget.current = chatTarget
   const trigger = useRef<HTMLButtonElement>(null)
+  const imgRef = useRef<HTMLImageElement>(null)
+  const knownDimensions = intrinsicDimensions ?? resolveNoteImageDimensions(src, taskDimensions)
+  const [measuredDimensions, setMeasuredDimensions] = useState<{ src: string; dims: ImageDimensions } | null>(null)
+  const dims = knownDimensions ?? (measuredDimensions?.src === src ? measuredDimensions.dims : null)
+  const [loadState, setLoadState] = useState<{ src: string; status: 'pending' | 'loaded' | 'error' }>({ src, status: 'pending' })
   const [open, setOpen] = useState(false)
   const [pictures, setPictures] = useState<Picture[]>([])
   const [index, setIndex] = useState(0)
@@ -117,6 +141,29 @@ export default function NoteImage({ src = '', alt = '', ...props }: Props) {
   const [addError, setAddError] = useState('')
   const pending = useRef<AbortController | null>(null)
   const close = () => { pending.current?.abort(); pending.current = null; setOpen(false); setAdding(false); setAddError('') }
+  useLayoutEffect(() => {
+    const node = imgRef.current
+    if (node && node.complete && node.naturalWidth > 0 && node.naturalHeight > 0) {
+      rememberImageDimensions(src, node.naturalWidth, node.naturalHeight)
+      setLoadState(prev => (prev.src === src && prev.status === 'loaded' ? prev : { src, status: 'loaded' }))
+      if (!knownDimensions) {
+        const nextDims: ImageDimensions = [node.naturalWidth, node.naturalHeight]
+        setMeasuredDimensions(prev =>
+          prev?.src === src && prev.dims[0] === nextDims[0] && prev.dims[1] === nextDims[1] ? prev : { src, dims: nextDims },
+        )
+      }
+      return
+    }
+    setLoadState(prev => (prev.src === src ? prev : { src, status: 'pending' }))
+  }, [src, knownDimensions])
+  const effectiveStatus = loadState.src === src ? loadState.status : 'pending'
+  const loaded = effectiveStatus === 'loaded'
+  const errored = effectiveStatus === 'error'
+  const buttonStyle = dims
+    ? (fillContainer
+      ? { width: '100%', aspectRatio: noteImageAspectRatioCss(dims) }
+      : { width: noteImageMaxWidthCss(dims), aspectRatio: noteImageAspectRatioCss(dims) })
+    : undefined
   useEffect(() => {
     pending.current?.abort(); pending.current = null
     setAdding(false); setAddError(''); setOpen(false)
@@ -149,8 +196,42 @@ export default function NoteImage({ src = '', alt = '', ...props }: Props) {
     }
   }
   return <Dialog.Root open={open} onOpenChange={value => { if (!value) close() }}>
-    <Dialog.Trigger asChild><button ref={trigger} type="button" className="note-image-thumbnail" data-note-image={src} aria-label={`查看图片：${alt || '笔记截图'}`} onClick={event => { event.preventDefault(); show() }}>
-      <img loading="lazy" decoding="async" {...props} src={src} alt={alt} />
+    <Dialog.Trigger asChild><button
+      ref={trigger}
+      type="button"
+      className="note-image-thumbnail"
+      data-note-image={src}
+      data-sized={dims ? 'true' : 'false'}
+      data-loaded={loaded ? 'true' : 'false'}
+      data-error={errored ? 'true' : 'false'}
+      style={buttonStyle}
+      aria-label={`查看图片：${alt || '笔记截图'}`}
+      onClick={event => { event.preventDefault(); show() }}
+    >
+      <img
+        ref={imgRef}
+        loading="lazy"
+        decoding="async"
+        {...imgProps}
+        src={src}
+        alt={alt}
+        width={dims?.[0] ?? imgProps.width}
+        height={dims?.[1] ?? imgProps.height}
+        data-sized={dims ? 'true' : 'false'}
+        onLoad={event => {
+          const el = event.currentTarget
+          if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+            rememberImageDimensions(src, el.naturalWidth, el.naturalHeight)
+            if (!knownDimensions) setMeasuredDimensions({ src, dims: [el.naturalWidth, el.naturalHeight] })
+          }
+          setLoadState({ src, status: 'loaded' })
+          onLoad?.(event)
+        }}
+        onError={event => {
+          setLoadState({ src, status: 'error' })
+          onError?.(event)
+        }}
+      />
     </button></Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Overlay className="note-image-backdrop" />

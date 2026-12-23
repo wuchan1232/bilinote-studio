@@ -9,7 +9,19 @@ export function parseReadingPosition(value: unknown): ReadingPosition | null {
   if (!Number.isFinite(record.progress)) return null
   return { progress: clamp(record.progress), ...(Number.isInteger(record.block) && record.block! >= 0 && Number.isFinite(record.offset) ? { block: record.block, offset: record.offset } : {}) }
 }
-const blocks = (article: HTMLElement) => Array.from(article.querySelectorAll<HTMLElement>('.markdown-body > *'))
+export function isTopReadingPosition(position: ReadingPosition | null | undefined): boolean {
+  if (!position) return true
+  if (position.progress > 0.001) return false
+  if (position.block !== undefined && position.block > 0) return false
+  if (position.offset !== undefined && position.offset > 2) return false
+  return true
+}
+const STRUCTURED_ANCHOR_SELECTOR = '.note-sec-head, .note-p, .note-table-wrap, .flow-chain, .note-screenshot-figure, .quiz-anchor-slot'
+const blocks = (article: HTMLElement) => {
+  const structured = typeof article.querySelector === 'function' ? article.querySelector('.structured-note-shell') : null
+  if (structured) return Array.from(structured.querySelectorAll<HTMLElement>(STRUCTURED_ANCHOR_SELECTOR))
+  return Array.from(article.querySelectorAll<HTMLElement>('.markdown-body > *'))
+}
 /** Reader blocks/headings follow document order; read live geometry so reflow needs no offset cache. */
 export function findReadingAnchor(nodes: readonly HTMLElement[], top: number): number {
   let low = 0
