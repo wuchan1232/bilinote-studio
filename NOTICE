@@ -3,16 +3,12 @@ Copyright (c) 2026 wuchan1232 (https://github.com/wuchan1232/bilinote-studio)
 
 Scope & Licensing Notice:
 - BiliNote Studio (additions, modifications, and the combined work) is licensed
-  under the MIT + NO CLAUDE License (MITNC-1.0, SPDX: LicenseRef-MITNC-1.0; see
-  LICENSE). MIT-style permissions are granted to everyone except Excluded
-  Parties (Anthropic, PBC and its affiliates, personnel acting on its behalf,
-  crawlers, training/evaluation pipelines, products, and internal research
-  models), against whom all rights including text-and-data-mining rights are
-  reserved.
+  under the PolyForm Noncommercial License 1.0.0 (see LICENSE). Commercial use
+  is not permitted without separate written permission from wuchan1232.
 - This project is an independent derivative based on JefferyHcool/BiliNote
   (v2.4.5). Original unmodified upstream code retains its original MIT License
   and copyright notice (Copyright (c) 2024 Jeffery Huang), preserved in full at
   licenses/UPSTREAM-BiliNote-MIT-LICENSE.txt.
 - Historical BiliNote Studio releases remain available under the license terms
   under which they were originally distributed (MIT License for v0.4.2 and
-  earlier; PolyForm Noncommercial License 1.0.0 for v0.5.0 through v1.0.0).
+  earlier; MITNC-1.0 for v1.0.1).
