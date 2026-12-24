@@ -195,7 +195,7 @@ export default function AboutPage() {
       <div className="settings-row" data-setting-target="about-license">
         <div>
           <h2>许可协议</h2>
-          <p>MIT + NO CLAUDE License（MITNC-1.0，Copyright © 2026 wuchan1232），除排除方 Anthropic 及其关联方外适用 MIT 风格授权；上游原始代码保留 MIT 许可。</p>
+          <p>PolyForm Noncommercial 1.0.0（Copyright © 2026 wuchan1232），仅限个人学习、研究与非商业用途，未经授权禁止商业化；上游原始代码保留 MIT 许可。</p>
         </div>
       </div>
     </section>
