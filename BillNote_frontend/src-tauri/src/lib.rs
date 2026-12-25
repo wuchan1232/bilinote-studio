@@ -151,11 +151,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_system_env_vars,
             get_backend_token,
-            find_executable_path,
-            run_command_with_env,
-            test_ffmpeg_access,
             get_install_path_diagnostics,
             restart_backend_sidecar,
             app_updater::app_updater_configured,
@@ -349,105 +345,6 @@ fn generate_session_token() -> Result<String, String> {
 #[tauri::command]
 fn get_backend_token(state: State<'_, BackendAuthToken>) -> String {
     state.0.clone()
-}
-
-// Tauri 命令：获取系统环境变量
-#[tauri::command]
-fn get_system_env_vars() -> HashMap<String, String> {
-    env::vars()
-        .filter(|(k, _)| k != STUDIO_IPC_TOKEN_ENV)
-        .collect()
-}
-
-// Tauri 命令：查找可执行文件路径
-#[tauri::command]
-fn find_executable_path(executable_name: String) -> Option<String> {
-    use std::process::Command;
-
-    // 首先尝试直接执行
-    if Command::new(&executable_name).arg("--version").output().is_ok() {
-        return Some(executable_name);
-    }
-
-    // 使用 which/where 命令查找
-    let which_cmd = if cfg!(target_os = "windows") { "where" } else { "which" };
-
-    if let Ok(output) = Command::new(which_cmd).arg(&executable_name).output() {
-        if output.status.success() {
-            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !path.is_empty() {
-                return Some(path);
-            }
-        }
-    }
-
-    // 在常见路径中搜索
-    let common_paths = get_additional_binary_paths();
-    for base_path in common_paths {
-        let executable_path = if cfg!(target_os = "windows") {
-            format!("{}\\{}.exe", base_path, executable_name)
-        } else {
-            format!("{}/{}", base_path, executable_name)
-        };
-
-        if std::path::Path::new(&executable_path).exists() {
-            return Some(executable_path);
-        }
-    }
-
-    None
-}
-
-// Tauri 命令：使用完整环境变量运行命令
-#[tauri::command]
-async fn run_command_with_env(
-    program: String,
-    args: Vec<String>
-) -> Result<String, String> {
-    use std::process::Command;
-
-    let mut cmd = Command::new(&program);
-    cmd.args(&args);
-
-    // 设置所有环境变量（Windows 下 PATH 键名常为 "Path"，须按大小写不敏感合并，避免清空用户系统 PATH）
-    let mut current_path = String::new();
-    for (key, value) in env::vars() {
-        if key.eq_ignore_ascii_case("PATH") {
-            if !value.is_empty() {
-                if !current_path.is_empty() {
-                    current_path.push_str(if cfg!(target_os = "windows") { ";" } else { ":" });
-                }
-                current_path.push_str(&value);
-            }
-            continue;
-        }
-        cmd.env(key, value);
-    }
-
-    // 增强 PATH
-    let mut additional_paths = get_additional_binary_paths();
-    if let Some(bin) = edition::packaged_bin() {
-        additional_paths.insert(0, bin.to_string_lossy().to_string());
-    }
-    let enhanced_path = enhance_path_variable(&current_path, &additional_paths);
-    cmd.env("PATH", enhanced_path);
-
-    match cmd.output() {
-        Ok(output) => {
-            if output.status.success() {
-                Ok(String::from_utf8_lossy(&output.stdout).to_string())
-            } else {
-                Err(String::from_utf8_lossy(&output.stderr).to_string())
-            }
-        }
-        Err(e) => Err(format!("Failed to execute {}: {}", program, e))
-    }
-}
-
-// Tauri 命令：测试 ffmpeg 访问
-#[tauri::command]
-async fn test_ffmpeg_access() -> Result<String, String> {
-    run_command_with_env("ffmpeg".to_string(), vec!["-version".to_string()]).await
 }
 
 // 启动后端 Sidecar：负责装环境变量、spawn、挂 stdout/stderr/terminated 监听并 emit 给前端。
@@ -715,22 +612,6 @@ fn analyze_install_path(exe_path: &Path) -> InstallPathDiagnostics {
 fn get_install_path_diagnostics() -> InstallPathDiagnostics {
     let exe_path = env::current_exe().unwrap_or_default();
     analyze_install_path(&exe_path)
-}
-
-// 可选：添加一个函数来动态更新 sidecar 的环境变量
-#[tauri::command]
-async fn update_sidecar_environment(
-    app_handle: tauri::AppHandle,
-    additional_env_vars: HashMap<String, String>
-) -> Result<(), String> {
-    // 这个函数可以用来在运行时更新环境变量
-    // 注意：这需要重启 sidecar 才能生效
-
-    for (key, value) in additional_env_vars {
-        env::set_var(key, value);
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]

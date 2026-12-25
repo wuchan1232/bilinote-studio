@@ -10,15 +10,6 @@
     "core:window:allow-close",
     "core:window:allow-set-decorations",
     "core:window:allow-start-dragging",
-    {
-      "identifier": "shell:allow-execute",
-      "allow": [
-        {
-          "name": "BiliNoteBackend",
-          "sidecar": true
-        }
-      ]
-    },
     "shell:allow-open"
   ]
 }
