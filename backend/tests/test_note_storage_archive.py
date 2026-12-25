@@ -283,20 +283,24 @@ class NoteStorageArchiveTest(unittest.TestCase):
         app = FastAPI()
         app.include_router(note_router.router, prefix="/api")
         client = TestClient(app)
-        for kind in ("truncated", "nul", "list", "duplicate", "missing"):
+        for kind in ("truncated", "nul", "list", "duplicate"):
             with self.subTest(kind):
                 shutil.rmtree(self.root, ignore_errors=True)
-                before = self.damaged_library("list" if kind == "missing" else kind)
-                if kind == "missing":
-                    manifest = storage._note_dir("bad") / "_meta" / "manifest.json"
-                    manifest.unlink()
-                    del before[manifest]
+                before = self.damaged_library(kind)
                 stale = dict(self.task("bad", [{"ver_id": "v1", "content": "stale browser copy"}]), status="PENDING")
                 reply = client.post("/api/notes/import", json={"tasks": [stale, self.task("new"), self.task("one")]}).json()
                 self.assertEqual(reply["code"], 0)
                 self.assertEqual([t["id"] for t in reply["data"]], ["new", "one"])
                 self.assertEqual({path: path.read_bytes() for path in self.root.rglob("*")
                                   if path.is_file() and "bad" in str(path.relative_to(self.root))}, before)
+
+    def test_import_rebuilds_a_note_whose_manifest_is_missing(self):
+        # 客户端会丢掉服务端没有返回的笔记，跳过它会让浏览器里最后一份记录也消失。
+        storage.save_task(self.task("lost"))
+        (storage._note_dir("lost") / "_meta" / "manifest.json").unlink()
+        reply = note_router.import_notes(note_router.ImportNotes(tasks=[self.task("lost")]))
+        self.assertEqual([t["id"] for t in json.loads(reply.body)["data"]], ["lost"])
+        self.assertEqual([t["id"] for t in storage.list_tasks()], ["lost"])
 
     def test_temporary_sharing_violation_does_not_hide_a_note(self):
         storage.save_task(self.task("busy"))

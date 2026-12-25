@@ -537,17 +537,11 @@ def stored_for_import(task_id):
     """导入前核对磁盘：返回已有笔记，没有则返回 None；已有内容但读不出来时抛出 UnreadableNoteError。"""
     with LOCK:
         try:
-            task = get_task(task_id)
-            if task:
-                return task
-            folder = _note_dir(task_id)
-            if folder and any(path.is_file() for path in folder.rglob("*")):
-                raise UnreadableNoteError("笔记记录缺失，原文件已保留")
+            return get_task(task_id)
         except UnreadableNoteError:
             raise
         except NOTE_READ_ERRORS as exc:
             raise UnreadableNoteError("笔记无法读取，原文件已保留") from exc
-        return None
 
 
 def save_task(task, staging=None, import_legacy=False, recoverable=False):
