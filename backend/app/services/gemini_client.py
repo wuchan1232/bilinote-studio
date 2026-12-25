@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
-from app.utils.protocol_response import json_response, require_sse, event_json
+from app.utils.protocol_response import json_response, require_sse
 
 from app.services.protocol_clients import Message, _dict, _response, _call, _web_sources
 from app.utils.ai_errors import ProtocolResponseError
@@ -248,7 +248,7 @@ class GeminiClient:
 
 
 def gemini_stream(client, model, messages, options, cancellation=None):
-    from app.services.reading_stream import _track
+    from app.services.reading_stream import _sse_events, _track
     payload = gemini_options(model, messages, options)
     aggregate = {'candidates': [{'index': 0, 'content': {'parts': []}}]}
     target = aggregate['candidates'][0]
@@ -259,18 +259,7 @@ def gemini_stream(client, model, messages, options, cancellation=None):
         upstream.raise_for_status()
         require_sse(upstream)
         request_id = upstream.headers.get('x-request-id') or upstream.headers.get('request-id')
-        lines = []
-        def events():
-            for line in upstream.iter_lines():
-                if not line:
-                    if lines:
-                        yield event_json('\n'.join(lines), upstream)
-                        lines.clear()
-                elif line.startswith('data:'):
-                    lines.append(line[5:].lstrip())
-            if lines:
-                yield event_json('\n'.join(lines), upstream)
-        for data in events():
+        for data in _sse_events(upstream):
             if cancellation and cancellation.get('cancelled'):
                 raise ValueError('流式请求已取消')
             _error(data, request_id, upstream.status_code)

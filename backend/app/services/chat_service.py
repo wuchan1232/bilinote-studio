@@ -347,7 +347,7 @@ def _chat_with_client(gpt, request, stream=False, cancellation=None, *, effectiv
                 fn_name = tool_call.function.name
                 yield {'type': 'status', 'phase': 'reading_web' if fn_name == 'read_web_page' else 'searching' if fn_name == 'search_web' else 'tool', 'tool': fn_name}
                 try:
-                    fn_args = json.loads(tool_call.function.arguments)
+                    fn_args = json.loads(tool_call.function.arguments or '{}')
                 except (json.JSONDecodeError, TypeError):
                     fn_args = None
 

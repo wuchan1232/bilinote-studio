@@ -144,6 +144,14 @@ class GeminiClientTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             drain(gemini_stream(client, 'gemini-3.8-flash', [], {}, {'cancelled': True}))
 
+    def test_stream_unicode_line_separator_stays_inside_event(self):
+        text = '一\u2028二\u0085三'
+        client = self.client(lambda request: httpx.Response(
+            200, content='data: ' + json.dumps(answer([{'text': text}]), ensure_ascii=False) + '\n\n'))
+        events, response = drain(gemini_stream(client, 'gemini-3.8-flash', [], {}))
+        self.assertEqual(events, [{'type': 'delta', 'text': text}])
+        self.assertEqual(response.choices[0].message.content, text)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,5 +1,6 @@
 """True upstream deltas, normalized to the existing reading response shape."""
 import json
+import re
 
 from app.services.protocol_clients import _dict, _response, _call, _responses_input, _anthropic_input, responses_options, anthropic_options
 from app.utils.ai_errors import SafeAIError, error_details, ProtocolResponseError
@@ -28,13 +29,47 @@ def _track(upstream, cancellation):
             raise ValueError('流式请求已取消')
 
 
+def _sse_events(response):
+    """Decode SSE data frames. httpx iter_lines() also splits on U+2028, U+2029 and
+    U+0085, which may appear unescaped inside JSON strings."""
+    lines = []
+    def text_lines():
+        buffer = ''
+        for text in response.iter_text():
+            # A trailing CR may be the first half of CRLF; wait for the next chunk.
+            *complete, buffer = re.split(r'\r\n|\n|\r(?!\Z)', buffer + text)
+            yield from complete
+        yield buffer.rstrip('\r')
+    for line in text_lines():
+        if not line:
+            if lines:
+                yield event_json('\n'.join(lines), response)
+                lines.clear()
+        elif line.startswith('data:'):
+            lines.append(line[5:].lstrip())
+    if lines:
+        yield event_json('\n'.join(lines), response)
+
+
+def _tool_slot(calls, call):
+    """Find the call a delta belongs to. Some relays omit index or reuse index 0 for
+    every call; others send a new id with each fragment, so an id alone starts nothing."""
+    index, identifier = call.get('index'), call.get('id')
+    current = next((c for c in reversed(calls) if index is None or c['index'] == index), None)
+    named = bool((call.get('function') or {}).get('name'))
+    if current is None or (named and identifier and current['id'] and current['id'] != identifier):
+        current = {'index': len(calls) if index is None else index, 'id': '', 'name': '', 'arguments': ''}
+        calls.append(current)
+    return current
+
+
 def _chat(client, model, messages, options, cancellation):
     try:
         upstream = client.chat.completions.create(model=model, messages=[_dict(m) for m in messages], stream=True,
                                                  stream_options={'include_usage': True}, **options)
     except TypeError:
         raise ValueError('当前 SDK 不支持 Chat Completions 流式参数；未重试，请关闭流式或更新开发依赖') from None
-    text, calls, count, reason, finished = [], {}, None, 'stop', False
+    text, calls, count, reason, finished = [], [], None, 'stop', False
     annotations = []
     reasoning_parts, reasoning_seen = [], False
     usage = {}
@@ -63,7 +98,7 @@ def _chat(client, model, messages, options, cancellation):
                     text.append(delta['content'])
                     yield {'type': 'delta', 'text': delta['content']}
                 for call in delta.get('tool_calls') or []:
-                    acc = calls.setdefault(call['index'], {'id': '', 'name': '', 'arguments': ''})
+                    acc = _tool_slot(calls, call)
                     if call.get('id'):
                         acc['id'] = call['id']
                     function = call.get('function') or {}
@@ -71,7 +106,7 @@ def _chat(client, model, messages, options, cancellation):
                     acc['arguments'] += function.get('arguments') or ''
         if not finished:
             raise ValueError('流式连接提前结束，未收到完成标记')
-        response = _response(''.join(text), [_call(c['id'], c['name'], c['arguments']) for _, c in sorted(calls.items())], count, reason,
+        response = _response(''.join(text), [_call(c['id'], c['name'], c['arguments']) for c in sorted(calls, key=lambda c: c['index'])], count, reason,
                              raw_usage=usage, request_id=_request_id(upstream))
         from app.services.native_search import chat_sources
         response.web_sources = chat_sources(annotations)
@@ -142,18 +177,7 @@ def _anthropic(client, model, messages, options, cancellation):
         upstream.raise_for_status()
         require_sse(upstream)
         request_id = upstream.headers.get('request-id') or upstream.headers.get('x-request-id')
-        lines = []
-        def events():
-            for line in upstream.iter_lines():
-                if not line:
-                    if lines:
-                        yield event_json('\n'.join(lines), upstream)
-                        lines.clear()
-                elif line.startswith('data:'):
-                    lines.append(line[5:].lstrip())
-            if lines:
-                yield event_json('\n'.join(lines), upstream)
-        for data in events():
+        for data in _sse_events(upstream):
             kind = data.get('type')
             if kind == 'error':
                 raise ProtocolResponseError(data.get('error') or data, request_id=upstream.headers.get('request-id'),
@@ -162,7 +186,7 @@ def _anthropic(client, model, messages, options, cancellation):
                 usage.update(data['message'].get('usage') or {})
                 value = usage.get('input_tokens')
                 if type(value) is int:
-                    count = value + usage.get('cache_creation_input_tokens', 0) + usage.get('cache_read_input_tokens', 0)
+                    count = value + (usage.get('cache_creation_input_tokens') or 0) + (usage.get('cache_read_input_tokens') or 0)
             elif kind == 'content_block_start':
                 blocks[data['index']] = dict(data['content_block'])
                 if data['content_block'].get('type') == 'server_tool_use' and data['content_block'].get('name') in ('web_search', 'deepseek_web_search', 'deepseek_read_url'):
@@ -191,11 +215,10 @@ def _anthropic(client, model, messages, options, cancellation):
             raise ValueError('Anthropic 流式连接提前结束，未收到完成标记')
     native, text, calls = [], [], []
     for index, block in sorted(blocks.items()):
-        if block['type'] == 'server_tool_use' and index in arguments:
-            block['input'] = json.loads(arguments[index])
+        # A call without arguments streams only an empty partial_json; its input stays {}.
+        if block['type'] in ('server_tool_use', 'tool_use'):
+            block['input'] = json.loads(arguments[index]) if arguments.get(index) else block.get('input') or {}
         if block['type'] == 'tool_use':
-            if index in arguments:
-                block['input'] = json.loads(arguments[index])
             calls.append(_call(block['id'], block['name'], json.dumps(block.get('input') or {}, ensure_ascii=False)))
         elif block['type'] == 'text':
             text.append(block.get('text', ''))

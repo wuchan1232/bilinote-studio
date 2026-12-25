@@ -246,6 +246,72 @@ class ReadingStreamTest(unittest.TestCase):
         self.assertNotIn('synthetic-secret', detail['detail'])
         self.assertEqual(len(requests), 1)
 
+    def anthropic(self, events, *, raw=None):
+        content = raw if raw is not None else sse(events)
+        client = AnthropicClient('synthetic-secret', 'https://synthetic.invalid', http_client=httpx.Client(
+            transport=httpx.MockTransport(lambda request: httpx.Response(
+                200, headers={'content-type': 'text/event-stream'}, content=content))))
+        self.addCleanup(client.close)
+        return client
+
+    def ask(self, client, **options):
+        return drain(complete(client, 'synthetic', [{'role': 'user', 'content': 'q'}], stream=True, **options))
+
+    def test_anthropic_tool_call_without_arguments_is_an_empty_object(self):
+        def tool_events(fragments):
+            return [{'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'tool_use', 'id': 'c', 'name': 'get_note_content', 'input': {}}},
+                    *[{'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'input_json_delta', 'partial_json': f}} for f in fragments],
+                    {'type': 'message_delta', 'delta': {'stop_reason': 'tool_use'}}, {'type': 'message_stop'}]
+        for fragments in ([''], []):
+            _, (response, _) = self.ask(self.anthropic(tool_events(fragments)), tools=TOOLS)
+            message = response.choices[0].message
+            self.assertEqual(message.tool_calls[0].function.arguments, '{}')
+            self.assertEqual(message.native[0]['input'], {})
+        with self.assertRaises(Exception):
+            self.ask(self.anthropic(tool_events(['', '{"a":'])), tools=TOOLS)
+
+    def test_unicode_line_separators_inside_json_do_not_split_events(self):
+        text = '一\u2028二\u2029三\u0085四'
+        events = [{'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'text', 'text': ''}},
+                  {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'text_delta', 'text': text}},
+                  {'type': 'message_stop'}]
+        for newline in (b'\n', b'\r\n', b'\r'):
+            raw = sse(events).replace(b'\n', newline)
+            # One byte per chunk also splits CRLF and multi-byte characters.
+            for content in (raw, (raw[i:i + 1] for i in range(len(raw)))):
+                deltas, (response, _) = self.ask(self.anthropic(None, raw=content))
+                self.assertEqual(deltas, [{'type': 'delta', 'text': text}])
+                self.assertEqual(visible_answer(response), text)
+
+    def test_anthropic_null_cache_usage_counts_as_zero(self):
+        events = [{'type': 'message_start', 'message': {'usage': {
+                      'input_tokens': 5, 'cache_creation_input_tokens': None, 'cache_read_input_tokens': 2}}},
+                  {'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'text', 'text': '答'}},
+                  {'type': 'message_stop'}]
+        _, (_, usage) = self.ask(self.anthropic(events))
+        self.assertEqual(usage['input_tokens'], 7)
+
+    def test_chat_tool_calls_with_reused_or_missing_index(self):
+        def call(name, arguments, **extra):
+            return {'function': {**({'name': name} if name else {}), 'arguments': arguments}, **extra}
+        two = [('get_note_content', '{}', 'a'), ('lookup_transcript', '{"keyword":"x"}', 'b')]
+        cases = {
+            'reused index': ([call(two[0][0], '{}', index=0, id='a'), call(two[1][0], '{"keyword"', index=0, id='b'),
+                              call(None, ':"x"}', index=0)], two),
+            'missing index': ([call(two[0][0], '{}', id='a'), call(two[1][0], '{"keyword"', id='b'),
+                               call(None, ':"x"}')], two),
+            'new id on every fragment': ([call(two[1][0], '{"keyword"', index=0, id='a'), call(None, ':"x"}', index=0, id='b')], two[1:]),
+            'interleaved': ([call(two[1][0], '{"keyword"', index=1, id='b'), call(two[0][0], '{}', index=0, id='a'),
+                             call(None, ':"x"}', index=1)], two),
+        }
+        for label, (deltas, expected) in cases.items():
+            with self.subTest(label):
+                events = [*[{'choices': [{'index': 0, 'delta': {'tool_calls': [d]}}]} for d in deltas],
+                          {'choices': [{'index': 0, 'delta': {}, 'finish_reason': 'tool_calls'}]}]
+                _, (response, _) = self.ask(self.sdk(events), tools=TOOLS)
+                self.assertEqual([(c.function.name, c.function.arguments, c.id)
+                                  for c in response.choices[0].message.tool_calls], expected)
+
 
 if __name__ == '__main__':
     unittest.main()
