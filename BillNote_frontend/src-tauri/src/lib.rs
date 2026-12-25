@@ -132,14 +132,14 @@ pub fn run() {
 
             // 为当前桌面会话生成密码学随机令牌，仅通过定向环境变量传入 Sidecar
             let auth_token = generate_session_token().map_err(|e| {
-                eprintln!("生成后端会话令牌失败: {}", e);
+                edition::show_error(&format!("无法生成本机会话令牌，请重启电脑后再试。\n{e}"));
                 e
             })?;
             app.manage(BackendAuthToken(auth_token));
 
             // 启动 Sidecar 并把 child handle 存到 state，方便后续 restart_backend_sidecar 使用
             let child = spawn_backend_sidecar(app.handle()).map_err(|e| {
-                eprintln!("Sidecar 启动失败: {}", e);
+                edition::show_error(&format!("后端程序无法启动，可能已丢失或被安全软件隔离。请检查安全软件的隔离记录，或重新安装应用。\n{e}"));
                 e
             })?;
             app.manage(SidecarHandle(Mutex::new(Some(child))));
