@@ -3,6 +3,7 @@ import json
 import re
 import socket
 import threading
+import time
 
 import httpx
 
@@ -14,6 +15,8 @@ from app.utils.ai_errors import ResponseFormatError
 
 # How long a server may stay silent after its completion marker. Late usage arrives within this.
 END_GRACE_SECONDS = 5.0
+# The UI gives up after 120 s without an event, although a model may still be reasoning.
+QUIET_STATUS_SECONDS = 15.0
 
 
 def _data(value):
@@ -166,6 +169,7 @@ def _chat(client, model, messages, options, cancellation):
                     function = call.get('function') or {}
                     acc['name'] += function.get('name') or ''
                     acc['arguments'] += function.get('arguments') or ''
+            yield None
         if not reader.finished:
             raise ValueError('流式连接提前结束，未收到完成标记')
         response = _response(''.join(text), [_call(c['id'], c['name'], c['arguments']) for c in sorted(calls, key=lambda c: c['index'])], count, reason,
@@ -211,6 +215,7 @@ def _responses(client, model, messages, options, cancellation):
                 reader.finish()
                 if not any(item.get('type') == 'function_call' for item in final.get('output') or []):
                     break  # A tool round drains the stream so the next request reuses the connection.
+            yield None
         if final is None:
             raise ValueError('Responses 流式连接提前结束，未收到完成标记')
         native = final.get('output') or []
@@ -280,6 +285,7 @@ def _anthropic(client, model, messages, options, cancellation):
                 reader.finish()
                 if not any(block['type'] == 'tool_use' for block in blocks.values()):
                     break
+            yield None
         if not reader.finished:
             raise ValueError('Anthropic 流式连接提前结束，未收到完成标记')
     native, text, calls = [], [], []
@@ -302,7 +308,20 @@ def stream_completion(client, model, messages, options, estimate, limit, protoco
     else:
         iterator = {'openai-chat': _chat, 'openai-responses': _responses, 'anthropic': _anthropic}[protocol](client, model, messages, options, cancellation)
     try:
-        response = yield from iterator
+        # The protocol readers yield None for each upstream event, visible or not.
+        sent = time.monotonic()
+        while True:
+            try:
+                event = next(iterator)
+            except StopIteration as done:
+                response = done.value
+                break
+            if event is None:
+                if time.monotonic() - sent < QUIET_STATUS_SECONDS:
+                    continue
+                event = {'type': 'status', 'phase': 'generating'}
+            sent = time.monotonic()
+            yield event
     except Exception as exc:
         raise SafeAIError(error_details(exc, protocol, getattr(client, 'api_key', None))) from None
     finally:

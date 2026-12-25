@@ -263,6 +263,7 @@ def gemini_stream(client, model, messages, options, cancellation=None):
         for data in reader.read(_sse_events(upstream)):
             if cancellation and cancellation.get('cancelled'):
                 raise ValueError('流式请求已取消')
+            visible = False
             _error(data, request_id, upstream.status_code)
             if data.get('usageMetadata'):
                 aggregate['usageMetadata'] = data['usageMetadata']
@@ -280,5 +281,8 @@ def gemini_stream(client, model, messages, options, cancellation=None):
                 for part in candidate.get('content', {}).get('parts') or []:
                     target['content']['parts'].append(part)
                     if 'text' in part and not part.get('thought'):
+                        visible = True
                         yield {'type': 'delta', 'text': part['text']}
+            if not visible:
+                yield None
         return gemini_response(aggregate, request_id)

@@ -273,6 +273,49 @@ class ReadingStreamTest(unittest.TestCase):
         with self.assertRaises(Exception):
             self.ask(self.anthropic(tool_events(['', '{"a":'])), tools=TOOLS)
 
+    def test_long_reasoning_emits_periodic_status_without_reasoning_text(self):
+        clock = SimpleNamespace(now=0.0)
+        def body(events):
+            for event in events:
+                clock.now += 4
+                yield sse([event])
+        thinking = {
+            'openai-chat': [{'choices': [{'index': 0, 'delta': {'reasoning_content': '想'}}]}],
+            'openai-responses': [{'type': 'response.reasoning_summary_text.delta', 'delta': '想'}],
+            'anthropic': [{'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'thinking_delta', 'thinking': '想'}}],
+            'gemini': [{'candidates': [{'index': 0, 'content': {'parts': [{'text': '想', 'thought': True}]}}]}]}
+        for protocol, chunk in thinking.items():
+            text = StreamEndTest.TEXT[protocol]
+            start = [{'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'thinking', 'thinking': ''}}] if protocol == 'anthropic' else []
+            events = [*start, *chunk * 10, *text, *StreamEndTest.MARKER[protocol]]
+            http_client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(
+                200, headers={'content-type': 'text/event-stream'}, content=body(events))))
+            client = (AnthropicClient('k', 'https://synthetic.invalid', http_client=http_client) if protocol == 'anthropic' else
+                      GeminiClient('k', 'https://synthetic.invalid', http_client=http_client) if protocol == 'gemini' else
+                      OpenAI(api_key='k', base_url='https://synthetic.invalid/v1', max_retries=0, http_client=http_client))
+            client = ResponsesClient(client) if protocol == 'openai-responses' else client
+            self.addCleanup(client.close)
+            # Four seconds per upstream event: 10 before the text, or 13 with Anthropic's framing.
+            for interval, expected in ((15, 3 if protocol == 'anthropic' else 2), (1000, 0)):
+                with self.subTest(protocol=protocol, interval=interval), \
+                     patch.object(reading_stream, 'time', SimpleNamespace(monotonic=lambda: clock.now)), \
+                     patch.object(reading_stream, 'QUIET_STATUS_SECONDS', interval):
+                    seen, _ = self.ask(client)
+                    self.assertEqual(seen, [{'type': 'status', 'phase': 'generating'}] * expected
+                                     + [{'type': 'delta', 'text': '完整答案'}])
+
+    def test_silent_upstream_times_out_without_status(self):
+        def body():
+            yield sse([{'choices': [{'index': 0, 'delta': {'reasoning_content': '想'}}]}])
+            raise httpx.ReadTimeout('silent')
+        client = OpenAI(api_key='k', base_url='https://synthetic.invalid/v1', max_retries=0, http_client=httpx.Client(
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=body()))))
+        self.addCleanup(client.close)
+        stream = complete(client, 'synthetic', [{'role': 'user', 'content': 'q'}], stream=True)
+        with self.assertRaises(Exception) as caught:
+            next(stream)
+        self.assertEqual(caught.exception.details['kind'], 'timeout')
+
     def test_unicode_line_separators_inside_json_do_not_split_events(self):
         text = '一\u2028二\u2029三\u0085四'
         events = [{'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'text', 'text': ''}},
