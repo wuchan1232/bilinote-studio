@@ -30,6 +30,7 @@ LOCK = threading.RLock()
 _STRUCTURED_MODULE = None
 NOTE_READ_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError)
 _SKIP_LOGGED = {}
+_LOOKUP = object()  # folder 参数的默认值：调用方没有现成目录，需要自己扫描（None 表示已确认没有目录）
 
 
 class UnreadableNoteError(ValueError):
@@ -165,10 +166,11 @@ def _atomic_text(path, content):
 
 
 def _owned(folder):
-    _inside(folder, ROOT)
+    resolved = _inside(folder, ROOT)
     for part in (folder / "images", folder / "versions", folder / "_meta"):
-        if part.is_symlink() or (part.exists() and not part.resolve().is_relative_to(folder.resolve())):
+        if part.is_symlink() or (part.exists() and not part.resolve().is_relative_to(resolved)):
             raise ValueError("Linked note contents require manual inspection")
+    return resolved
 
 
 def _safe_title(title):
@@ -184,15 +186,34 @@ def _inside(path, root):
     return path
 
 
+def _scan_root(suffix=""):
+    """一次扫描列出笔记目录；先比对名字，只对可能的条目查询类型。"""
+    with os.scandir(ROOT) as entries:
+        return [ROOT / entry.name for entry in entries
+                if "__" in entry.name and entry.name.endswith(suffix)
+                and entry.is_dir() and not entry.is_symlink()]
+
+
+def _only_folder(dirs):
+    if len(dirs) > 1:
+        raise ValueError("Duplicate note directories")
+    return _owned(dirs[0]) if dirs else None
+
+
+def _folders_by_id():
+    found = {}
+    for folder in _scan_root():
+        task_id = folder.name.rsplit("__", 1)[-1]
+        if TASK_ID.fullmatch(task_id):
+            found.setdefault(task_id, []).append(folder)
+    return found
+
+
 def _note_dir(task_id, create=False, title=""):
     valid_id(task_id)
     ROOT.mkdir(parents=True, exist_ok=True)
-    dirs = [p for p in ROOT.iterdir() if p.is_dir() and not p.is_symlink() and p.name.endswith("__" + task_id)]
-    if len(dirs) > 1:
-        raise ValueError("Duplicate note directories")
-    if dirs:
-        folder = _inside(dirs[0], ROOT)
-        _owned(folder)
+    folder = _only_folder(_scan_root("__" + task_id))
+    if folder:
         return folder
     if create:
         path = ROOT / f"{_safe_title(title)}__{task_id}"
@@ -202,8 +223,9 @@ def _note_dir(task_id, create=False, title=""):
     return None
 
 
-def _manifest(task_id):
-    folder = _note_dir(task_id)
+def _manifest(task_id, folder=_LOOKUP):
+    if folder is _LOOKUP:
+        folder = _note_dir(task_id)
     path = (folder / "_meta" / "manifest.json") if folder else ROOT / "_pending_deletions" / f"{task_id}.json"
     if not path.is_file():
         path = ROOT / "_pending_deletions" / f"{task_id}.json"
@@ -293,8 +315,9 @@ def _read_image_dimensions(path: Path):
     return dims
 
 
-def _task_image_dimensions(task_id: str) -> dict:
-    folder = _note_dir(task_id)
+def _task_image_dimensions(task_id: str, folder=_LOOKUP) -> dict:
+    if folder is _LOOKUP:
+        folder = _note_dir(task_id)
     if not folder:
         return {}
     images = folder / "images"
@@ -317,14 +340,16 @@ def _task_image_dimensions(task_id: str) -> dict:
     return dims
 
 
-def _public(task, updated_at=None):
+def _public(task, updated_at=None, folder=_LOOKUP):
     task = dict(task)
     if updated_at is not None:
         task["updated_at"] = updated_at
     task_id = task["id"]
+    if folder is _LOOKUP:
+        folder = _note_dir(task_id)
     # Older manifests did not retain errors. Read the task-owned status snapshot
     # as well so detail/list reloads do not erase a failure already shown by polling.
-    snapshot = status_path(task_id)
+    snapshot = status_path(task_id, folder)
     if snapshot.is_file():
         try:
             state = json.loads(snapshot.read_text(encoding="utf-8"))
@@ -341,14 +366,14 @@ def _public(task, updated_at=None):
             pass
     if not (task.get("audioMeta") or {}).get("title"):
         try:
-            cached = json.loads(cache_path(task_id, "audio").read_text(encoding="utf-8"))
+            cached = json.loads(cache_path(task_id, "audio", folder).read_text(encoding="utf-8"))
             if cached.get("title"):
                 task["audioMeta"] = dict(task.get("audioMeta") or {}, title=cached["title"])
         except (OSError, ValueError):
             pass
     task.setdefault("note_title", None)
     task["resource_base"] = f"/api/notes/{task_id}/assets/"
-    image_dims = _task_image_dimensions(task_id)
+    image_dims = _task_image_dimensions(task_id, folder)
     if image_dims:
         task["image_dimensions"] = image_dims
     if isinstance(task.get("markdown"), list):
@@ -357,16 +382,38 @@ def _public(task, updated_at=None):
     return task
 
 
+def _load_task(task_id, folder):
+    manifest = _manifest(task_id, folder)
+    if not manifest:
+        return None
+    # ID 含 "__" 时，按目录名拆出的 ID 与清单里的不同，此时以清单 ID 重新定位。
+    same = manifest["task"].get("id") == task_id
+    return _public(manifest["task"], updated_at=manifest.get("updated_at"), folder=folder if same else _LOOKUP)
+
+
 def get_task(task_id):
     with LOCK:
-        manifest = _manifest(task_id)
-        return _public(manifest["task"], updated_at=manifest.get("updated_at")) if manifest else None
+        return _load_task(task_id, _note_dir(task_id))
 
 
-def _listed_task(task_id):
+def poll_task(task_id):
+    """轮询一次所需的 (status_path, status, result_path, task)：一次扫描、一次清单解析。
+
+    在同一把锁内读取，状态已是 SUCCESS 时 task 必然是写入正文之后的内容。
+    """
+    with LOCK:
+        folder = _note_dir(task_id)
+        task = _load_task(task_id, folder)
+        path = status_path(task_id, folder)
+        status = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+        result = folder / "_meta" / "result.json" if folder and task else _inside(ROOT / f"{task_id}.json", ROOT)
+        return path, status, result, task
+
+
+def _listed_task(task_id, dirs):
     """全库读取用：单篇损坏或重复只跳过该篇。"""
     try:
-        return get_task(task_id)
+        return _load_task(task_id, _only_folder(dirs))
     except NOTE_READ_ERRORS as exc:
         log_skipped(task_id, exc)
         return None
@@ -376,14 +423,7 @@ def library_folders():
     """逐篇给出全库的 (task_id, folder)，按目录名排序；跳过链接、已删除和目录重复的笔记。"""
     if not ROOT.is_dir():
         return
-    found = {}
-    for folder in sorted(ROOT.iterdir(), key=lambda p: p.name):
-        if not folder.is_dir() or folder.is_symlink() or "__" not in folder.name:
-            continue
-        task_id = folder.name.rsplit("__", 1)[-1]
-        if TASK_ID.fullmatch(task_id):
-            found.setdefault(task_id, []).append(folder)
-    for task_id, folders in found.items():
+    for task_id, folders in sorted(_folders_by_id().items(), key=lambda item: item[1][0].name):
         if (ROOT / "_tombstones" / f"{task_id}.json").exists():
             continue
         if len(folders) > 1:
@@ -396,19 +436,16 @@ def list_tasks():
     with LOCK:
         ROOT.mkdir(parents=True, exist_ok=True)
         tasks = []
-        for path in ROOT.iterdir():
-            if path.is_dir() and not path.is_symlink() and "__" in path.name:
-                task_id = path.name.rsplit("__", 1)[-1]
-                if TASK_ID.fullmatch(task_id):
-                    task = _listed_task(task_id)
-                    if task:
-                        tasks.append(task)
+        for task_id, dirs in _folders_by_id().items():
+            task = _listed_task(task_id, dirs)
+            if task:
+                tasks.append(task)
         pending_dir = ROOT / "_pending_deletions"
         if pending_dir.exists():
             known = {task["id"] for task in tasks}
             for path in pending_dir.glob("*.json"):
                 if TASK_ID.fullmatch(path.stem) and path.stem not in known:
-                    task = _listed_task(path.stem)
+                    task = _listed_task(path.stem, _scan_root("__" + path.stem))
                     if task:
                         tasks.append(task)
         return sorted(tasks, key=lambda t: t.get("createdAt") or "", reverse=True)
@@ -519,11 +556,13 @@ def save_task(task, staging=None, import_legacy=False, recoverable=False):
     with LOCK:
         if (ROOT / "_tombstones" / f"{task_id}.json").exists():
             raise ValueError("This note was permanently deleted")
-        existing = _manifest(task_id)
+        folder = _note_dir(task_id)
+        existing = _manifest(task_id, folder)
         if existing and import_legacy:
-            return _public(existing["task"], updated_at=existing.get("updated_at"))
+            return _public(existing["task"], updated_at=existing.get("updated_at"), folder=folder)
         title = (task.get("audioMeta") or {}).get("title") or task_id
-        folder = _note_dir(task_id, create=not bool(existing), title=title)
+        if not existing and not folder:
+            folder = _note_dir(task_id, create=True, title=title)
         if existing and title != task_id and folder.name in (f"{task_id}__{task_id}", f"正在解析视频标题__{task_id}"):
             target = ROOT / f"{_safe_title(title)}__{task_id}"
             if not target.exists():
@@ -605,7 +644,7 @@ def save_task(task, staging=None, import_legacy=False, recoverable=False):
         manifest = {"schema_version": 1, "task": data, "updated_at": datetime.now(timezone.utc).isoformat()}
         if recoverable and versions:
             # Persist recovery data before publishing new versions. Never include this file in diagnostics.
-            state = _read_json(status_path(task_id))
+            state = _read_json(status_path(task_id, folder))
             publication = _publication_contents(data)
             _atomic_json(folder / '_meta' / 'save-recovery.json', {
                 'schema_version': 1, 'task_id': task_id,
@@ -639,7 +678,7 @@ def save_task(task, staging=None, import_legacy=False, recoverable=False):
         _atomic_json(meta / "manifest.json", manifest)
         if recoverable:
             _diagnostic(task_id, 'index_saved', target='index')
-        return _public(data, updated_at=manifest.get("updated_at"))
+        return _public(data, updated_at=manifest.get("updated_at"), folder=folder)
 
 
 class NoteEditConflictError(ValueError):
@@ -715,7 +754,7 @@ def _publish_edit(folder, manifest, now, removed_id, *, create):
     if not isinstance(content, str):
         raise ValueError("笔记正文格式错误")
     manifest["updated_at"] = now
-    public = _public(task, updated_at=now)
+    public = _public(task, updated_at=now, folder=folder)
     meta = folder / "_meta"
     result = {"markdown": content, "transcript": task.get("transcript") or {},
               "audio_meta": task.get("audioMeta") or {}}
@@ -1001,11 +1040,12 @@ def retry_saved_result(task_id):
 
 def set_status(task_id, status):
     with LOCK:
-        manifest = _manifest(task_id)
+        folder = _note_dir(task_id)
+        manifest = _manifest(task_id, folder)
         if not manifest:
             return
         manifest["task"]["status"] = status
-        _atomic_json(_note_dir(task_id) / "_meta" / "manifest.json", manifest)
+        _atomic_json(folder / "_meta" / "manifest.json", manifest)
 
 
 class GenerationCancelled(Exception):
@@ -1038,7 +1078,8 @@ def write_status(task_id, status, message=None, *, cancelled=False):
     except Exception:
         pass
     with LOCK:
-        path = status_path(task_id)
+        folder = _note_dir(task_id)
+        path = status_path(task_id, folder)
         try:
             previous = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
         except (OSError, ValueError):
@@ -1054,12 +1095,12 @@ def write_status(task_id, status, message=None, *, cancelled=False):
         if last:
             state["last_active_status"] = last
         _atomic_json(path, state)
-        manifest = _manifest(task_id)
+        manifest = _manifest(task_id, folder)
         if manifest:
             manifest["task"].update(status=status, statusMessage=message or "", last_active_status=last,
                                     cancelled=cancelled)
             manifest["task"].update({key: state[key] for key in ("started_at", "finished_at", "status_updated_at")})
-            _atomic_json(_note_dir(task_id) / "_meta" / "manifest.json", manifest)
+            _atomic_json(folder / "_meta" / "manifest.json", manifest)
         if status not in active:
             try:
                 from app.services.note_diagnostics import record_stage
@@ -1074,10 +1115,11 @@ def update_audio_metadata(task_id, audio_meta):
     if not task_id:
         return
     with LOCK:
-        manifest = _manifest(task_id)
+        folder = _note_dir(task_id)
+        manifest = _manifest(task_id, folder)
         if manifest:
             manifest["task"]["audioMeta"] = dict(manifest["task"].get("audioMeta") or {}, **audio_meta)
-            _atomic_json(_note_dir(task_id) / "_meta" / "manifest.json", manifest)
+            _atomic_json(folder / "_meta" / "manifest.json", manifest)
 
 
 def set_note_title(task_id, value, *, replace_manual=True):
@@ -1085,26 +1127,28 @@ def set_note_title(task_id, value, *, replace_manual=True):
     if not note_naming.valid_entry(value):
         raise ValueError("笔记名称无效")
     with LOCK:
-        manifest = _manifest(task_id)
+        folder = _note_dir(task_id)
+        manifest = _manifest(task_id, folder)
         if not manifest:
             raise FileNotFoundError("笔记不存在")
         if manifest.get("deletion_pending"):
             raise ValueError("笔记正在删除，请刷新后重试")
         task = manifest["task"]
         if not replace_manual and note_naming.is_manual(task.get("note_title")):
-            return _public(task)
+            return _public(task, folder=folder)
         if value is None:
             task.pop("note_title", None)
         else:
             task["note_title"] = dict(value)
         manifest["updated_at"] = datetime.now(timezone.utc).isoformat()
-        _atomic_json(_note_dir(task_id) / "_meta" / "manifest.json", manifest)
-        return _public(task)
+        _atomic_json(folder / "_meta" / "manifest.json", manifest)
+        return _public(task, folder=folder)
 
 
 def set_archived(task_id, archived, archived_at=None):
     with LOCK:
-        manifest = _manifest(task_id)
+        folder = _note_dir(task_id)
+        manifest = _manifest(task_id, folder)
         if not manifest:
             raise FileNotFoundError("Note not imported")
         task = manifest["task"]
@@ -1113,14 +1157,13 @@ def set_archived(task_id, archived, archived_at=None):
         if task.get("status") not in ("SUCCESS", "FAILED"):
             raise ValueError("Running notes cannot be archived")
         task["archived_at"] = (archived_at or datetime.now(timezone.utc).isoformat()) if archived else None
-        folder = _note_dir(task_id)
         _atomic_json(folder / "_meta" / "manifest.json", manifest)
-        return _public(task)
+        return _public(task, folder=folder)
 
 
 def asset(task_id, relative):
     folder = _note_dir(task_id)
-    if not folder or not _manifest(task_id):
+    if not folder or not _manifest(task_id, folder):
         raise FileNotFoundError("Note not found")
     # Only images are public, even when the relative URL starts in versions/.
     candidate = (folder / relative).resolve()
@@ -1137,25 +1180,27 @@ def asset(task_id, relative):
 
 def result_path(task_id):
     folder = _note_dir(task_id)
-    if folder and _manifest(task_id):
+    if folder and _manifest(task_id, folder):
         return folder / "_meta" / "result.json"
     return _inside(ROOT / f"{valid_id(task_id)}.json", ROOT)
 
 
-def cache_path(task_id, kind):
+def cache_path(task_id, kind, folder=_LOOKUP):
     valid_id(task_id)
     if kind not in ("audio", "transcript", "markdown"):
         raise ValueError("Invalid cache type")
     suffix = ".md" if kind == "markdown" else ".json"
     legacy = ROOT / f"{task_id}_{kind}{suffix}"
-    folder = _note_dir(task_id)
+    if folder is _LOOKUP:
+        folder = _note_dir(task_id)
     current = folder / "_meta" / f"{kind}{suffix}" if folder else None
     return current if current and (current.exists() or not legacy.exists()) else legacy
 
 
-def status_path(task_id):
+def status_path(task_id, folder=_LOOKUP):
     valid_id(task_id)
-    folder = _note_dir(task_id)
+    if folder is _LOOKUP:
+        folder = _note_dir(task_id)
     current = folder / "_meta" / "status.json" if folder else None
     legacy = ROOT / f"{task_id}.status.json"
     return current if current and (current.exists() or not legacy.exists()) else legacy
@@ -1206,7 +1251,7 @@ def delete_task(task_id):
         if not task.get("archived_at") or task.get("status") not in ("SUCCESS", "FAILED"):
             raise ValueError("Only archived, inactive notes can be deleted")
         folder = _note_dir(task_id)
-        manifest = _manifest(task_id)
+        manifest = _manifest(task_id, folder)
         manifest["deletion_pending"] = True
         journal = ROOT / "_pending_deletions" / f"{task_id}.json"
         _atomic_json(journal, manifest)
@@ -1305,7 +1350,7 @@ def update_transcript(task_id, transcript):
         folder = _note_dir(task_id)
         if not folder:
             raise FileNotFoundError("笔记不存在")
-        manifest = _manifest(task_id)
+        manifest = _manifest(task_id, folder)
         if not manifest:
             raise FileNotFoundError("笔记元数据不存在")
         meta_dir = folder / "_meta"
@@ -1333,8 +1378,19 @@ def recover_interrupted_runs():
     """No job survives backend restart; keep its data but make retry possible."""
     recovered = []
     with LOCK:
-        for task in list_tasks():
-            if task.get("status") in ("SUCCESS", "FAILED"):
+        ROOT.mkdir(parents=True, exist_ok=True)
+        found = _folders_by_id()
+        pending = ROOT / "_pending_deletions"
+        if pending.exists():
+            for path in pending.glob("*.json"):
+                if TASK_ID.fullmatch(path.stem) and path.stem not in found:
+                    found[path.stem] = _scan_root("__" + path.stem)
+        for note_id, dirs in found.items():
+            # 状态文件说已结束就不必解析几百 KB 的清单；缺失、损坏或未结束时才以清单为准。
+            if len(dirs) == 1 and _read_json(dirs[0] / "_meta" / "status.json").get("status") in ("SUCCESS", "FAILED"):
+                continue
+            task = _listed_task(note_id, dirs)
+            if not task or task.get("status") in ("SUCCESS", "FAILED"):
                 continue
             task_id = task["id"]
             try:

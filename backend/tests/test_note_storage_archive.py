@@ -310,6 +310,87 @@ class NoteStorageArchiveTest(unittest.TestCase):
         with patch.object(Path, "read_text", read), patch.object(storage.time, "sleep"):
             self.assertEqual([t["id"] for t in storage.list_tasks()], ["busy"])
 
+    def count_work(self, action):
+        """Root directory scans and manifest parses done by one operation."""
+        scans, parses = [], []
+        real_scan, real_list, real_read = storage.os.scandir, Path.iterdir, Path.read_text
+
+        def scandir(path="."):
+            if Path(path) == self.root:
+                scans.append(path)
+            return real_scan(path)
+
+        def iterdir(path):
+            if path == self.root:
+                scans.append(path)
+            return real_list(path)
+
+        def read(path, *args, **kwargs):
+            if path.name == "manifest.json":
+                parses.append(path)
+            return real_read(path, *args, **kwargs)
+
+        with patch.object(storage.os, "scandir", scandir), patch.object(Path, "read_text", read), \
+             patch.object(Path, "iterdir", iterdir):
+            result = action()
+        return result, len(scans), len(parses)
+
+    def test_each_operation_scans_the_library_once(self):
+        for task_id in ("one", "two", "three"):
+            storage.save_task(self.task(task_id))
+            storage.write_status(task_id, "SUCCESS")
+        listed, scans, parses = self.count_work(storage.list_tasks)
+        self.assertEqual((len(listed), scans, parses), (3, 1, 3))
+        for action in (lambda: storage.get_task("one"), lambda: note_router.get_task_status("one"),
+                       lambda: storage.write_status("one", "SUCCESS"), lambda: storage.set_archived("one", True)):
+            _, scans, parses = self.count_work(action)
+            self.assertEqual((scans, parses), (1, 1))
+        (self.root / "linked__one").symlink_to(self.root / "Guide_____two", target_is_directory=True)
+        (self.root / "file__one").write_text("x")
+        self.assertEqual(storage.get_task("one")["id"], "one")
+        (self.root / "copy__one").mkdir()
+        with self.assertRaises(ValueError):
+            storage.get_task("one")
+
+    def test_startup_recovery_parses_only_unfinished_notes(self):
+        def add(task_id, manifest_status, status=None, legacy=None):
+            storage.save_task(dict(self.task(task_id), status=manifest_status))
+            if status is not None:
+                (storage._note_dir(task_id) / "_meta" / "status.json").write_text(status)
+            if legacy is not None:
+                (self.root / f"{task_id}.status.json").write_text(legacy)
+
+        for i in range(4):
+            add(f"done{i}", "SUCCESS", '{"status": "SUCCESS"}')
+        add("failed", "FAILED", '{"status": "FAILED"}')
+        add("stale", "SUMMARIZING", '{"status": "SUCCESS"}')
+        add("interrupted", "SUCCESS", '{"status": "TRANSCRIBING"}')
+        add("no-file", "SUMMARIZING")
+        add("no-file-done", "SUCCESS")
+        add("torn", "DOWNLOADING", '{"sta')
+        add("torn-done", "SUCCESS", "")
+        add("no-key", "SAVING", "{}")
+        add("a__b", "PARSING")
+        add("legacy", "SUCCESS", legacy='{"status": "FORMATTING"}')
+        add("deleting", "SUCCESS")
+        storage.set_archived("deleting", True)
+        with patch("app.services.vector_store.VectorStoreManager.delete_index", side_effect=OSError("locked")):
+            with self.assertRaises(OSError):
+                storage.delete_task("deleting")
+        expected = {t["id"] for t in storage.list_tasks() if t["status"] not in ("SUCCESS", "FAILED")}
+        self.assertEqual(expected, {"interrupted", "no-file", "torn", "no-key", "a__b", "legacy"})
+        parsed, real = [], Path.read_text
+
+        def read(path, *args, **kwargs):
+            if path.name == "manifest.json":
+                parsed.append(path.parent.parent.name.split("__", 1)[-1].lstrip("_"))
+            return real(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", read):
+            self.assertEqual(set(storage.recover_interrupted_runs()), expected)
+        self.assertFalse({"done0", "done1", "done2", "done3", "failed", "stale"} & set(parsed))
+        self.assertEqual(storage.recover_interrupted_runs(), [])
+
 
 if __name__ == "__main__":
     unittest.main()
