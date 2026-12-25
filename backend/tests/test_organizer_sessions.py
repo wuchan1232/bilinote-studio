@@ -532,6 +532,63 @@ class OrganizerSessionsTest(unittest.TestCase):
             event_sink({'type': 'work_log', 'text': '词' * 400})
         self.assertEqual(sessions.get(self.session['session_id'])['streaming_work_log'], ['词' * 400])
 
+    def test_stop_is_recorded_once_whichever_of_abort_and_cancel_wins(self):
+        for order in ('worker first', 'cancel first', 'upstream failure'):
+            with self.subTest(order):
+                self.session = sessions.create({'kind': 'all'})
+                sid = self.session['session_id']
+                closed, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+                class Stream:
+                    def __iter__(inner):
+                        yield {'choices': [{'index': 0, 'delta': {'content': '已写出的部分'}}]}
+                        if order != 'upstream failure':
+                            closed.wait(10)
+                            release.wait(10)
+                        raise RuntimeError('connection dropped')
+
+                    def close(inner):
+                        closed.set()
+
+                client = types.SimpleNamespace(client=types.SimpleNamespace(chat=types.SimpleNamespace(
+                    completions=types.SimpleNamespace(create=lambda **kwargs: Stream()))))
+                real_message = sessions.message
+
+                def tracked(*args, **kwargs):
+                    try:
+                        return real_message(*args, **kwargs)
+                    finally:
+                        finished.set()
+
+                cancel = lambda: sessions.action(sid, 'cancel', {
+                    'expected_revision': sessions.get(sid)['revision'], 'request_id': uuid.uuid4().hex})
+                with patch.object(organizer, 'get_client', return_value=client), patch.object(sessions, 'message', tracked):
+                    stream = sessions.stream_message(sid, {
+                        'instruction': '请解释', 'provider_id': 'fake', 'model_name': 'fake',
+                        'request_id': uuid.uuid4().hex, 'expected_revision': 0})
+                    if order == 'upstream failure':
+                        last = list(stream)[-1]['session']
+                        self.assertEqual((last['status'], last['history'][-1]['phase']), ('failed', 'failed'))
+                        self.assertTrue(last['error'])
+                        continue
+                    while next(stream)['type'] != 'delta':
+                        pass
+                    stream.close()
+                    if order == 'worker first':
+                        release.set()
+                        self.assertTrue(finished.wait(10))
+                        self.assertEqual(sessions.get(sid)['status'], 'cancelled')
+                        cancel()
+                    else:
+                        cancel()
+                        release.set()
+                        self.assertTrue(finished.wait(10))
+                result = sessions.get(sid)
+                self.assertEqual((result['status'], result['error'], result['error_details']), ('cancelled', None, None))
+                replies = [item for item in result['history'] if item['role'] == 'assistant']
+                self.assertEqual([item['phase'] for item in replies], ['cancelled'])
+                self.assertEqual(replies[0]['work_log'], ['已写出的部分'])
+
     def test_cancel_during_final_stream_read_discards_return_value(self):
         stopped = {'value': False}
 

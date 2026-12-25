@@ -44,6 +44,8 @@ RETENTION_DEFAULT = 10
 RETENTION_MIN = 1
 RETENTION_MAX = 100
 PROTECTED_STATUSES = ('planning', 'executing', 'undoing', 'interrupted', 'rollback_failed')
+STOPPED_TEXT = '当前任务已停止，待执行计划已作废。'
+STOPPED_EVENT = '已停止；晚到结果不会恢复计划'
 
 
 class RetentionConflict(ValueError):
@@ -727,6 +729,7 @@ def _agent_node(state):
                         service._save(rec)
                     except (OSError, ValueError, FileNotFoundError):
                         pass
+        exc.stopped = stream_state['cancelled']
         exc.sources = sources
         exc.tool_events = tool_events
         exc.work_log = work_log
@@ -933,18 +936,20 @@ def message(session_id, data, *, live_sink=None):
             session = _load(db, session_id)
             if session['revision'] == revision:
                 work_log = _pending_work_log(session)
+                # We closed this stream ourselves, so its error says nothing about the model.
+                stopped = getattr(exc, 'stopped', False)
                 session.update(
-                    status='failed',
-                    error=detail,
+                    status='cancelled' if stopped else 'failed',
+                    error=None if stopped else detail,
                     plan=None,
                     streaming_reply='',
-                    error_details=copy.deepcopy(exc.details) if isinstance(exc, SafeAIError) else None,
+                    error_details=copy.deepcopy(exc.details) if isinstance(exc, SafeAIError) and not stopped else None,
                 )
                 _history(
                     session,
                     'assistant',
-                    '模型请求未完成：' + detail,
-                    'failed',
+                    STOPPED_TEXT if stopped else '模型请求未完成：' + detail,
+                    session['status'],
                     sources=getattr(exc, 'sources', None),
                     tool_events=getattr(exc, 'tool_events', None) or session.get('streaming_tool_events'),
                     work_log=work_log or getattr(exc, 'work_log', None),
@@ -952,7 +957,7 @@ def message(session_id, data, *, live_sink=None):
                     video_search_meta=getattr(exc, 'video_search_meta', None) or None,
                 )
                 _clear_streaming(session)
-                _event(session, 'failed', '任务失败，没有执行修改')
+                _event(session, session['status'], STOPPED_EVENT if stopped else '任务失败，没有执行修改')
                 _save(db, session)
             return _public(session)
     finally:
@@ -984,6 +989,8 @@ def action(session_id, kind, data):
             if kind == 'cancel':
                 if session['status'] in ('executing', 'undoing'):
                     raise ValueError('执行阶段已提交，请完成后使用撤销')
+                # The aborted worker may already have recorded this stop.
+                recorded = session['status'] == 'cancelled' and session_id not in ACTIVE
                 work_log = _pending_work_log(session)
                 stream_state = STREAMS.get((session_id, session['revision']))
                 if stream_state is not None:
@@ -994,10 +1001,11 @@ def action(session_id, kind, data):
                 session['revision'] += 1
                 session.update(status='cancelled', plan=None, error=None, error_details=None, streaming_reply='',
                                pending_clarification=None)
-                _history(session, 'assistant', '当前任务已停止，待执行计划已作废。', 'cancelled',
-                         tool_events=session.get('streaming_tool_events'), work_log=work_log)
+                if not recorded:
+                    _history(session, 'assistant', STOPPED_TEXT, 'cancelled',
+                             tool_events=session.get('streaming_tool_events'), work_log=work_log)
+                    _event(session, 'cancelled', STOPPED_EVENT)
                 _clear_streaming(session)
-                _event(session, 'cancelled', '已停止；晚到结果不会恢复计划')
                 _save(db, session)
                 return _public(session)
             if kind == 'recover' and session['status'] not in ('planning', 'executing', 'undoing', 'failed'):
