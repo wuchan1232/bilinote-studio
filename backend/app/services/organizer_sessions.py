@@ -546,7 +546,7 @@ def _stream_callbacks(state):
     with LOCK:
         _live(state)
         STREAMS[key] = stream_state
-    text, last_save = '', 0.0
+    text, last_save, save_interval = '', 0.0, .15
 
     def cancelled():
         try:
@@ -564,7 +564,7 @@ def _stream_callbacks(state):
                 pass
 
     def event_sink(event):
-        nonlocal text, last_save
+        nonlocal text, last_save, save_interval
         forward_live(event)
         etype = event.get('type')
         if etype in ('work_log', 'status'):
@@ -621,7 +621,7 @@ def _stream_callbacks(state):
             return
         stream_state['partial_text'] = text
         now = time.monotonic()
-        if text and now - last_save < .15:
+        if text and now - last_save < save_interval:
             return
         with LOCK, _db() as db:
             session = _load(db, state['session_id'])
@@ -632,6 +632,8 @@ def _stream_callbacks(state):
                 session['streaming_phase'] = 'generating'
             _save(db, session)
         last_save = now if text else 0.0
+        # Each save rewrites the whole session; long sessions save less often.
+        save_interval = max(.15, 10 * (time.monotonic() - now))
 
     return cancelled, event_sink, stream_state
 

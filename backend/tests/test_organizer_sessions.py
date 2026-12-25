@@ -470,6 +470,68 @@ class OrganizerSessionsTest(unittest.TestCase):
                 patch.object(notes, '_manifest', side_effect=AssertionError('manifest parsed')):
             self.assertEqual(self.message('请解释这个软件怎么使用')['status'], 'completed')
 
+    def stream_state(self):
+        with sessions.LOCK, sessions._db() as db:
+            live = sessions._load(db, self.session['session_id'])
+            live.update(status='planning', revision=1)
+            sessions._save(db, live)
+        state = {'session_id': self.session['session_id'], 'revision': 1}
+        self.addCleanup(sessions.STREAMS.pop, (state['session_id'], 1), None)
+        return sessions._stream_callbacks(state)
+
+    def test_stream_fragments_do_not_each_open_the_database(self):
+        cancelled, _, stream_state = self.stream_state()
+        checks, clock = [], types.SimpleNamespace(now=0.0)
+
+        def fragments():
+            for _ in range(500):
+                clock.now += .01
+                yield {'type': 'delta', 'text': '词'}
+            return 'answer'
+
+        def check():
+            checks.append(clock.now)
+            return cancelled()
+
+        seen = []
+        with patch.object(organizer, 'complete', side_effect=lambda *a, **k: fragments()), \
+                patch.object(organizer, 'time', types.SimpleNamespace(monotonic=lambda: clock.now)):
+            run = lambda sink: organizer._complete_stream(object(), 'fake', [], cancellation=check,
+                                                          event_sink=sink, stream_state=stream_state)
+            self.assertEqual(run(seen.append), 'answer')
+            self.assertEqual(len(seen), 500)
+            self.assertLessEqual(len(checks), 12)  # 5 s of stream at one check per 0.5 s, plus both ends
+
+            # A cancel still stops at the next fragment, long before the next database check.
+            seen.clear()
+            def stop_after_three(event):
+                seen.append(event)
+                if len(seen) == 3:
+                    stream_state['cancelled'] = True
+            with self.assertRaisesRegex(ValueError, '已停止'):
+                run(stop_after_three)
+            self.assertEqual(len(seen), 3)
+
+    def test_live_text_save_interval_follows_the_save_cost(self):
+        _, event_sink, stream_state = self.stream_state()
+        clock = types.SimpleNamespace(now=100.0, saves=[])
+        real_save = sessions._save
+
+        def slow_save(db, session):
+            real_save(db, session)
+            clock.saves.append(clock.now)
+            clock.now += .1
+
+        fake_time = types.SimpleNamespace(monotonic=lambda: clock.now, time=lambda: clock.now)
+        with patch.object(sessions, 'time', fake_time), patch.object(sessions, '_save', slow_save):
+            for _ in range(400):
+                clock.now += .01
+                event_sink({'type': 'delta', 'text': '词'})
+            self.assertEqual(stream_state['partial_text'], '词' * 400)
+            self.assertLessEqual(len(clock.saves) * .1, (clock.now - 100) * .1 + .1)
+            event_sink({'type': 'work_log', 'text': '词' * 400})
+        self.assertEqual(sessions.get(self.session['session_id'])['streaming_work_log'], ['词' * 400])
+
     def test_cancel_during_final_stream_read_discards_return_value(self):
         stopped = {'value': False}
 
