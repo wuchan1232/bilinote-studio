@@ -1,4 +1,5 @@
 import json
+import shutil
 import tempfile
 import unittest
 from dataclasses import dataclass
@@ -10,7 +11,7 @@ from fastapi.testclient import TestClient
 from app.routers import note as note_router
 from app.services.note import NoteGenerator, _cache_task_id
 from app.enums.task_status_enums import TaskStatus
-from app.services import note_storage as storage
+from app.services import learning_state, note_storage as storage, related_notes
 
 
 class NoteStorageArchiveTest(unittest.TestCase):
@@ -236,6 +237,78 @@ class NoteStorageArchiveTest(unittest.TestCase):
             self.assertTrue(ckpt.exists())
             storage.delete_task("ckpt-retry")
         self.assertFalse(ckpt.exists())
+
+    def damaged_library(self, kind):
+        """Two healthy notes around "bad", which is unreadable in one of the ways seen on real disks."""
+        pit = {"title": "T", "sections": [{"id": "s", "title": "S", "blocks": [{"type": "paragraph", "text": "body"}], "annotations": [
+            {"id": "a", "kind": "pit", "short_hint": "h", "full_detail": "d"}]}]}
+        for task_id in ("one", "bad", "two"):
+            storage.save_task(self.task(task_id, [{"ver_id": "v1", "content": "x", "structured": pit}]))
+        folder = storage._note_dir("bad")
+        manifest = folder / "_meta" / "manifest.json"
+        if kind == "duplicate":
+            shutil.copytree(folder, self.root / "Old title__bad")
+        else:
+            raw = manifest.read_bytes()
+            manifest.write_bytes({"truncated": raw[:len(raw) // 2], "nul": bytes(len(raw)),
+                                  "list": b"[]", "no_task": b'{"task": []}'}[kind])
+        return {path: path.read_bytes() for path in self.root.rglob("*")
+                if path.is_file() and "bad" in str(path.relative_to(self.root))}
+
+    def test_library_reads_and_startup_skip_one_damaged_note(self):
+        for kind in ("truncated", "nul", "list", "no_task", "duplicate"):
+            with self.subTest(kind):
+                shutil.rmtree(self.root, ignore_errors=True)
+                before = self.damaged_library(kind)
+                run = Path(self.temp.name) / "jobs" / "bad" / "run1"
+                run.mkdir(parents=True, exist_ok=True)
+                with self.assertLogs("app.services.note_storage", "WARNING") as logs:
+                    storage._SKIP_LOGGED.clear()
+                    self.assertEqual({t["id"] for t in storage.list_tasks()}, {"one", "two"})
+                self.assertIn("task_id=bad", "".join(logs.output))
+                self.assertEqual(storage.recover_interrupted_runs(), [])
+                self.assertEqual(storage.cleanup_completed_runs(run.parent.parent), [])
+                bank = learning_state.query_review_bank(status="all")
+                self.assertEqual({row["task_id"] for row in bank["pit_annotations"]}, {"one", "two"})
+                self.assertEqual({row["task_id"] for row in learning_state.query_flashcard_deck(status="all")["cards"]},
+                                 {"one", "two"})
+                related_notes.find_related_notes("one")
+                with self.assertRaises(ValueError):
+                    storage.get_task("bad")
+                with self.assertRaises(ValueError):
+                    storage.save_task(self.task("bad"))
+                self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    def test_import_skips_unreadable_note_and_keeps_its_files(self):
+        app = FastAPI()
+        app.include_router(note_router.router, prefix="/api")
+        client = TestClient(app)
+        for kind in ("truncated", "nul", "list", "duplicate", "missing"):
+            with self.subTest(kind):
+                shutil.rmtree(self.root, ignore_errors=True)
+                before = self.damaged_library("list" if kind == "missing" else kind)
+                if kind == "missing":
+                    manifest = storage._note_dir("bad") / "_meta" / "manifest.json"
+                    manifest.unlink()
+                    del before[manifest]
+                stale = dict(self.task("bad", [{"ver_id": "v1", "content": "stale browser copy"}]), status="PENDING")
+                reply = client.post("/api/notes/import", json={"tasks": [stale, self.task("new"), self.task("one")]}).json()
+                self.assertEqual(reply["code"], 0)
+                self.assertEqual([t["id"] for t in reply["data"]], ["new", "one"])
+                self.assertEqual({path: path.read_bytes() for path in self.root.rglob("*")
+                                  if path.is_file() and "bad" in str(path.relative_to(self.root))}, before)
+
+    def test_temporary_sharing_violation_does_not_hide_a_note(self):
+        storage.save_task(self.task("busy"))
+        real, failures = Path.read_text, [PermissionError(13, "in use"), PermissionError(13, "in use")]
+
+        def read(path, *args, **kwargs):
+            if path.name == "manifest.json" and failures:
+                raise failures.pop()
+            return real(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", read), patch.object(storage.time, "sleep"):
+            self.assertEqual([t["id"] for t in storage.list_tasks()], ["busy"])
 
 
 if __name__ == "__main__":

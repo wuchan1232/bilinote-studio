@@ -128,3 +128,57 @@ class DeckTests(unittest.TestCase):
             self.assertEqual(learning.list_note_flashcards(self.tid), [])
             with self.assertRaises(FileNotFoundError):
                 learning.update_flashcard(self.tid, card["id"], {"back": "absent"})
+
+    def test_unreadable_state_is_reported_and_never_overwritten(self):
+        tid = self.tid
+        card = learning.create_flashcard(tid, {"card_type": "qa", "front": "x", "back": "y"})
+        learning.add_user_annotation(tid, {"detail": "mine"})
+        path = self.folder / "_meta" / "learning_state.json"
+        good = path.read_bytes()
+        writes = (lambda: learning.update_learning_state(tid, {"checklist_states": {"c": True}}),
+                  lambda: learning.add_user_annotation(tid, {"detail": "new"}),
+                  lambda: learning.create_flashcard(tid, {"card_type": "qa", "front": "a", "back": "b"}),
+                  lambda: learning.delete_flashcard(tid, card["id"]),
+                  lambda: learning.record_quiz_practice(tid, "s", selected_key="A"),
+                  lambda: learning.set_pit_mastered(tid, "s", "a", mastered=True),
+                  lambda: learning.rate_flashcard(task_id=tid, source_kind="qa", card_id=card["id"], rating=3))
+        app = FastAPI()
+        app.include_router(router, prefix="/api")
+        for damaged in (good[:-9], bytes(len(good)), b"[]", b""):
+            path.write_bytes(damaged)
+            for write in writes:
+                with self.assertRaises(learning.LearningStateError):
+                    write()
+            self.assertEqual(path.read_bytes(), damaged)
+            with TestClient(app) as client:
+                for reply in (client.get(f"/api/learning/notes/{tid}/state"),
+                              client.put(f"/api/notes/{tid}/learning-state", json={"checklist_states": {"c": True}}),
+                              client.get(f"/api/learning/notes/{tid}/flashcards"),
+                              client.get(f"/api/learning/flashcards/deck?task_id={tid}")):
+                    self.assertEqual(reply.status_code, 200)
+                    self.assertEqual((reply.json()["code"], reply.json()["msg"]), (500, "学习记录读取失败，原文件已保留"))
+        path.write_bytes(good)
+        self.assertEqual(len(learning.list_note_flashcards(tid)), 1)
+
+    def test_library_deck_and_reminder_survive_one_unreadable_state(self):
+        other = self.folder.parent / "Other__other"
+        (other / "_meta").mkdir(parents=True)
+        raw = (self.folder / "_meta" / "manifest.json").read_text(encoding="utf-8").replace(self.tid, "other")
+        (other / "_meta" / "manifest.json").write_text(raw, encoding="utf-8")
+        (other / "_meta" / "learning_state.json").write_text('{"flash', encoding="utf-8")
+        learning.create_flashcard(self.tid, {"card_type": "qa", "front": "x", "back": "y"})
+        self.assertEqual({c["task_id"] for c in learning.query_flashcard_deck(status="all")["cards"]}, {self.tid})
+        self.assertEqual(learning.query_review_bank(status="due")["counts"]["due_total"], 2)
+
+    def test_one_sharing_violation_keeps_the_saved_state(self):
+        learning.update_learning_state(self.tid, {"checklist_states": {"a": True}})
+        real, failures = Path.read_text, [PermissionError(13, "in use")]
+
+        def read(path, *args, **kwargs):
+            if path.name == "learning_state.json" and failures:
+                raise failures.pop()
+            return real(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", read), patch.object(note_storage.time, "sleep"):
+            state = learning.update_learning_state(self.tid, {"checklist_states": {"b": True}})
+        self.assertEqual(state["checklist_states"], {"a": True, "b": True})

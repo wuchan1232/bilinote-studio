@@ -13,6 +13,12 @@ from typing import Any
 from app.services import fsrs, note_storage
 
 SCHEMA_VERSION = 1
+
+
+class LearningStateError(RuntimeError):
+    """学习记录存在但读不出来：不能当作空记录，更不能据此写回。"""
+
+
 SRS_INTERVALS = (1, 3, 7, 21)
 DEFAULT_SRS_EASE = 2.0
 
@@ -119,14 +125,16 @@ def _state_path(task_id: str) -> Path:
 
 def _read_state_file(path: Path) -> dict[str, Any]:
     base = _default_state()
-    if not path.is_file() or path.is_symlink():
-        return base
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        if path.is_symlink():
+            raise ValueError("linked")
+        raw = json.loads(note_storage.read_text(path))
+        if not isinstance(raw, dict):
+            raise ValueError("schema")
+    except FileNotFoundError:
         return base
-    if not isinstance(raw, dict):
-        return base
+    except (OSError, ValueError, RecursionError) as exc:
+        raise LearningStateError("学习记录读取失败，原文件已保留") from exc
     if isinstance(raw.get("quiz_attempts"), dict):
         base["quiz_attempts"] = dict(raw["quiz_attempts"])
     if isinstance(raw.get("pinned_annotations"), dict):
@@ -623,14 +631,7 @@ def query_review_bank(
             },
         }
 
-    for folder in sorted(root.iterdir(), key=lambda p: p.name):
-        if not folder.is_dir() or folder.is_symlink() or "__" not in folder.name:
-            continue
-        task_id = folder.name.rsplit("__", 1)[-1]
-        if not note_storage.TASK_ID.fullmatch(task_id):
-            continue
-        if (root / "_tombstones" / f"{task_id}.json").exists():
-            continue
+    for task_id, folder in note_storage.library_folders():
         manifest_path = folder / "_meta" / "manifest.json"
         if not manifest_path.is_file() or manifest_path.is_symlink():
             continue
@@ -646,7 +647,8 @@ def query_review_bank(
             note_title = str((task.get("audioMeta") or {}).get("title") or task_id)[:300]
             version_id, structured = _load_latest_structured(folder, task)
             state = _read_state_file(folder / "_meta" / "learning_state.json")
-        except (OSError, ValueError, TypeError):
+        except (*note_storage.NOTE_READ_ERRORS, LearningStateError) as exc:
+            note_storage.log_skipped(task_id, exc)
             continue
 
         sections_by_id: dict[str, dict[str, Any]] = {}
@@ -838,20 +840,13 @@ def collect_topic_quizzes(
     candidates: list[dict[str, Any]] = []
     matched_note_ids: set[str] = set()
 
-    for folder in sorted(root.iterdir(), key=lambda p: p.name):
-        if not folder.is_dir() or folder.is_symlink() or "__" not in folder.name:
-            continue
-        task_id = folder.name.rsplit("__", 1)[-1]
-        if not note_storage.TASK_ID.fullmatch(task_id):
-            continue
+    for task_id, folder in note_storage.library_folders():
         if allowed_ids is not None and task_id not in allowed_ids:
             continue
         if target_folder and target_folder != "all":
             assigned = assignments.get(task_id) or "default"
             if assigned != target_folder:
                 continue
-        if (root / "_tombstones" / f"{task_id}.json").exists():
-            continue
         manifest_path = folder / "_meta" / "manifest.json"
         if not manifest_path.is_file() or manifest_path.is_symlink():
             continue
@@ -869,7 +864,8 @@ def collect_topic_quizzes(
             if not structured:
                 continue
             state = _read_state_file(folder / "_meta" / "learning_state.json")
-        except (OSError, ValueError, TypeError):
+        except (*note_storage.NOTE_READ_ERRORS, LearningStateError) as exc:
+            note_storage.log_skipped(task_id, exc)
             continue
 
         attempts = state.get("quiz_attempts") or {}
@@ -1107,18 +1103,12 @@ def _key(kind, tid, sid, local_id):
 
 
 def _deck_notes(target, include_archived):
-    root = note_storage.ROOT
-    if not root.is_dir():
-        return
-    for folder in sorted(root.iterdir(), key=lambda p: p.name):
-        if not folder.is_dir() or folder.is_symlink() or "__" not in folder.name:
-            continue
-        tid = folder.name.rsplit("__", 1)[-1]
-        if (target is not None and tid != target) or not note_storage.TASK_ID.fullmatch(tid):
+    for tid, folder in note_storage.library_folders():
+        if target is not None and tid != target:
             continue
         meta = folder / "_meta"
         manifest = meta / "manifest.json"
-        if meta.is_symlink() or manifest.is_symlink() or (root / "_tombstones" / f"{tid}.json").exists():
+        if meta.is_symlink() or manifest.is_symlink():
             continue
         try:
             note_storage._owned(folder)
@@ -1133,8 +1123,12 @@ def _deck_notes(target, include_archived):
             audio = task.get("audioMeta")
             title = audio.get("title") if isinstance(audio, dict) else None
             yield tid, str(title or tid)[:300], str(version or ""), structured, state
-        except (ValueError, OSError, TypeError):
-            continue
+        except LearningStateError as exc:
+            if target is not None:
+                raise
+            note_storage.log_skipped(tid, exc)
+        except note_storage.NOTE_READ_ERRORS as exc:
+            note_storage.log_skipped(tid, exc)
 
 
 def query_flashcard_deck(*, status: str = "due", source: str = "all", task_id: str | None = None,

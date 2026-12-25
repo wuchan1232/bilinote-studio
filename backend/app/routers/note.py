@@ -347,7 +347,15 @@ def import_notes(data: ImportNotes):
             note_storage.valid_id(task["id"])
             if (note_storage.ROOT / "_tombstones" / f"{task['id']}.json").exists():
                 continue
-            if task.get("status") not in ("SUCCESS", "FAILED") and not note_storage.get_task(task["id"]):
+            try:
+                stored = note_storage.stored_for_import(task["id"])
+            except note_storage.UnreadableNoteError as exc:
+                note_storage.log_skipped(task["id"], exc)
+                continue
+            if stored:
+                imported.append(stored)
+                continue
+            if task.get("status") not in ("SUCCESS", "FAILED"):
                 with _active_lock:
                     if task["id"] not in _active_tasks:
                         task = dict(task, status="FAILED")

@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import logging
 import os
 import re
 import shutil
@@ -17,6 +18,8 @@ from urllib.parse import unquote, urlparse
 
 from app.services import note_naming
 
+logger = logging.getLogger(__name__)
+
 ROOT = Path(os.getenv("NOTE_OUTPUT_DIR", "note_results"))
 TASK_ID = re.compile(r"^[a-zA-Z0-9_-]{1,100}$")
 IMAGE_LINK = re.compile(r"(!\[[^\]]*\]\()([^\s)]+)(\))")
@@ -25,6 +28,23 @@ _JPEG_SOF_MARKERS = frozenset({0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0
 _IMAGE_DIM_CACHE = {}
 LOCK = threading.RLock()
 _STRUCTURED_MODULE = None
+NOTE_READ_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError)
+_SKIP_LOGGED = {}
+
+
+class UnreadableNoteError(ValueError):
+    """磁盘上已有这篇笔记，但记录损坏或目录重复，不能读取也不能覆盖。"""
+
+
+def log_skipped(task_id, error):
+    """全库读取跳过单篇笔记时留痕；同一原因只记一次，避免每次刷新重复刷日志。"""
+    reason = f"{type(error).__name__}: {error}"
+    if _SKIP_LOGGED.get(task_id) == reason:
+        return
+    if len(_SKIP_LOGGED) >= 1000:
+        _SKIP_LOGGED.clear()
+    _SKIP_LOGGED[task_id] = reason
+    logger.warning("笔记无法读取，已跳过，原文件未修改 task_id=%s: %s", task_id, reason)
 
 
 def _structured_module():
@@ -92,6 +112,16 @@ def _replace_note_file(source, target):
             if task_id:
                 _diagnostic(task_id, 'replace_retry', delay_ms=int(delays[attempt] * 1000), **fields)
             time.sleep(delays[attempt])
+
+
+def read_text(path):
+    """Windows 上文件被其他程序短暂占用时读取会报 PermissionError，稍候重试后仍失败才抛出。"""
+    for delay in (0.04, 0.12):
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError:
+            time.sleep(delay)
+    return path.read_text(encoding="utf-8")
 
 
 def valid_id(task_id):
@@ -177,7 +207,12 @@ def _manifest(task_id):
     path = (folder / "_meta" / "manifest.json") if folder else ROOT / "_pending_deletions" / f"{task_id}.json"
     if not path.is_file():
         path = ROOT / "_pending_deletions" / f"{task_id}.json"
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    if not path.is_file():
+        return None
+    manifest = json.loads(read_text(path))
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("task"), dict):
+        raise UnreadableNoteError("笔记记录已损坏，原文件已保留")
+    return manifest
 
 
 def _parse_image_dimensions(path: Path):
@@ -293,6 +328,8 @@ def _public(task, updated_at=None):
     if snapshot.is_file():
         try:
             state = json.loads(snapshot.read_text(encoding="utf-8"))
+            if not isinstance(state, dict):
+                raise ValueError("status")
             task["status"] = state.get("status") or task.get("status")
             task["statusMessage"] = state.get("message") or ""
             task['cancelled'] = bool(state.get('cancelled'))
@@ -326,6 +363,35 @@ def get_task(task_id):
         return _public(manifest["task"], updated_at=manifest.get("updated_at")) if manifest else None
 
 
+def _listed_task(task_id):
+    """全库读取用：单篇损坏或重复只跳过该篇。"""
+    try:
+        return get_task(task_id)
+    except NOTE_READ_ERRORS as exc:
+        log_skipped(task_id, exc)
+        return None
+
+
+def library_folders():
+    """逐篇给出全库的 (task_id, folder)，按目录名排序；跳过链接、已删除和目录重复的笔记。"""
+    if not ROOT.is_dir():
+        return
+    found = {}
+    for folder in sorted(ROOT.iterdir(), key=lambda p: p.name):
+        if not folder.is_dir() or folder.is_symlink() or "__" not in folder.name:
+            continue
+        task_id = folder.name.rsplit("__", 1)[-1]
+        if TASK_ID.fullmatch(task_id):
+            found.setdefault(task_id, []).append(folder)
+    for task_id, folders in found.items():
+        if (ROOT / "_tombstones" / f"{task_id}.json").exists():
+            continue
+        if len(folders) > 1:
+            log_skipped(task_id, ValueError("Duplicate note directories"))
+            continue
+        yield task_id, folders[0]
+
+
 def list_tasks():
     with LOCK:
         ROOT.mkdir(parents=True, exist_ok=True)
@@ -334,7 +400,7 @@ def list_tasks():
             if path.is_dir() and not path.is_symlink() and "__" in path.name:
                 task_id = path.name.rsplit("__", 1)[-1]
                 if TASK_ID.fullmatch(task_id):
-                    task = get_task(task_id)
+                    task = _listed_task(task_id)
                     if task:
                         tasks.append(task)
         pending_dir = ROOT / "_pending_deletions"
@@ -342,7 +408,7 @@ def list_tasks():
             known = {task["id"] for task in tasks}
             for path in pending_dir.glob("*.json"):
                 if TASK_ID.fullmatch(path.stem) and path.stem not in known:
-                    task = get_task(path.stem)
+                    task = _listed_task(path.stem)
                     if task:
                         tasks.append(task)
         return sorted(tasks, key=lambda t: t.get("createdAt") or "", reverse=True)
@@ -428,6 +494,23 @@ def _publish_evidence(evidence, folder, version_id, staging):
                 shutil.copy2(source, destination)
             item['path'] = '../images/' + name
     return result
+
+
+def stored_for_import(task_id):
+    """导入前核对磁盘：返回已有笔记，没有则返回 None；已有内容但读不出来时抛出 UnreadableNoteError。"""
+    with LOCK:
+        try:
+            task = get_task(task_id)
+            if task:
+                return task
+            folder = _note_dir(task_id)
+            if folder and any(path.is_file() for path in folder.rglob("*")):
+                raise UnreadableNoteError("笔记记录缺失，原文件已保留")
+        except UnreadableNoteError:
+            raise
+        except NOTE_READ_ERRORS as exc:
+            raise UnreadableNoteError("笔记无法读取，原文件已保留") from exc
+        return None
 
 
 def save_task(task, staging=None, import_legacy=False, recoverable=False):
@@ -1161,7 +1244,11 @@ def cleanup_deleted_checkpoints():
             data = _read_json(marker)
             if not data.get("deleted_at") or data.get("deletion_pending"):
                 continue
-            if _note_dir(task_id) is not None:
+            try:
+                if _note_dir(task_id) is not None:
+                    continue
+            except (OSError, ValueError) as exc:
+                log_skipped(task_id, exc)
                 continue
             base = _inside(ROOT / f"{task_id}.gpt.checkpoint.json", ROOT)
             for candidate in (base, base.with_suffix(".tmp")):
@@ -1184,8 +1271,12 @@ def cleanup_completed_runs(temp_root=None):
     for task_dir in temp_root.iterdir():
         if task_dir.is_symlink() or not task_dir.is_dir() or not TASK_ID.fullmatch(task_dir.name):
             continue
-        task = get_task(task_dir.name)
-        status_file = status_path(task_dir.name)
+        try:
+            task = get_task(task_dir.name)
+            status_file = status_path(task_dir.name)
+        except NOTE_READ_ERRORS as exc:
+            log_skipped(task_dir.name, exc)
+            continue
         try:
             status = json.loads(status_file.read_text(encoding="utf-8")) if status_file.exists() else {}
         except (OSError, ValueError):
@@ -1246,6 +1337,11 @@ def recover_interrupted_runs():
             if task.get("status") in ("SUCCESS", "FAILED"):
                 continue
             task_id = task["id"]
-            write_status(task_id, "FAILED", "上次生成中断，可在蒸馏队列中继续")
+            try:
+                write_status(task_id, "FAILED", "上次生成中断，可在蒸馏队列中继续")
+            except NOTE_READ_ERRORS:
+                # 单篇写不进去不能拖垮后端启动。
+                logger.exception("中断任务标记失败 task_id=%s", task_id)
+                continue
             recovered.append(task_id)
     return recovered
