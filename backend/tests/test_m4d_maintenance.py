@@ -1,6 +1,7 @@
 """Milestone 4D 后端测试：存储统计、临时缓存清理、低码率回看策略、整库 .zip 脱敏备份与预备份恢复、检查更新。"""
 from __future__ import annotations
 
+import contextlib
 import inspect
 import io
 import json
@@ -110,6 +111,27 @@ class Milestone4DMaintenanceTests(unittest.TestCase):
 
         bad = self.client.put("/api/system/playback-cache", json={"retention_days": 999})
         self.assertEqual(bad.json()["code"], 400)
+
+    def test_stripped_keys_do_not_linger_in_the_backup_file(self):
+        from unittest.mock import patch
+        from app.services import system_maintenance
+
+        real_connect = sqlite3.connect
+
+        def connect(*args, **kwargs):
+            conn = real_connect(*args, **kwargs)
+            conn.execute("PRAGMA secure_delete=OFF")  # Windows 版 Python 的默认值；部分 Linux 版默认开启会掩盖问题
+            return conn
+
+        source = Path(self.tmp.name) / "providers.db"
+        with contextlib.closing(real_connect(source)) as conn, conn:
+            conn.execute("CREATE TABLE providers(id TEXT, api_key TEXT)")
+            conn.executemany("INSERT INTO providers VALUES(?, ?)", [(str(n), "sk-residue-" + "x" * 60) for n in range(6)])
+
+        out = Path(self.tmp.name) / "stripped.db"
+        with patch.object(system_maintenance.sqlite3, "connect", connect):
+            system_maintenance._snapshot_sqlite(source, out, strip_secrets=True)
+        self.assertNotIn(b"sk-residue", out.read_bytes())
 
     def test_default_backup_leaves_out_login_cookies_and_proxy_password(self):
         # 用应用自己的管理类写配置，避免文件名改动后测试仍检查旧名字

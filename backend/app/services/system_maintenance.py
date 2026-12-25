@@ -296,6 +296,7 @@ def _snapshot_sqlite(src_db: Path, dst_db: Path, *, strip_secrets: bool) -> None
                     if "api_key" in cols:
                         dst_conn.execute("UPDATE providers SET api_key = ''")
                         dst_conn.commit()
+                        dst_conn.execute("VACUUM")  # 否则旧密钥仍残留在空闲页中
                 except sqlite3.Error:
                     pass
         finally:
