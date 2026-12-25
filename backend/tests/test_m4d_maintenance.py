@@ -1,6 +1,7 @@
 """Milestone 4D 后端测试：存储统计、临时缓存清理、低码率回看策略、整库 .zip 脱敏备份与预备份恢复、检查更新。"""
 from __future__ import annotations
 
+import inspect
 import io
 import json
 import os
@@ -109,6 +110,28 @@ class Milestone4DMaintenanceTests(unittest.TestCase):
 
         bad = self.client.put("/api/system/playback-cache", json={"retention_days": 999})
         self.assertEqual(bad.json()["code"], 400)
+
+    def test_default_backup_leaves_out_login_cookies_and_proxy_password(self):
+        # 用应用自己的管理类写配置，避免文件名改动后测试仍检查旧名字
+        from app.services.cookie_manager import CookieConfigManager
+        from app.services.proxy_config_manager import ProxyConfigManager
+
+        cookies = CookieConfigManager(str(self.config_dir / "downloader.json"))
+        self.assertEqual(Path(inspect.signature(CookieConfigManager).parameters["filepath"].default).name, "downloader.json")
+        cookies.set("bilibili", "SESSDATA=login-cookie")
+        ProxyConfigManager(str(self.config_dir / "proxy.json")).update_config(True, "http://user:proxy-pass@127.0.0.1:7890")
+
+        def packed(include_secrets):
+            data = self.client.get(f"/api/system/backup?include_secrets={include_secrets}").content
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                return b"".join(zf.read(name) for name in zf.namelist() if name.startswith("config/"))
+
+        default = packed("false")
+        self.assertNotIn(b"login-cookie", default)
+        self.assertNotIn(b"proxy-pass", default)
+        full = packed("true")
+        self.assertIn(b"login-cookie", full)
+        self.assertIn(b"proxy-pass", full)
 
     def test_backup_excludes_secrets_by_default_and_restore_creates_pre_backup(self):
         # 1. 默认导出排除明文凭据（排除 cookies.json，且快照 DB 内 api_key 清空，原 DB 不受影响）

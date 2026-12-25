@@ -34,6 +34,7 @@ SECRET_CONFIG_NAMES = frozenset({
     "secrets.json",
     "secret_store.json",
     "credentials.json",
+    "downloader.json",  # 各平台登录 Cookie
 })
 
 DEFAULT_PLAYBACK_CACHE_POLICY: dict[str, Any] = {
@@ -331,6 +332,15 @@ def _is_secret_config(rel_name: str) -> bool:
     return "cookie" in lower or "secret" in lower or "credential" in lower
 
 
+def _proxy_has_password(path: Path) -> bool:
+    """proxy.json 平时随备份导出，只有代理地址带账号密码（或读不出来）时才当作凭据。"""
+    try:
+        url = json.loads(path.read_text(encoding="utf-8")).get("url")
+    except (OSError, ValueError, AttributeError):
+        return True
+    return "@" in str(url or "")
+
+
 def _add_dir_to_zip(zf: zipfile.ZipFile, src_dir: Path, arc_prefix: str, *, skip_secret_config: bool = False) -> int:
     if not src_dir.exists():
         return 0
@@ -339,7 +349,9 @@ def _add_dir_to_zip(zf: zipfile.ZipFile, src_dir: Path, arc_prefix: str, *, skip
         if item.is_symlink() or not item.is_file():
             continue
         rel = item.relative_to(src_dir).as_posix()
-        if skip_secret_config and _is_secret_config(item.name):
+        if skip_secret_config and (
+            _is_secret_config(item.name) or (item.name.lower() == "proxy.json" and _proxy_has_password(item))
+        ):
             continue
         zf.write(item, f"{arc_prefix}/{rel}")
         added += 1
