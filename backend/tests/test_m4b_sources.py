@@ -298,23 +298,31 @@ def test_parse_markdown_and_txt_documents(tmp_path):
     assert "核心结论" in transcript2.full_text
 
 
-def test_parse_pdf_minimal_fallback_and_encrypted_rejection(tmp_path):
+@pytest.mark.parametrize("with_pypdf", [True, False])
+def test_parse_pdf_and_encrypted_rejection(tmp_path, monkeypatch, with_pypdf):
     from app.domains.ingestion.document_parser import parse_document_file
+
+    encrypted = tmp_path / "encrypted.pdf"
+    pypdf = pytest.importorskip("pypdf")
+    writer = pypdf.PdfWriter()
+    writer.add_blank_page(200, 200)
+    writer.encrypt("secret", algorithm="RC4-128")
+    writer.write(str(encrypted))
+    if not with_pypdf:
+        monkeypatch.setitem(sys.modules, "pypdf", None)  # import fails: built-in text extractor
 
     pdf_path = tmp_path / "sample.pdf"
     pdf_path.write_bytes(_build_minimal_pdf("Hello BiliNote Studio PDF Pipeline 0.4.0"))
-
     transcript, meta = parse_document_file(pdf_path, original_name="ArchitectureGuide.pdf")
     assert meta["title"] == "ArchitectureGuide"
     assert meta["document_type"] == "pdf"
     assert meta["page_count"] == 1
+    assert meta["parser_engine"] == ("pypdf" if with_pypdf else "fallback-minimal")
     assert "Hello BiliNote Studio PDF Pipeline" in transcript.full_text
 
     # 加密 PDF 必须返回明确中文提示
-    enc_pdf = tmp_path / "encrypted.pdf"
-    enc_pdf.write_bytes(b"%PDF-1.4\n1 0 obj << /Encrypt 2 0 R >> endobj\n%%EOF\n")
     with pytest.raises(ValueError, match="加密"):
-        parse_document_file(enc_pdf)
+        parse_document_file(encrypted)
 
 
 def test_local_downloader_handles_document_without_ffmpeg(tmp_path, monkeypatch):

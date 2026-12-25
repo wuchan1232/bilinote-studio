@@ -317,9 +317,7 @@ class GenerationLimitsTests(unittest.TestCase):
             gpt._estimate_messages_bytes = lambda messages: 3 if '\n\n---\n\n' not in messages[0]['content'] else 1000
             gpt.max_request_bytes = 100
             result = gpt._merge_partials(['complete-A', 'complete-B'], None, None)
-            self.assertIn('complete-A', result)
-            self.assertIn('complete-B', result)
-            self.assertIn('未进行跨段模型合并', result)
+            self.assertEqual(result, '## 来源分段 1\n\ncomplete-A\n\n---\n\n## 来源分段 2\n\ncomplete-B')
             gpt.max_merge_text_chars = 10
             self.assertIn('complete-A', gpt._merge_partials(['complete-A', 'complete-B'], None, None))
             self.assertEqual(calls, [])

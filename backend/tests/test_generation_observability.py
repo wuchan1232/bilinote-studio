@@ -13,7 +13,8 @@ import types
 import unittest
 from unittest.mock import patch
 
-from .test_universal_gpt_content_format import _load_universal_gpt_class
+import app.services
+from app.gpt.universal_gpt import UniversalGPT
 from . import test_note_admission_isolated as admission
 from . import test_note_pipeline_isolated as pipeline
 
@@ -46,16 +47,20 @@ class GenerationObservabilityTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.GPT = _load_universal_gpt_class()
+        self.GPT = UniversalGPT
         with patch.dict(os.environ, {'NOTE_OUTPUT_DIR': str(self.root / 'notes')}):
             self.storage = load('app/services/note_storage.py', 'offline_usage_storage')
-        services = types.ModuleType('app.services')
-        services.note_storage = self.storage
         self.modules = patch.dict(sys.modules, {'app.models.generation_options': Options,
-            'app.services': services, 'app.services.note_storage': self.storage})
+            'app.services.note_storage': self.storage})
         self.modules.start()
         self.addCleanup(self.modules.stop)
-        self.diagnostics = services.note_diagnostics = load('app/services/note_diagnostics.py', 'offline_usage_diagnostics')
+        storage_attribute = patch.object(app.services, 'note_storage', self.storage, create=True)
+        storage_attribute.start()
+        self.addCleanup(storage_attribute.stop)
+        self.diagnostics = load('app/services/note_diagnostics.py', 'offline_usage_diagnostics')
+        diagnostics_attribute = patch.object(app.services, 'note_diagnostics', self.diagnostics, create=True)
+        diagnostics_attribute.start()
+        self.addCleanup(diagnostics_attribute.stop)
         self.usage = load('app/services/generation_usage.py', 'offline_generation_usage')
         self.usage_module = patch.dict(sys.modules, {'app.services.generation_usage': self.usage})
         self.usage_module.start()
@@ -396,7 +401,9 @@ class GenerationObservabilityTests(unittest.TestCase):
         with patch.dict(pipeline.PIPELINE, {'GPTSource': lambda **kwargs: types.SimpleNamespace(**kwargs)}):
             result = fixture.generate(generation_options=recorder.options, request_id='pipeline-1')
         self.assertIsNotNone(result)
-        self.assertEqual(result.markdown, 'COMPLETE_PIPELINE_NOTE')
+        document = json.loads(result.markdown)
+        self.assertEqual([span['text'] for section in document['sections'] for block in section['blocks']
+                          for span in block['spans']], ['COMPLETE_PIPELINE_NOTE'])
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]['reasoning_effort'], 'low')
         self.assertEqual(recorder.report()['summary']['input_tokens'], 100)

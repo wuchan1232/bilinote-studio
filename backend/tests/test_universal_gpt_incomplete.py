@@ -71,10 +71,7 @@ class IncompleteResponseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             gpt, calls = self.make_gpt(folder, [response('合并半截', 'length')])
             result = gpt._merge_partials(['完整A', '完整B'], 'fixture', 'signature')
-            self.assertIn('完整A', result)
-            self.assertIn('完整B', result)
-            self.assertIn('未进行跨段模型合并', result)
-            self.assertNotIn('合并半截', result)
+            self.assertEqual(result, '## 来源分段 1\n\n完整A\n\n---\n\n## 来源分段 2\n\n完整B')
             self.assertFalse(gpt._checkpoint_path('fixture').exists())
             self.assertEqual(len(calls), 1)
 

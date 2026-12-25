@@ -1,42 +1,51 @@
-import importlib.util
-import pathlib
+"""Notes run side by side up to a fixed limit; anything above it waits."""
 import threading
-import time
-import unittest
+
+import pytest
+
+from app.services.task_serial_executor import ConcurrentTaskExecutor
 
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-MODULE_PATH = ROOT / "app" / "services" / "task_serial_executor.py"
-spec = importlib.util.spec_from_file_location("task_serial_executor", MODULE_PATH)
-if spec is None or spec.loader is None:
-    raise ImportError("task_serial_executor module spec not found")
-task_serial_executor = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(task_serial_executor)
-SerialTaskExecutor = task_serial_executor.SerialTaskExecutor
+def run_many(executor, jobs):
+    lock, state = threading.Lock(), {"active": 0, "peak": 0, "done": 0}
+    full = threading.Event()
+
+    def work():
+        with lock:
+            state["active"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+            if state["active"] >= executor._max_workers:
+                full.set()
+        full.wait(5)
+        with lock:
+            state["active"] -= 1
+            state["done"] += 1
+
+    threads = [threading.Thread(target=executor.run, args=(work,)) for _ in range(jobs)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    executor.shutdown()
+    return state
 
 
-class TestTaskSerialExecutor(unittest.TestCase):
-    def test_executor_runs_tasks_one_by_one(self):
-        executor = SerialTaskExecutor()
-        state_lock = threading.Lock()
-        state = {"active": 0, "peak_active": 0}
-
-        def critical_work():
-            with state_lock:
-                state["active"] += 1
-                state["peak_active"] = max(state["peak_active"], state["active"])
-            time.sleep(0.05)
-            with state_lock:
-                state["active"] -= 1
-
-        threads = [threading.Thread(target=lambda: executor.run(critical_work)) for _ in range(2)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-
-        self.assertEqual(state["peak_active"], 1)
+@pytest.mark.parametrize("limit", [1, 2, 3])
+def test_never_runs_more_than_the_limit(limit):
+    assert run_many(ConcurrentTaskExecutor(max_workers=limit), 7) == {"active": 0, "peak": limit, "done": 7}
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_limit_can_be_lowered_to_one_at_a_time(monkeypatch):
+    monkeypatch.setenv("TASK_MAX_WORKERS", "1")
+    assert run_many(ConcurrentTaskExecutor(), 3)["peak"] == 1
+
+
+def test_failure_reaches_the_caller_and_frees_the_slot():
+    executor = ConcurrentTaskExecutor(max_workers=1)
+
+    def fail():
+        raise ValueError("boom")
+
+    with pytest.raises(ValueError, match="boom"):
+        executor.run(fail)
+    assert executor.run(lambda: "next") == "next"
