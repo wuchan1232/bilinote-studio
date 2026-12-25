@@ -8,6 +8,7 @@ import copy
 import hashlib
 import hmac
 import json
+import os
 import queue
 import re
 import sqlite3
@@ -636,13 +637,35 @@ def _stream_callbacks(state):
 
 
 def _lightweight_overview():
-    with service.folders.LOCK, service.notes.LOCK:
+    with service.folders.LOCK:
         public_folders = service.folders._public(service.folders._read())['folders']
-        live_count = sum(
-            1 for task in service.notes.list_tasks()
-            if not service.notes._manifest(task['id']).get('deletion_pending')
-        )
-    return {'folders': public_folders, 'note_count': live_count}
+    return {'folders': public_folders, 'note_count': _live_note_count()}
+
+
+def _live_note_count():
+    """Count without opening manifests: they embed transcripts and every version.
+    Deletion always journals first, so only journalled notes can be pending."""
+    root, valid = service.notes.ROOT, service.notes.TASK_ID
+    journals = {path.stem: path for path in (root / '_pending_deletions').glob('*.json') if valid.fullmatch(path.stem)}
+    live = set()
+    try:
+        with os.scandir(root) as entries:
+            for entry in entries:
+                task_id = entry.name.rsplit('__', 1)[-1]
+                if ('__' in entry.name and valid.fullmatch(task_id) and entry.is_dir(follow_symlinks=False)
+                        and os.path.isfile(os.path.join(entry.path, '_meta', 'manifest.json'))):
+                    live.add(task_id)
+                    if task_id in journals:
+                        journals[task_id] = Path(entry.path) / '_meta' / 'manifest.json'
+    except FileNotFoundError:
+        return 0
+    for task_id, path in journals.items():
+        try:
+            pending = json.loads(path.read_text(encoding='utf-8')).get('deletion_pending')
+        except (OSError, ValueError):
+            pending = True
+        (live.discard if pending else live.add)(task_id)
+    return len(live)
 
 
 def _agent_node(state):

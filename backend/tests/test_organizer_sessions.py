@@ -447,6 +447,29 @@ class OrganizerSessionsTest(unittest.TestCase):
                     self.assertEqual(result['context']['input_tokens'], 123)
                 self.assertNotIn((sid, live['revision']), sessions.STREAMS)
 
+    def test_turn_counts_live_notes_without_loading_the_library(self):
+        def expected():
+            return sum(not notes._manifest(task['id']).get('deletion_pending') for task in notes.list_tasks())
+
+        self.assertEqual(sessions._lightweight_overview()['note_count'], 3)
+        pending = notes.ROOT / '_pending_deletions'
+        pending.mkdir()
+        # Interrupted deletions: before and after the manifest update, and with the folder already gone.
+        (pending / 'a.json').write_text(json.dumps({**notes._manifest('a'), 'deletion_pending': True}), encoding='utf-8')
+        self.assertEqual(sessions._lightweight_overview()['note_count'], expected())
+        manifest = notes._note_dir('a') / '_meta' / 'manifest.json'
+        manifest.write_text((pending / 'a.json').read_text(encoding='utf-8'), encoding='utf-8')
+        (pending / 'gone.json').write_text((pending / 'a.json').read_text(encoding='utf-8'), encoding='utf-8')
+        (notes.ROOT / 'empty__d').mkdir()
+        (notes.ROOT / 'bad__not valid').mkdir()
+        (notes.ROOT / 'unrelated').mkdir()
+        self.assertEqual(expected(), 2)
+        self.assertEqual(sessions._lightweight_overview()['note_count'], 2)
+
+        with patch.object(notes, 'list_tasks', side_effect=AssertionError('library loaded')), \
+                patch.object(notes, '_manifest', side_effect=AssertionError('manifest parsed')):
+            self.assertEqual(self.message('请解释这个软件怎么使用')['status'], 'completed')
+
     def test_cancel_during_final_stream_read_discards_return_value(self):
         stopped = {'value': False}
 
