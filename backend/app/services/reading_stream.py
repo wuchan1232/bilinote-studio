@@ -1,11 +1,19 @@
 """True upstream deltas, normalized to the existing reading response shape."""
 import json
 import re
+import socket
+import threading
+
+import httpx
 
 from app.services.protocol_clients import _dict, _response, _call, _responses_input, _anthropic_input, responses_options, anthropic_options
 from app.utils.ai_errors import SafeAIError, error_details, ProtocolResponseError
 from app.utils.protocol_response import require_sse, event_json
 from app.utils.ai_errors import ResponseFormatError
+
+
+# How long a server may stay silent after its completion marker. Late usage arrives within this.
+END_GRACE_SECONDS = 5.0
 
 
 def _data(value):
@@ -27,6 +35,56 @@ def _track(upstream, cancellation):
         if cancellation.get('cancelled'):
             close_client(upstream)
             raise ValueError('流式请求已取消')
+
+
+def _shutdown(stream):
+    """Wake a read blocked in another thread; closing the socket alone does not on Linux."""
+    try:
+        # Bypass SSLSocket.shutdown, which drops the TLS state the reader is still using.
+        socket.socket.shutdown(stream.get_extra_info('socket'), socket.SHUT_RDWR)
+    except (AttributeError, OSError, TypeError):
+        pass
+
+
+class _Upstream:
+    """After the completion marker the rest of the stream is optional, so neither a broken
+    connection nor a server that never closes may discard the finished answer."""
+    def __init__(self, upstream):
+        self.stream = getattr(getattr(upstream, 'response', upstream), 'extensions', {}).get('network_stream')
+        self.finished = self.reliable = self.expired = False
+
+    def content(self):
+        # Some gateways put a marker on every chunk; then it proves nothing.
+        self.reliable = self.reliable and not self.finished
+
+    def finish(self):
+        self.reliable = self.reliable or not self.finished
+        self.finished = True
+
+    def _expire(self):
+        self.expired = True
+        _shutdown(self.stream)
+
+    def read(self, source):
+        iterator = iter(source)
+        while True:
+            timer = None
+            if self.reliable:
+                timer = threading.Timer(END_GRACE_SECONDS, self._expire)
+                timer.daemon = True
+                timer.start()
+            try:
+                item = next(iterator)
+            except StopIteration:
+                return
+            except Exception as exc:
+                if self.reliable and (self.expired or isinstance(exc, httpx.TransportError)):
+                    return
+                raise
+            finally:
+                if timer:
+                    timer.cancel()
+            yield item
 
 
 def _sse_events(response):
@@ -69,14 +127,15 @@ def _chat(client, model, messages, options, cancellation):
                                                  stream_options={'include_usage': True}, **options)
     except TypeError:
         raise ValueError('当前 SDK 不支持 Chat Completions 流式参数；未重试，请关闭流式或更新开发依赖') from None
-    text, calls, count, reason, finished = [], [], None, 'stop', False
+    text, calls, count, reason = [], [], None, 'stop'
     annotations = []
     reasoning_parts, reasoning_seen = [], False
     usage = {}
     try:
         _track(upstream, cancellation)
         require_sse(getattr(upstream, 'response', None))
-        for chunk in upstream:
+        reader = _Upstream(upstream)
+        for chunk in reader.read(upstream):
             data = _data(chunk)
             if data.get('error'):
                 raise ProtocolResponseError(data['error'], request_id=_request_id(upstream))
@@ -86,9 +145,12 @@ def _chat(client, model, messages, options, cancellation):
             for choice in data.get('choices') or []:
                 if choice.get('index', 0) != 0:
                     continue
-                if choice.get('finish_reason'):
-                    reason, finished = choice['finish_reason'], True
                 delta = choice.get('delta') or {}
+                if delta.get('content') or delta.get('tool_calls'):
+                    reader.content()
+                if choice.get('finish_reason'):
+                    reason = choice['finish_reason']
+                    reader.finish()
                 if isinstance(delta.get('reasoning_content'), str):
                     reasoning_seen = True
                     reasoning_parts.append(delta['reasoning_content'])
@@ -104,7 +166,7 @@ def _chat(client, model, messages, options, cancellation):
                     function = call.get('function') or {}
                     acc['name'] += function.get('name') or ''
                     acc['arguments'] += function.get('arguments') or ''
-        if not finished:
+        if not reader.finished:
             raise ValueError('流式连接提前结束，未收到完成标记')
         response = _response(''.join(text), [_call(c['id'], c['name'], c['arguments']) for c in sorted(calls, key=lambda c: c['index'])], count, reason,
                              raw_usage=usage, request_id=_request_id(upstream))
@@ -133,7 +195,8 @@ def _responses(client, model, messages, options, cancellation):
     try:
         _track(upstream, cancellation)
         require_sse(getattr(upstream, 'response', None))
-        for event in upstream:
+        reader = _Upstream(upstream)
+        for event in reader.read(upstream):
             data = _data(event)
             kind = data.get('type')
             if kind == 'response.output_text.delta':
@@ -145,6 +208,9 @@ def _responses(client, model, messages, options, cancellation):
                 raise ProtocolResponseError(failed.get('error') or failed, request_id=_request_id(upstream))
             elif kind in ('response.completed', 'response.incomplete'):
                 final = data['response']
+                reader.finish()
+                if not any(item.get('type') == 'function_call' for item in final.get('output') or []):
+                    break  # A tool round drains the stream so the next request reuses the connection.
         if final is None:
             raise ValueError('Responses 流式连接提前结束，未收到完成标记')
         native = final.get('output') or []
@@ -167,7 +233,7 @@ def _anthropic(client, model, messages, options, cancellation):
     payload = anthropic_options(model, messages, options,
                                 deepseek=getattr(client, 'bilinote_official_deepseek', False) is True)
     payload['stream'] = True
-    blocks, arguments, count, reason, finished = {}, {}, None, 'stop', False
+    blocks, arguments, count, reason = {}, {}, None, 'stop'
     usage = {}
     with client.client.stream('POST', client.url, headers={'x-api-key': client.api_key,
             'anthropic-version': '2023-06-01', 'content-type': 'application/json'}, json=payload) as upstream:
@@ -177,7 +243,8 @@ def _anthropic(client, model, messages, options, cancellation):
         upstream.raise_for_status()
         require_sse(upstream)
         request_id = upstream.headers.get('request-id') or upstream.headers.get('x-request-id')
-        for data in _sse_events(upstream):
+        reader = _Upstream(upstream)
+        for data in reader.read(_sse_events(upstream)):
             kind = data.get('type')
             if kind == 'error':
                 raise ProtocolResponseError(data.get('error') or data, request_id=upstream.headers.get('request-id'),
@@ -210,8 +277,10 @@ def _anthropic(client, model, messages, options, cancellation):
                 stop = data.get('delta', {}).get('stop_reason')
                 reason = 'length' if stop == 'max_tokens' else 'content_filter' if stop == 'refusal' else 'stop'
             elif kind == 'message_stop':
-                finished = True
-        if not finished:
+                reader.finish()
+                if not any(block['type'] == 'tool_use' for block in blocks.values()):
+                    break
+        if not reader.finished:
             raise ValueError('Anthropic 流式连接提前结束，未收到完成标记')
     native, text, calls = [], [], []
     for index, block in sorted(blocks.items()):

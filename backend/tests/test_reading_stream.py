@@ -1,6 +1,8 @@
 """Synthetic wire streaming only: no provider database, server, or paid calls."""
 import json
 import asyncio
+import socket
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -13,7 +15,8 @@ from fastapi.testclient import TestClient
 from app.services.ai_runtime import complete, visible_answer
 from app.utils.ai_errors import error_details
 from app.services.protocol_clients import ResponsesClient, AnthropicClient
-from app.services import chat_service
+from app.services import chat_service, reading_stream
+from app.services.gemini_client import GeminiClient
 from app.routers import chat as router
 from tests.test_reading_protocols import responses_body, text_output, TOOLS
 
@@ -311,6 +314,112 @@ class ReadingStreamTest(unittest.TestCase):
                 _, (response, _) = self.ask(self.sdk(events), tools=TOOLS)
                 self.assertEqual([(c.function.name, c.function.arguments, c.id)
                                   for c in response.choices[0].message.tool_calls], expected)
+
+
+class StreamEndTest(unittest.TestCase):
+    """Real sockets: how the connection ends decides whether a finished answer survives."""
+    TEXT = {'openai-chat': [{'choices': [{'index': 0, 'delta': {'content': '完整答案'}}]}],
+            'anthropic': [{'type': 'message_start', 'message': {'usage': {'input_tokens': 5}}},
+                          {'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'text', 'text': ''}},
+                          {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'text_delta', 'text': '完整答案'}}],
+            'openai-responses': [{'type': 'response.output_text.delta', 'delta': '完整答案'}],
+            'gemini': [{'candidates': [{'index': 0, 'content': {'parts': [{'text': '完整答案'}]}}]}]}
+    MARKER = {'openai-chat': [{'choices': [{'index': 0, 'delta': {}, 'finish_reason': 'stop'}]}],
+              'anthropic': [{'type': 'message_stop'}],
+              'openai-responses': [{'type': 'response.completed', 'response': responses_body(text_output('完整答案'))}],
+              'gemini': [{'candidates': [{'index': 0, 'finishReason': 'STOP'}]}]}
+    CHAT_USAGE = {'choices': [], 'usage': {'prompt_tokens': 7, 'completion_tokens': 1, 'total_tokens': 8}}
+
+    def ask(self, protocol, body, ending, **options):
+        """ending: 'reset' drops the connection, 'open' keeps it silent until the client leaves."""
+        server = socket.create_server(('127.0.0.1', 0))
+        self.addCleanup(server.close)
+        released = threading.Event()
+
+        def serve():
+            connection, _ = server.accept()
+            with connection:
+                request = b''
+                while b'\r\n\r\n' not in request:
+                    request += connection.recv(65536)
+                head, rest = request.split(b'\r\n\r\n', 1)
+                length = int(next(line.split(b':')[1] for line in head.split(b'\r\n') if line.lower().startswith(b'content-length')))
+                while len(rest) < length:
+                    rest += connection.recv(65536)
+                connection.sendall(b'HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n'
+                                   + f'{len(body):x}\r\n'.encode() + body + b'\r\n')
+                if ending == 'open':
+                    try:
+                        connection.recv(1)
+                    except OSError:
+                        pass
+                    released.set()
+
+        worker = threading.Thread(target=serve, daemon=True)
+        worker.start()
+        url = f'http://127.0.0.1:{server.getsockname()[1]}'
+        http_client = httpx.Client(timeout=30, trust_env=False)
+        if protocol == 'anthropic':
+            client = AnthropicClient('synthetic-secret', url, http_client=http_client)
+        elif protocol == 'gemini':
+            client = GeminiClient('synthetic-secret', url, http_client=http_client)
+        else:
+            client = OpenAI(api_key='synthetic-secret', base_url=url + '/v1', max_retries=0, timeout=30, http_client=http_client)
+            client = ResponsesClient(client) if protocol == 'openai-responses' else client
+        self.addCleanup(client.close)
+        try:
+            with patch.object(reading_stream, 'END_GRACE_SECONDS', .2):
+                return drain(complete(client, 'synthetic', [{'role': 'user', 'content': 'q'}], stream=True, **options))
+        finally:
+            if ending == 'open':
+                self.assertTrue(released.wait(10))
+            worker.join(10)
+
+    def test_finished_answer_survives_a_broken_or_never_closed_connection(self):
+        for protocol in self.TEXT:
+            for ending in ('reset', 'open'):
+                with self.subTest(protocol=protocol, ending=ending):
+                    events, (response, _) = self.ask(protocol, sse(self.TEXT[protocol] + self.MARKER[protocol]), ending)
+                    self.assertEqual([e['text'] for e in events], ['完整答案'])
+                    self.assertEqual(visible_answer(response), '完整答案')
+
+    def test_chat_done_marker_and_late_usage(self):
+        for ending in ('reset', 'open'):
+            with self.subTest(ending):
+                _, (response, usage) = self.ask('openai-chat', sse([*self.TEXT['openai-chat'], *self.MARKER['openai-chat'], self.CHAT_USAGE])
+                                                + b'data: [DONE]\n\n', ending)
+                self.assertEqual(visible_answer(response), '完整答案')
+                self.assertEqual((usage['input_tokens'], usage['estimated']), (7, False))
+
+    def test_tool_round_keeps_its_arguments_when_the_server_never_closes(self):
+        tool = {'type': 'tool_use', 'id': 'c', 'name': 'lookup_transcript', 'input': {}}
+        delta = lambda text: {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'input_json_delta', 'partial_json': text}}
+        call = lambda text, **extra: {'choices': [{'index': 0, 'delta': {'tool_calls': [{'index': 0, 'function': {'arguments': text, **extra}}]}}]}
+        bodies = {
+            'anthropic': [{'type': 'content_block_start', 'index': 0, 'content_block': tool}, delta('{"keyword":'), delta('"x"}'),
+                          {'type': 'message_stop'}],
+            'openai-chat': [call('{"keyword":', name='lookup_transcript'), call('"x"}'),
+                            {'choices': [{'index': 0, 'delta': {}, 'finish_reason': 'tool_calls'}]}],
+            'openai-responses': [{'type': 'response.completed', 'response': responses_body([
+                {'type': 'function_call', 'id': 'i', 'call_id': 'c', 'name': 'lookup_transcript', 'arguments': '{"keyword":"x"}'}])}],
+        }
+        for protocol, body in bodies.items():
+            with self.subTest(protocol):
+                _, (response, _) = self.ask(protocol, sse(body), 'open', tools=TOOLS)
+                self.assertEqual(json.loads(response.choices[0].message.tool_calls[0].function.arguments), {'keyword': 'x'})
+
+    def test_no_marker_unreliable_marker_and_error_events_still_fail(self):
+        for protocol in self.TEXT:
+            with self.subTest(protocol=protocol), self.assertRaises(Exception) as caught:
+                self.ask(protocol, sse(self.TEXT[protocol]), 'reset')
+            self.assertEqual(caught.exception.details['kind'], 'connection')
+        marked = {'choices': [{'index': 0, 'delta': {'content': '半'}, 'finish_reason': 'stop'}]}
+        with self.assertRaises(Exception):
+            self.ask('openai-chat', sse([marked, marked]), 'reset')
+        with self.assertRaises(Exception) as caught:
+            self.ask('openai-chat', sse([*self.TEXT['openai-chat'], *self.MARKER['openai-chat'],
+                                         {'error': {'message': 'late failure', 'type': 'server_error'}}]), 'open')
+        self.assertIn('late failure', str(caught.exception))
 
 
 if __name__ == '__main__':

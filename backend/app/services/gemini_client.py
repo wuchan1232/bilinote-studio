@@ -248,7 +248,7 @@ class GeminiClient:
 
 
 def gemini_stream(client, model, messages, options, cancellation=None):
-    from app.services.reading_stream import _sse_events, _track
+    from app.services.reading_stream import _Upstream, _sse_events, _track
     payload = gemini_options(model, messages, options)
     aggregate = {'candidates': [{'index': 0, 'content': {'parts': []}}]}
     target = aggregate['candidates'][0]
@@ -259,7 +259,8 @@ def gemini_stream(client, model, messages, options, cancellation=None):
         upstream.raise_for_status()
         require_sse(upstream)
         request_id = upstream.headers.get('x-request-id') or upstream.headers.get('request-id')
-        for data in _sse_events(upstream):
+        reader = _Upstream(upstream)
+        for data in reader.read(_sse_events(upstream)):
             if cancellation and cancellation.get('cancelled'):
                 raise ValueError('流式请求已取消')
             _error(data, request_id, upstream.status_code)
@@ -268,8 +269,12 @@ def gemini_stream(client, model, messages, options, cancellation=None):
             for candidate in data.get('candidates') or []:
                 if candidate.get('index', 0) != 0:
                     continue
+                if candidate.get('content', {}).get('parts'):
+                    reader.content()
                 if candidate.get('finishReason'):
                     target['finishReason'] = candidate['finishReason']
+                    if target['finishReason'] != 'FINISH_REASON_UNSPECIFIED':
+                        reader.finish()
                 if candidate.get('groundingMetadata'):
                     target.setdefault('groundingMetadata', {}).update(candidate['groundingMetadata'])
                 for part in candidate.get('content', {}).get('parts') or []:
