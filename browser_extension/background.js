@@ -17,9 +17,12 @@ const ready = Promise.all([
 const alarm = 'studio-jobs'
 const NATIVE_HOST = 'com.bilinote.studio'
 const NATIVE_REVISION = 'native'
+const NATIVE_RETRY_MS = 5 * 60_000
+const NATIVE_RETRY_MAX_MS = 60 * 60_000
 
 let memNativeSession = null
 let nativeBootstrapUnsupported = false
+let memNativeRetry = null
 
 async function config() {
   await ready
@@ -62,6 +65,18 @@ async function nativeTracked() {
 async function saveNativeTracked(rows) {
   await ready
   await local.set({nativeTracked:rows.slice(-100)})
+}
+// Kept in session storage because the service worker is unloaded between alarms.
+async function getNativeRetry() {
+  await ready
+  return (session ? (await session.get('nativeRetry')).nativeRetry : memNativeRetry) || {failures:0, at:0}
+}
+async function setNativeRetry(next) {
+  await ready
+  memNativeRetry = next
+  if (!session) return
+  if (next) await session.set({nativeRetry:next})
+  else await session.remove('nativeRetry')
 }
 async function callNative(payload) {
   if (!chrome.runtime?.sendNativeMessage) {
@@ -161,6 +176,31 @@ async function nativeApi(kind, arg, forceRefresh = false) {
     throw err
   }
 }
+// Each native call starts the backend exe, so the alarm must not repeat it every minute while
+// the app is closed. The last session is kept: a plain request notices the app coming back.
+async function nativeApiFromAlarm(kind, hasTracked) {
+  const sess = await getNativeSession()
+  if (sess) {
+    try {
+      return {data:await studio(sess, kind), base:sess.base}
+    } catch (err) {
+      if (!(err instanceof StudioError) || (err.code !== 'UNAUTHORIZED' && err.code !== 'NETWORK')) throw err
+    }
+  }
+  const retry = await getNativeRetry()
+  if (Date.now() < retry.at) return null
+  try {
+    const res = await nativeApi(kind, null, !!sess)
+    await setNativeRetry(null)
+    return res
+  } catch (err) {
+    const failures = retry.failures + 1
+    const delay = hasTracked ? NATIVE_RETRY_MS : Math.min(NATIVE_RETRY_MS * 2 ** (failures - 1), NATIVE_RETRY_MAX_MS)
+    await setNativeRetry({failures, at:Date.now() + delay})
+    if (sess && err instanceof StudioError && err.code === 'OFFLINE') await setNativeSession(sess)
+    throw err
+  }
+}
 async function schedule() {
   const hasManual = !!(await config())
   const hasNative = hasManual ? false : !!(await getNativeSession())
@@ -237,6 +277,7 @@ async function dispatch(msg) {
     const revision = useNative ? NATIVE_REVISION : cfg.revision
     const status = summarizeStatus(statusRaw, mode, revision)
     await chrome.action.setBadgeText({text:status.count ? String(status.count) : ''})
+    if (useNative) await setNativeRetry(null)
     await schedule()
     await setUiCache({paired:true, mode, base, ...status, updatedAt:Date.now()})
 
@@ -360,9 +401,17 @@ async function dispatch(msg) {
 async function poll() {
   const cfg = await config()
   const useNative = !cfg
+  const tracked = useNative ? await nativeTracked() : [...cfg.tracked]
+  const hasTracked = tracked.length > 0
   let status
   try {
-    status = useNative ? (await nativeApi('status')).data : await studio(cfg,'status')
+    if (useNative) {
+      const res = await nativeApiFromAlarm('status', hasTracked)
+      if (!res) return
+      status = res.data
+    } else {
+      status = await studio(cfg,'status')
+    }
   } catch (err) {
     if (useNative && err instanceof StudioError && (
       err.code === 'NATIVE_UNAVAILABLE' ||
@@ -377,9 +426,10 @@ async function poll() {
   const count = status.active_jobs_count
   if (!Number.isInteger(count) || count < 0) throw Error()
   await chrome.action.setBadgeText({text:count ? String(count) : ''})
-  const tracked = useNative ? await nativeTracked() : [...cfg.tracked]
-  if (tracked.length === 0) return
-  const data = useNative ? (await nativeApi('jobs')).data : await studio(cfg,'jobs')
+  if (!hasTracked) return
+  const jobs = useNative ? await nativeApiFromAlarm('jobs', hasTracked) : {data:await studio(cfg,'jobs')}
+  if (!jobs) return
+  const data = jobs.data
   let changed = false
   const remaining = [...tracked]
   for (const id of tracked) {
