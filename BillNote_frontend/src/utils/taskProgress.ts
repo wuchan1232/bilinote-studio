@@ -41,6 +41,15 @@ export function generationElapsed(task: Pick<Task, 'status' | 'started_at' | 'fi
   return started !== undefined && Number.isFinite(started) && Number.isFinite(end) ? Math.max(0, end - started) : undefined
 }
 
+// The list may have been read before a rename, edit or archive that finished while it was loading.
+export function mergeListedTask(before: Task | undefined, local: Task | undefined, listed: Task): Task {
+  if (local && local.formData?.request_id !== before?.formData?.request_id) return local
+  const merged = mergeTaskSnapshot(local, listed)
+  if (!local || !before || local === before) return merged
+  const finished = (task: Task) => ['SUCCESS', 'FAILED'].includes(task.status)
+  return finished(before) && finished(local) ? local : { ...merged, note_title: local.note_title }
+}
+
 // Older note endpoints omit polling metadata. Preserve only metadata for the same attempt.
 export function mergeTaskSnapshot(local: Task | undefined, remote: Task): Task {
   if (local?.status === 'SUBMISSION_UNKNOWN' && remote.formData?.request_id !== local.formData?.request_id) return local

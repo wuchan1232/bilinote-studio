@@ -167,4 +167,37 @@ await racingSync
 assert.ok(store.getState().tasks.some(t => t.id === 'sync-new-pending'), 'in-flight task added during syncNotes must survive stale remote snapshot')
 assert.equal(store.getState().currentTaskId, 'sync-new-pending', 'currentTaskId pointing to newly added in-flight task must be preserved')
 assert.equal(store.getState().tasks.some(t => t.id === 'remote-deleted-old'), false, 'pre-existing note deleted on server must not be resurrected')
+
+// #21: a list read before a rename or archive must not put the old values back.
+const finished = { ...existingTask, status: 'SUCCESS', note_title: { text: '旧名', source: 'ai' }, archived_at: null }
+request.get = (async () => [finished]) as typeof request.get
+await store.getState().syncNotes()
+let releaseStaleList!: (value: any) => void
+request.get = (async () => new Promise(resolve => { releaseStaleList = resolve })) as typeof request.get
+const lateSync = store.getState().syncNotes()
+store.getState().updateTaskContent(finished.id, { note_title: { text: '新名', source: 'manual' }, archived_at: '2026-01-02T00:00:00Z' } as any)
+releaseStaleList([finished])
+await lateSync
+const renamedTask = store.getState().tasks.find(t => t.id === finished.id)!
+assert.equal(renamedTask.note_title?.text, '新名', 'late list keeps the new name')
+assert.equal(renamedTask.archived_at, '2026-01-02T00:00:00Z', 'late list keeps the archive state')
+
+// #23: folders created by the backend appear although the sidebar was already loaded.
+const { useFolderStore } = await import('../src/store/folderStore')
+let folderState = { folders: [{ id: 'default', name: '默认文件夹' }], assignments: {} as Record<string, string> }
+request.get = (async () => structuredClone(folderState)) as typeof request.get
+await useFolderStore.getState().loadFolders()
+folderState = { folders: [...folderState.folders, { id: 'course', name: '课程合集' }], assignments: { n1: 'course' } }
+await useFolderStore.getState().refreshFolders()
+assert.deepEqual(useFolderStore.getState().folders.map(folder => folder.id), ['default', 'course'])
+assert.deepEqual(useFolderStore.getState().assignments, { n1: 'course' })
+
+// #22: a finished note that is not in the list yet still opens, instead of leaving the previous one on screen.
+const { openNoteSource } = await import('../src/utils/openNoteSource')
+store.getState().setCurrentTask(finished.id)
+request.get = (async (path: string) => path === '/note_folders' ? structuredClone(folderState) : { ...finished, id: 'n1' }) as typeof request.get
+assert.equal(await openNoteSource({ source_type: 'note', note_id: 'n1', metadata_only: true }), true)
+assert.equal(store.getState().currentTaskId, 'n1')
+assert.equal(store.getState().getCurrentTask()?.id, 'n1')
+assert.equal(useFolderStore.getState().selectedFolderId, 'course')
 console.log('generation store: versions preserved / progress refresh / retry errors propagate / single submission / fresh ID / cancelled reset / incremental sync / in-flight race passed')

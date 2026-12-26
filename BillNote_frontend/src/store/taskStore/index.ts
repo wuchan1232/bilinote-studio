@@ -7,7 +7,7 @@ import { useReadingAssistantStore, permanentSessionKey, temporarySessionKey } fr
 import { v4 as uuidv4 } from 'uuid'
 import toast from 'react-hot-toast'
 import { createTaskStorage } from '@/utils/taskStorage'
-import { mergeTaskSnapshot } from '@/utils/taskProgress'
+import { mergeListedTask, mergeTaskSnapshot } from '@/utils/taskProgress'
 import { clearEditHistory } from '@/utils/noteEditHistory'
 
 
@@ -350,11 +350,7 @@ export const useTaskStore = create<TaskStore>()(
               })
               const mergedTasks = [
                 ...preservedInFlight,
-                ...remote.map(t => {
-                  const local = localById.get(t.id)
-                  const before = beforeById.get(t.id)
-                  return local && local.formData?.request_id !== before?.formData?.request_id ? local : mergeTaskSnapshot(local, t)
-                }),
+                ...remote.map(t => mergeListedTask(beforeById.get(t.id), localById.get(t.id), t)),
               ]
               return {
                 tasks: mergedTasks,
