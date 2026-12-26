@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { modelSearchKey, useModelWebSearchStore } from '@/store/modelWebSearchStore'
 import type { PurposeModelSelection } from '@/store/purposeModelStore'
 import type { AISettings } from '@/utils/aiSettings'
@@ -26,5 +26,5 @@ export function useModelWebSearchSettings(
   let effectiveMode = remembered ?? defaultMode
   if (nativeFallback && externalAvailable === true) effectiveMode = 'external'
   if (effectiveMode === 'external' && externalAvailable === false) effectiveMode = 'native'
-  return { ...settings, web_search: true, web_search_mode: effectiveMode }
+  return useMemo(() => ({ ...settings, web_search: true, web_search_mode: effectiveMode }), [settings, effectiveMode])
 }
