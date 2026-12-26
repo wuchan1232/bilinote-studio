@@ -56,10 +56,11 @@ class _Upstream:
             self.reliable = False
 
     def finish(self):
-        if not self.finished:
-            self.deadline = time.monotonic() + END_GRACE_SECONDS
         if not self.ever_finished:
             self.reliable = True
+        if self.reliable and not self.finished:
+            # Without a credible marker a pause may be mid-answer; only the HTTP timeout ends it.
+            self.deadline = time.monotonic() + END_GRACE_SECONDS
         self.ever_finished = self.finished = True
 
     def _close_tail(self):
@@ -80,7 +81,10 @@ class _Upstream:
                     pass
             close = getattr(response, 'close', None)
             if callable(close):
-                close()
+                try:
+                    close()
+                except Exception:
+                    pass  # The answer is already complete.
         finally:
             if retired is not None:
                 try:
@@ -124,8 +128,6 @@ class _Upstream:
                             ok, item = result.get(timeout=remaining)
                         except queue.Empty:
                             self._close_tail()
-                            if not self.reliable:
-                                raise ValueError('流式连接未可靠终止') from None
                             return
                         if not ok:
                             raise item
@@ -181,7 +183,10 @@ def _tool_slot(calls, call):
             # A completed JSON object needs no more argument bytes. Preserve
             # sequential, unindexed relays only when one call remains unfinished.
             def complete(slot):
-                args = slot['arguments'].rstrip()
+                args = slot['arguments'].strip()
+                if not args:
+                    # Superseded before any argument arrived: a call without arguments.
+                    return slot is not calls[-1]
                 if not args.endswith('}'):
                     return False
                 try:

@@ -404,6 +404,48 @@ class StreamTailTest(unittest.TestCase):
                 self.chat([self.fragment('first', '{', index, 'a'), self.fragment('second', '{', index, 'b'),
                            self.fragment(None, '}', index, None), {'delta': {}, 'finish_reason': 'tool_calls'}])
 
+    def test_call_without_arguments_does_not_block_the_next_one(self):
+        for index in (None, 0):
+            with self.subTest(index=index):
+                response = self.chat([
+                    self.fragment('list_folders', '', index, 'a'), self.fragment('search', '', index, 'b'),
+                    self.fragment(None, '{"q":', index, None), self.fragment(None, '1}', index, None),
+                    {'delta': {}, 'finish_reason': 'tool_calls'}])
+                self.assertEqual([(c.id, c.function.name, c.function.arguments)
+                                  for c in response.choices[0].message.tool_calls],
+                                 [('a', 'list_folders', ''), ('b', 'search', '{"q":1}')])
+
+    def test_marker_on_every_chunk_does_not_limit_later_pauses(self):
+        def source():
+            for text, pause in (('一', 0), ('二', 0), ('三', .3)):
+                time.sleep(pause)
+                yield text
+
+        with patch.object(reading_stream, 'END_GRACE_SECONDS', .1):
+            reader, seen = reading_stream._Upstream(SimpleNamespace()), []
+            for text in reader.read(source()):
+                seen.append(text)
+                reader.content()
+                reader.finish()
+        self.assertEqual(seen, ['一', '二', '三'])
+
+    def test_failed_close_does_not_discard_the_answer(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def source():
+            yield 'answer'
+            release.wait(5)
+
+        response = SimpleNamespace(close=Mock(side_effect=RuntimeError('already closed')))
+        with patch.object(reading_stream, 'END_GRACE_SECONDS', .1):
+            reader, seen = reading_stream._Upstream(response), []
+            for text in reader.read(source()):
+                seen.append(text)
+                reader.finish()
+        self.assertEqual(seen, ['answer'])
+        response.close.assert_called_once_with()
+
     def test_tool_id_alias_keeps_single_slot_compatible(self):
         response = self.chat([self.fragment('first', '{', None, 'a'), self.fragment(None, '"x":1', None, 'b'),
                               self.fragment(None, '}', None, 'c'), {'delta': {}, 'finish_reason': 'tool_calls'}])
