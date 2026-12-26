@@ -7,6 +7,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.jobs.manager import get_job_manager
+from app.jobs.models import JobKind
+from app.services import collection_overview
 from app.utils.response import ResponseWrapper as R
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -70,8 +72,11 @@ def resume_interrupted_jobs(data: ResumeInterruptedRequest | None = Body(default
 @router.post("/{job_id}/dismiss")
 def dismiss_job(job_id: str):
     manager = get_job_manager()
+    job = manager.get_job(job_id)
     try:
         manager.dismiss_job(job_id)
+        if job.kind == JobKind.BATCH_ITEM:
+            collection_overview.schedule_batch_check(job.batch_id)
         return R.success({"job_id": job_id, "dismissed": True})
     except KeyError as exc:
         return R.error(str(exc), code=404)

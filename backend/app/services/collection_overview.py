@@ -393,8 +393,7 @@ def register_batch(batch_id: str, *, task_ids: list[str], collection_title: str,
 
 def batch_finished(task_ids: list[str]) -> bool:
     from app.jobs.manager import get_job_manager
-    manager = get_job_manager()
-    return all(manager.get_active_job_for_task(task_id) is None for task_id in task_ids)
+    return not get_job_manager().has_pending_job(task_ids)
 
 
 def check_batch(batch_id: str) -> dict | None:

@@ -83,7 +83,20 @@ def _note_generation_factory(spec: JobSpec) -> RecoveryPlan:
     if prev_request_id and prev_request_id != request_id:
         payload_updates['continued_from_request_id'] = prev_request_id
 
-    def _runner(_record: JobRecord, token: CancellationToken, _updater: Callable[..., None]) -> None:
+    def _check_batch() -> None:
+        # 合集里最后一集可能正是继续的这一篇，课程总览等它结束后才生成。
+        if spec.kind == JobKind.BATCH_ITEM:
+            from app.services import collection_overview
+
+            collection_overview.schedule_batch_check(spec.batch_id or (spec.payload or {}).get("batch_id"))
+
+    def _runner(record: JobRecord, token: CancellationToken, updater: Callable[..., None]) -> None:
+        try:
+            _generate(token)
+        finally:
+            _check_batch()
+
+    def _generate(token: CancellationToken) -> None:
         from app.routers.note import resume_note_task
 
         token.raise_if_cancelled()
@@ -95,9 +108,13 @@ def _note_generation_factory(spec: JobSpec) -> RecoveryPlan:
                 raise JobCancelledError(message)
             raise RuntimeError(message)
 
+    def _cancel() -> None:
+        note_storage.request_cancellation(task_id, request_id)
+        _check_batch()
+
     return RecoveryPlan(
         runner=_runner,
-        on_cancel=lambda: note_storage.request_cancellation(task_id, request_id),
+        on_cancel=_cancel,
         payload_updates=payload_updates,
     )
 

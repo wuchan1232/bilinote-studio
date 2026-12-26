@@ -849,7 +849,10 @@ class JobManager:
                 with self._lock:
                     if entry.record.status != JobStatus.SUCCESS:
                         raise RecoveryUnavailable("保存已返回，请刷新并核对原队列记录")
-                    return entry.record
+                if spec.kind == JobKind.BATCH_ITEM:
+                    from app.services.collection_overview import schedule_batch_check
+                    schedule_batch_check(form.get("batch_id"))
+                return entry.record
             spec = replace(spec, payload=dict(spec.payload or {}))
             prev_spec_req = spec.payload.get("request_id") or None
             spec.payload.pop("interrupted_stage", None)
@@ -1052,6 +1055,21 @@ class JobManager:
         with self._lock:
             entry = self._entries.get(self._task_to_active_job.get(task_id) or "")
             return entry.record if entry and entry.runner is not None and entry.record.is_active else None
+
+    def has_pending_job(self, task_ids: list[str]) -> bool:
+        """这些笔记里是否还有排队、运行中，或因重启中断、等用户继续的任务。"""
+        wanted = set(task_ids)
+        with self._lock:
+            for entry in self._entries.values():
+                rec = entry.record
+                if rec.task_id not in wanted:
+                    continue
+                if rec.is_active:
+                    return True
+                if rec.interrupted and not any(self._note_state(rec.task_id)) \
+                        and self._classify_note_entry_locked(entry)[0] not in {"completed", "stale"}:
+                    return True
+        return False
 
     def list_jobs(self) -> JobSnapshot:
         with self._lock:
