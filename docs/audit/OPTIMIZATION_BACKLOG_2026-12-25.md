@@ -46,7 +46,6 @@
 
 | # | 问题 | 位置 | 量 |
 | --- | --- | --- | --- |
-| 16 | 每打开一篇笔记都把全文写入 localStorage，约一两百篇后写满：无法新建笔记，最坏启动白屏 | `utils/noteEditHistory.ts:101`；另需存储异常兜底与根错误边界 | S |
 | 17 | 本地 mp3/m4a/wav 导入报“提取封面失败” | `downloaders/local_downloader.py:185` | S |
 | 18 | B 站已有字幕仍下载并转码整段音频（修复后新笔记会显示 B 站内嵌播放器） | `downloaders/bilibili_downloader.py:50` | S |
 | 19 | B 站多集课程链接不带 `?p=` 时逐集请求 | `downloaders/bilibili_downloader.py:189` | S |

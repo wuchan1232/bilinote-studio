@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
 
 const require = createRequire(import.meta.url)
 const { build } = createRequire(require.resolve('vite/package.json'))('esbuild')
@@ -144,5 +145,110 @@ assert.equal(reloaded.index, 1)
 const mdBlocks = historyMod.splitMarkdownBlocks('# 标题\n\n第一段文字\n\n```ts\nconst a = 1\n\nconst b = 2\n```\n\n第二段文字')
 assert.equal(mdBlocks.length, 4)
 assert.equal(historyMod.joinMarkdownBlocks(mdBlocks).includes('const a = 1\n\nconst b = 2'), true)
+
+// 6. 只读打开（含纠正游标、未见过的版本）不写缓存；只有真实变更才落盘。
+const cache = globalThis.window.localStorage
+let writes = 0
+Object.assign(cache, {
+  key: i => [...storageMap.keys()][i] ?? null,
+  setItem: (key, value) => { writes++; storageMap.set(key, String(value)) },
+  removeItem: key => { storageMap.delete(key) },
+})
+Object.defineProperty(cache, 'length', { get: () => storageMap.size })
+const cacheKey = (id, kind = 'markdown') => 'bilinote-edit-history:v1:' + id + ':' + kind
+const multi = JSON.stringify({ entries: ['甲', '乙'], index: 1 })
+for (let n = 0; n < 200; n++) historyMod.loadEditHistory('open-' + n, 'markdown', '正文')
+historyMod.loadEditHistory('fallback', 'structured', { n: 2 }, { n: 1 })
+storageMap.set(cacheKey('multi'), multi)
+assert.equal(historyMod.loadEditHistory('multi', 'markdown', '甲').index, 0)
+assert.deepEqual(historyMod.loadEditHistory('multi', 'markdown', '丙').entries, ['甲', '乙', '丙'])
+storageMap.set(cacheKey('bad'), '{')
+assert.deepEqual(historyMod.loadEditHistory('bad', 'markdown', '丙').entries, ['丙'])
+assert.equal(writes, 0)
+assert.equal(storageMap.get(cacheKey('multi')), multi)
+let edited = historyMod.loadEditHistory('new', 'markdown', '甲')
+edited = historyMod.pushEditHistory('new', 'markdown', edited, '乙')
+assert.equal(writes, 1)
+assert.deepEqual(JSON.parse(storageMap.get(cacheKey('new'))), edited)
+const stepped = historyMod.stepEditHistory('new', 'markdown', edited, -1)
+assert.equal(writes, 2)
+assert.deepEqual(JSON.parse(storageMap.get(cacheKey('new'))), stepped.nextHistory)
+assert.equal(historyMod.replaceHistoryEntry('new', 'markdown', stepped.nextHistory, '甲'), stepped.nextHistory)
+const replaced = historyMod.replaceHistoryEntry('new', 'markdown', stepped.nextHistory, '校订')
+assert.equal(writes, 3)
+assert.deepEqual(JSON.parse(storageMap.get(cacheKey('new'))), replaced)
+
+// 单条、空栈、损坏项可清；多条编辑历史、无关草稿、删除目标以外的任务必须保留。
+storageMap.set(cacheKey('one'), JSON.stringify({ entries: ['初稿'], index: 0 }))
+storageMap.set(cacheKey('empty'), '{"entries":[]}')
+storageMap.set(cacheKey('malformed'), 'null')
+storageMap.set('bilinote-create-draft-v1', 'draft')
+storageMap.set('bilinote-edit-history:v10:other:markdown', 'unrelated')
+historyMod.pruneSingleEntryEditHistories()
+for (const id of ['bad', 'one', 'empty', 'malformed']) assert.equal(storageMap.has(cacheKey(id)), false)
+assert.equal(storageMap.get(cacheKey('multi')), multi)
+assert.equal(storageMap.get('bilinote-create-draft-v1'), 'draft')
+assert.equal(storageMap.get('bilinote-edit-history:v10:other:markdown'), 'unrelated')
+storageMap.set(cacheKey('remove', 'structured'), multi)
+storageMap.set(cacheKey('remove'), multi)
+historyMod.clearEditHistory('remove')
+assert.equal(storageMap.has(cacheKey('remove', 'structured')), false)
+assert.equal(storageMap.has(cacheKey('remove')), false)
+assert.equal(storageMap.get(cacheKey('multi')), multi)
+
+// 7. 用项目实际安装的 Zustand / React，但不启动浏览器或后端。
+async function loadCjs(relPath) {
+  const result = await build({
+    entryPoints: [fileURLToPath(new URL(relPath, import.meta.url))], bundle: true,
+    write: false, platform: 'node', format: 'cjs', jsx: 'automatic',
+    external: ['react', 'react/*', 'zustand', 'zustand/*'],
+  })
+  const mod = { exports: {} }
+  new Function('require', 'module', 'exports', result.outputFiles[0].text)(require, mod, mod.exports)
+  return mod.exports
+}
+globalThis.window.localStorage = {
+  getItem() { throw new Error('storage unavailable') },
+  setItem() { const e = new Error('quota exceeded'); e.name = 'QuotaExceededError'; throw e },
+  removeItem() { throw new Error('storage unavailable') },
+}
+const draft = (await loadCjs('../src/store/createNoteDraftStore.ts')).useCreateNoteDraftStore
+await draft.persist.rehydrate()
+draft.getState().update({ providerId: 'quota-test' })
+assert.equal(draft.getState().providerId, 'quota-test')
+draft.persist.clearStorage()
+Object.defineProperty(globalThis.window, 'localStorage', {
+  configurable: true, get() { throw new Error('storage access denied') },
+})
+await draft.persist.rehydrate()
+draft.getState().update({ providerId: 'denied-test' })
+assert.equal(draft.getState().providerId, 'denied-test')
+draft.persist.clearStorage()
+assert.doesNotThrow(() => historyMod.pruneSingleEntryEditHistories())
+Object.defineProperty(globalThis.window, 'localStorage', { configurable: true, writable: true, value: cache })
+
+const readSource = path => readFileSync(new URL(path, import.meta.url), 'utf8')
+const taskSource = readSource('../src/store/taskStore/index.ts')
+assert.match(taskSource, /removeTask:\s*async id => \{\s*await deleteNote\(id\)\s+clearEditHistory\(id\)/)
+const mainSource = readSource('../src/main.tsx')
+assert.match(mainSource, /function mountApp\(\) \{\s*pruneSingleEntryEditHistories\(\)\s+createRoot/)
+assert.match(mainSource, /<RootErrorBoundary>\s*<RootLayout>\s*<App\s*\/>/)
+const Boundary = (await loadCjs('../src/components/RootErrorBoundary.tsx')).default
+const boundary = new Boundary({ children: '正常界面' })
+assert.equal(boundary.render(), '正常界面')
+boundary.state = Boundary.getDerivedStateFromError(new Error('render failed'))
+const buttons = boundary.render().props.children.filter(child => child.type === 'button')
+assert.equal(buttons.length, 2)
+let reloads = 0
+globalThis.window.location = { reload: () => { reloads++ } }
+storageMap.set(cacheKey('recovery'), '{"entries":["only"]}')
+buttons[0].props.onClick()
+assert.equal(reloads, 1)
+assert.equal(storageMap.has(cacheKey('recovery')), true)
+buttons[1].props.onClick()
+assert.equal(reloads, 2)
+assert.equal(storageMap.has(cacheKey('recovery')), false)
+assert.equal(storageMap.get(cacheKey('multi')), multi)
+assert.equal(storageMap.get('bilinote-create-draft-v1'), 'draft')
 
 console.log('check-note-editor: ok')
