@@ -14,6 +14,8 @@ from app.models.audio_model import AudioDownloadResult
 from app.utils.video_helper import save_cover_to_static
 from ffmpeg_helper import find_ffmpeg_binary
 
+AUDIO_SUFFIXES = {'.mp3', '.m4a', '.wav', '.flac', '.aac', '.ogg', '.opus', '.wma'}
+
 
 class LocalDownloader(Downloader):
     @staticmethod
@@ -135,7 +137,15 @@ class LocalDownloader(Downloader):
 
         if is_subtitle_path(video_url) or is_document_path(video_url):
             return None
-        return str(self._source(video_url))
+        source = self._source(video_url)
+        # 截图默认开启；把纯音频当作视频返回，会在转写之后的取帧阶段整篇失败。
+        return str(source) if self._has_video(source, self._probe_media(source)[1]) else None
+
+    def _has_video(self, source: Path, probed: Optional[bool]) -> bool:
+        if probed is not None:
+            return probed
+        suffixes = {source.suffix.lower(), Path(self._resolve_original_name(source)).suffix.lower()}
+        return not suffixes & AUDIO_SUFFIXES
 
     def download_subtitles(self, video_url: str, output_dir: Optional[str] = None, langs: list = None):
         from app.domains.ingestion.document_parser import is_document_path, parse_document_file
@@ -196,9 +206,7 @@ class LocalDownloader(Downloader):
             )
         directory = self._output_directory(source, output_dir)
         duration, has_video = self._probe_media(source)
-        if has_video is None:
-            audio_suffixes = {'.mp3', '.m4a', '.wav', '.flac', '.aac', '.ogg', '.opus', '.wma'}
-            has_video = Path(original_name).suffix.lower() not in audio_suffixes and source.suffix.lower() not in audio_suffixes
+        has_video = self._has_video(source, has_video)
         file_path = self.convert_to_mp3(str(source), str(directory / f'{source.stem}.mp3'))
         cover_path = cover_url = ''
         if has_video:
@@ -208,6 +216,7 @@ class LocalDownloader(Downloader):
             file_path=file_path, title=title, duration=duration, cover_url=cover_url,
             platform='local', video_id=source.stem,
             raw_info={'path': file_path, 'source_path': str(source), 'cover_path': cover_path,
-                      'cover_strategy': 'ten-percent' if has_video else 'none'},
+                      'cover_strategy': 'ten-percent' if has_video else 'none',
+                      **({} if has_video else {'media_kind': 'audio'})},
             video_path=str(source) if has_video else None,
         )

@@ -105,12 +105,16 @@ class LocalDownloadTests(unittest.TestCase):
                 self.assertEqual(result.cover_url, '')
                 self.assertIsNone(result.video_path)
                 self.assertEqual(result.raw_info['cover_path'], '')
+                self.assertEqual(result.raw_info['media_kind'], 'audio')
                 self.assertEqual(result.duration, 6256.4)
                 self.assertEqual(Path(result.file_path).read_bytes(), b'generated mock artifact')
                 self.assertEqual([p.resolve() for p in output.iterdir()], [Path(result.file_path).resolve()])
                 self.assertEqual(source.read_bytes(), b'unchanged')
                 self.assertEqual([c[0] for c in self.commands], ['ffprobe', 'ffmpeg'])
                 self.assertIn('-vn', self.commands[1])
+                # Screenshots are on by default: the file must not come back as a video to grab frames from.
+                with patch.object(LOCAL.subprocess, 'run', side_effect=run):
+                    self.assertIsNone(LOCAL.LocalDownloader().download_video(str(source)))
 
     def test_real_video_stream_overrides_audio_suffix_and_attached_picture(self):
         source = self.source.with_suffix('.ogg')
@@ -127,10 +131,12 @@ class LocalDownloadTests(unittest.TestCase):
 
         with patch.object(LOCAL.subprocess, 'run', side_effect=run):
             result = LOCAL.LocalDownloader().download(str(source), str(self.root / 'mixed'))
+            self.assertEqual(LOCAL.LocalDownloader().download_video(str(source)), str(source.resolve()))
         self.assertEqual(result.video_path, str(source.resolve()))
+        self.assertNotIn('media_kind', result.raw_info)
         self.assertTrue(Path(result.raw_info['cover_path']).is_file())
         self.assertTrue(result.cover_url.startswith('/static/cover/'))
-        self.assertEqual([c[0] for c in self.commands], ['ffprobe', 'ffmpeg', 'ffmpeg'])
+        self.assertEqual([c[0] for c in self.commands], ['ffprobe', 'ffmpeg', 'ffmpeg', 'ffprobe'])
 
     def test_default_output_and_direct_helpers_use_note_output_root(self):
         output = self.root / 'owned_notes'
