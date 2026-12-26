@@ -1,6 +1,8 @@
 # Studio 源码同步与发行流程
 
-2026-12-22：[`v1.0.1` 已作为正式稳定维护版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.1)（Obsidian 同步防误覆写与 OS 内核写锁、离线图文导出加固、笔记生成 HTTP 503 退避重试与 240s 默认超时、保存异常恢复与队列确认弹窗修复、本地原片重关联及转写前置校验），详见 [1.0.1 发布说明](docs/releases/1.0.1.md)。
+2026-12-26：[`v1.0.2` 已作为可靠性与性能维护版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.2)，发行源码提交为 `364960a`，附件已匿名下载核对大小与 SHA-256，详见 [1.0.2 发布说明](docs/releases/1.0.2.md)。
+
+历史记录（2026-12-22）：[`v1.0.1` 已作为正式稳定维护版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.1)（Obsidian 同步防误覆写与 OS 内核写锁、离线图文导出加固、笔记生成 HTTP 503 退避重试与 240s 默认超时、保存异常恢复与队列确认弹窗修复、本地原片重关联及转写前置校验），详见 [1.0.1 发布说明](docs/releases/1.0.1.md)。
 
 历史记录（2026-12-13）：[`v0.7.0` 已作为正式版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.7.0)（中断任务恢复、Groq 免费版限流排队、Whisper VAD/语言/提示词选项、细粒度进度、笔记自动命名与改名、今日复习提醒、Obsidian/Anki 同步、混合检索、合集课程总览、运行状态页一键安装 FFmpeg、自动构建工作流及产物抽检/匿名下载核验），详见 [0.7.0 发布说明](docs/releases/0.7.0.md) 与 [0.7.0 验收记录](docs/releases/0.7.0-validation.md)。
 

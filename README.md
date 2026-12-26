@@ -7,8 +7,8 @@
 <p><em>把视频教程与课程合集，变成可精读、可回看、可自测、可追问的本地学习工作台</em></p>
 
 <p>
-  <a href="https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.1"><img src="https://img.shields.io/github/v/release/wuchan1232/bilinote-studio?label=release&color=2563eb" alt="Release" /></a>
-  <a href="https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.1"><img src="https://img.shields.io/badge/platform-Windows%20x64-0ea5e9" alt="Platform" /></a>
+  <a href="https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.2"><img src="https://img.shields.io/github/v/release/wuchan1232/bilinote-studio?label=release&color=2563eb" alt="Release" /></a>
+  <a href="https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.2"><img src="https://img.shields.io/badge/platform-Windows%20x64-0ea5e9" alt="Platform" /></a>
   <a href="#从源码开发"><img src="https://img.shields.io/badge/frontend-Tauri%20%7C%20React-38bdf8" alt="Frontend" /></a>
   <a href="#从源码开发"><img src="https://img.shields.io/badge/backend-FastAPI-10b981" alt="Backend" /></a>
   <img src="https://img.shields.io/badge/LLM-OpenAI%20%7C%20Anthropic%20%7C%20Gemini%20%7C%20DeepSeek-ec4899" alt="LLM" />
@@ -22,7 +22,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.1"><img src="https://img.shields.io/badge/立即下载-v1.0.1%20Windows-2563eb?style=for-the-badge" alt="立即下载 v1.0.1" /></a>
+  <a href="https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.2"><img src="https://img.shields.io/badge/立即下载-v1.0.2%20Windows-2563eb?style=for-the-badge" alt="立即下载 v1.0.2" /></a>
   &nbsp;
   <a href="docs/studio/USER_GUIDE.md"><img src="https://img.shields.io/badge/使用指南-User%20Guide-334155?style=for-the-badge" alt="使用指南" /></a>
 </p>
@@ -41,7 +41,7 @@
 
 BiliNote Studio 是基于 [JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote)（`v2.4.5`）独立维护的桌面版学习工作台。相比单纯的“视频转摘要”，它专注解决看技术课与长视频时的四个痛点：**字太多看不进去、回看原片来回切窗口、看完就忘、多 P 课程难整理**。
 
-> **`v1.0.1` 稳定维护版**：强化 Obsidian 同步防误覆写与并发写锁、离线图文独立导出、笔记生成 `HTTP 503` 自动退避重试、任务队列保存异常自愈与确认弹窗修复、本地原片重关联及转写前置校验（详见 [v1.0.1 发布说明](docs/releases/1.0.1.md)）。
+> **`v1.0.2` 可靠性与性能维护版**：修复编辑内容丢失、失败重试重复付费与长笔记截断，整库备份补上上传文件、封面和助手会话，大笔记库更流畅；浏览器扩展请重新下载（详见 [v1.0.2 发布说明](docs/releases/1.0.2.md)）。
 
 ## 60 秒完整演示
 
@@ -110,7 +110,7 @@ https://github.com/user-attachments/assets/5f5a369b-4700-492c-8fc9-293330a5e9b1
 
 ### 安装 Windows 桌面版（推荐）
 
-1. 前往 [GitHub Releases (`v1.0.1`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.1) 下载 `BiliNote-Studio-1.0.1-windows-x64-setup.exe` 并安装。
+1. 前往 [GitHub Releases (`v1.0.2`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.2) 下载 `BiliNote-Studio-1.0.2-windows-x64-setup.exe` 并安装。
 2. 打开软件，在 **设置 → 模型与 API** 中填入你的大模型与转写服务配置。
 3. 如需处理视频链接或本地音视频，可在 **设置 → 运行状态** 中按需一键安装 FFmpeg（仅阅读笔记或导入 `.srt/.vtt` 字幕与 PDF 无需 FFmpeg）。
 4. 如需在 B 站 / YouTube 网页一键查重并提交笔记，可从同页下载浏览器扩展包，在 Chrome / Edge 加载即可自动免配直连。
@@ -118,10 +118,10 @@ https://github.com/user-attachments/assets/5f5a369b-4700-492c-8fc9-293330a5e9b1
 <details>
 <summary>安装包校验信息、数据目录与公开包说明</summary>
 
-- **安装包**：`BiliNote-Studio-1.0.1-windows-x64-setup.exe`（`81,104,443` 字节）
-- **安装包 SHA-256**：`82db51f4f0905413780ba7f97f721dbda63b6e83332f623547c48dfa6db03ac3`（Release 页附 `SHA256SUMS.txt`）
-- **浏览器扩展包**：`BiliNote-Studio-Browser-Extension-1.0.1.zip`（`16,920` 字节，SHA-256 `f0fe2b7db468219bebd279bdf13eb5d338ed491ba08b804d0407c023822bfe9b`）
-- **独立运行隔离**：应用标识 `com.bilinote.studio`，默认后端端口 `38484`（受会话随机令牌与 CORS 保护），用户数据目录 `%LOCALAPPDATA%\BiliNoteStudio`，与原版 BiliNote 完全隔离；Studio `0.2.0 → 1.0.1` 覆盖安装自动保留数据。
+- **安装包**：`BiliNote-Studio-1.0.2-windows-x64-setup.exe`（`83,876,641` 字节）
+- **安装包 SHA-256**：`b17188a0777a058c2803e0f4818c50a1fc96890c5e007396cc4d763d0c477d7b`（Release 页附 `SHA256SUMS.txt`）
+- **浏览器扩展包**：`BiliNote-Studio-Browser-Extension-1.0.2.zip`（`18,307` 字节，SHA-256 `89e9f5a8ef2cec1cef906d494eb4771cffddabfcc07a707aee8115ddb71308ac`）
+- **独立运行隔离**：应用标识 `com.bilinote.studio`，默认后端端口 `38484`（受会话随机令牌与 CORS 保护），用户数据目录 `%LOCALAPPDATA%\BiliNoteStudio`，与原版 BiliNote 完全隔离；Studio `0.2.0 → 1.0.2` 覆盖安装自动保留数据。
 - **公开包裁剪范围**：为保持体积轻量与合规，不内置 FFmpeg（支持应用内一键安装）、本地 Whisper 权重、PyMuPDF 或抖音链接下载；其余阅读、编辑、自测、听学、整理、浏览器扩展、MCP 与导出功能完整保留。详情见 [用户指南](docs/studio/USER_GUIDE.md)。
 
 </details>
@@ -157,7 +157,7 @@ pnpm dev:warm
 
 - [用户指南](docs/studio/USER_GUIDE.md) — 首次配置、功能详解与常见问题
 - [更新日志](CHANGELOG.md) — 全版本变更明细
-- [v1.0.1 发布说明](docs/releases/1.0.1.md) · [v1.0.0 发布说明](docs/releases/1.0.0.md) · [v0.10.0 发布说明](docs/releases/0.10.0.md)
+- [v1.0.2 发布说明](docs/releases/1.0.2.md) · [v1.0.1 发布说明](docs/releases/1.0.1.md) · [v1.0.0 发布说明](docs/releases/1.0.0.md) · [v0.10.0 发布说明](docs/releases/0.10.0.md)
 - [UI/UX 设计规范](docs/ui-design-guide.md) · [贡献指南](CONTRIBUTING.md) · [第三方开源许可](THIRD_PARTY_NOTICES.md)
 
 <details>
