@@ -408,6 +408,14 @@ class LibraryBackupPackagingTests(unittest.TestCase):
                     self.assertEqual(target.read_bytes(), before)
                     self.assertEqual(list(self.out.iterdir()), [target])
 
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_temporary_archive_is_private(self):
+        previous = os.umask(0o022)
+        self.addCleanup(os.umask, previous)
+        with patch.object(tempfile, "tempdir", str(self.out)):
+            result = system_maintenance.create_library_backup_zip()
+        self.assertEqual(result.stat().st_mode & 0o777, 0o600)
+
     def test_proxy_entry_uses_the_single_validated_read(self):
         import builtins
 

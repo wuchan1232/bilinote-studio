@@ -381,6 +381,8 @@ def create_library_backup_zip(*, include_secrets: bool = False, dest_path: Path 
         stage = Path(staging)
         zip_path = dest_path if dest_path is not None else stage.with_suffix(".zip")
         staged_zip = stage / "archive.tmp"
+        if dest_path is None:
+            staged_zip.touch(mode=0o600)  # 落在公共临时目录，不能让其他用户读取
         _write_library_backup_zip(staged_zip, include_secrets=include_secrets)
         os.replace(staged_zip, zip_path)
     return zip_path
