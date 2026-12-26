@@ -438,9 +438,13 @@ html[data-reduced-motion=true] .reader-display-menu { animation:none; }
 html[data-reduced-motion=true] :is(.reader-resume-dock, .reader-resume-tab, .reader-resume-tab-icon, .reader-float-pill, .reader-float-pill-action, .reader-back-to-top, .apple-pip-reopen-fab) { animation:none; transition:none; }
 @media (prefers-reduced-motion: reduce) { :is(.reader-resume-dock, .reader-resume-tab, .reader-resume-tab-icon, .reader-float-pill, .reader-float-pill-action, .reader-back-to-top, .apple-pip-reopen-fab) { animation:none; transition:none; } }
 /* Single-line frameless byline aligned with the note body column. */
-.video-source-row { display:flex; align-items:center; gap:8px; margin:0 0 12px; padding:2px 8px; font-size:12px; color:var(--muted-foreground); }
+.video-source-row { display:flex; align-items:center; gap:14px; min-height:44px; margin:0 0 18px; padding:2px 8px; font-size:12px; color:var(--muted-foreground); }
+.video-source-row > img { width:112px; height:auto; aspect-ratio:16 / 9; flex-shrink:0; border-radius:9px; object-fit:cover; background:var(--surface-hover); }
+.video-source-text { display:grid; gap:4px; min-width:0; line-height:1.45; }
+.video-source-text > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.video-source-text > strong { font-size:14px; font-weight:600; color:var(--foreground); }
 .reader-body:has(.reading-block) .video-source-row { padding-left:30px; }
-.reader-body:has(.structured-note-shell) .video-source-row { padding-inline:12px; }
+.reader-body:has(.structured-note-shell) .video-source-row { padding-inline:36px; }
 .video-source-link { display:inline-flex; flex-shrink:0; align-items:center; gap:4px; margin-left:auto; padding:3px 8px; border-radius:7px; color:var(--muted-foreground); transition:background-color 140ms var(--ease-apple), color 140ms var(--ease-apple); }
 @media (hover: hover) { .video-source-link:hover { background:var(--surface-hover); color:var(--foreground); } }
 /* github-markdown-css draws hr as a 0.25em filled bar; keep it a hairline. */

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Blocks, Captions, ChevronRight, Cpu, HardDrive, HardDriveDownload, Info, Activity, Search, Palette, Settings2, X } from 'lucide-react'
+import { ArrowLeft, Blocks, Captions, ChevronRight, Cpu, HardDrive, HardDriveDownload, Info, Activity, Search, Palette, Settings2, X } from 'lucide-react'
 import MenuBar, { type IMenuProps } from './components/menuBar'
 import { isTauriDesktop } from '@/hooks/useQuickCapture'
 import { hasLocalWhisper, isQuickEdition } from '@/utils/edition'
@@ -54,6 +54,7 @@ export default function Menu() {
   }
 
   return <div className="settings-menu">
+    <Link className="settings-return" to="/"><ArrowLeft size={15} strokeWidth={1.6} aria-hidden="true" />返回工作区</Link>
     <h1>设置</h1>
     <label className="settings-search">
       <Search size={15} strokeWidth={1.6} aria-hidden="true" />
@@ -136,6 +137,5 @@ export default function Menu() {
         groups.map(group => <section key={group.name}><h2>{group.name}</h2>{group.items.map(item => <MenuBar key={item.id} menuItem={item} />)}</section>)
       )}
     </div>
-    <Link className="settings-back" to="/">返回工作区</Link>
   </div>
 }

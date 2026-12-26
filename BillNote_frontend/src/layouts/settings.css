@@ -73,6 +73,7 @@
   padding: 16px 10px 12px;
   gap: 12px;
 }
+.settings-menu > .settings-return { align-self: flex-start; margin: 0 2px -4px; }
 .settings-menu h1 {
   font-size: calc(var(--ui-font-size) + 4px);
   font-weight: 600;
@@ -254,15 +255,6 @@
   background: color-mix(in srgb, #ffffff 12.5%, transparent);
   box-shadow: none;
 }
-.settings-back {
-  border-top: 1px solid var(--surface-hairline);
-  margin: 0 6px;
-  padding: 12px 6px 2px;
-  font-size: max(12px, calc(var(--ui-font-size) - 1px));
-  color: var(--settings-copy-muted);
-}
-.settings-back:hover { color: var(--foreground); }
-
 /* Right detail canvas */
 .settings-content {
   min-width: 0;
@@ -297,6 +289,7 @@
   padding: 12px 24px 0;
   background: transparent;
 }
+.settings-return,
 .settings-back-arrow {
   display: inline-flex;
   align-items: center;
@@ -311,7 +304,9 @@
   background: transparent;
   cursor: pointer;
 }
+.settings-return:hover,
 .settings-back-arrow:hover { background: var(--surface-hover); color: var(--foreground); }
+.settings-return:focus-visible,
 .settings-back-arrow:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .settings-detail--with-back .settings-page { padding-top: 8px; }
 
@@ -1038,8 +1033,7 @@ body:has(.settings-shell) .global-theme-toggle { display: none; }
   .settings-menu h1 { font-size: 17px; }
   .settings-menu-scroll { display: flex; gap: 8px; overflow: auto; }
   .settings-menu-scroll section { display: flex; margin: 0; flex-shrink: 0; }
-  .settings-menu-scroll h2,
-  .settings-back { display: none; }
+  .settings-menu-scroll h2 { display: none; }
   .settings-menu-item { white-space: nowrap; font-size: 13px; }
   .settings-page { padding: 20px 16px; }
 }

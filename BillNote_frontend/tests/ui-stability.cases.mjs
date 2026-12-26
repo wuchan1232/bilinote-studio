@@ -372,4 +372,34 @@ export const cases = [
       assert.equal(await opacity(), 1, '悬停时应显示')
     },
   },
+  {
+    id: 'source-bar',
+    title: '来源栏封面和文字垂直居中，并与正文左对齐',
+    async run(page, assert) {
+      await page.waitFor('.video-source-row img')
+      const centers = await page.evaluate(() => ['.video-source-row', '.video-source-row img', '.video-source-text'].map(selector => {
+        const r = document.querySelector(selector).getBoundingClientRect()
+        return { width: r.width, height: r.height, center: r.top + r.height / 2 }
+      }))
+      assert.ok(centers[1].width >= 88 && centers[0].height >= 60, JSON.stringify(centers))
+      assert.ok(spread(centers.map(item => item.center)) <= 1.5, JSON.stringify(centers))
+      const lefts = await page.evaluate(() => ['.video-source-row img', '[data-note-heading]'].map(selector => document.querySelector(selector).getBoundingClientRect().left))
+      assert.ok(spread(lefts) <= 2, `封面与正文左边缘 ${lefts}`)
+    },
+  },
+  ...[1440, 560].map(width => ({
+    id: `settings-return-${width}`,
+    title: `设置顶部的返回按钮（${width} 宽）`,
+    width,
+    async run(page, assert) {
+      await page.evaluate(() => document.querySelector('[aria-label="设置"]').click())
+      await page.waitFor('.settings-return')
+      await page.sleep(400)
+      const [button, title] = await page.evaluate(() => ['.settings-return', '.settings-menu h1'].map(selector => document.querySelector(selector).getBoundingClientRect().toJSON()))
+      assert.ok(button.top <= title.bottom && button.height >= 28, JSON.stringify([button, title]))
+      await page.click('.settings-return')
+      await page.sleep(500)
+      assert.equal(await page.evaluate(() => Boolean(document.querySelector('.settings-shell')?.getClientRects().length)), false)
+    },
+  })),
 ]
