@@ -32,6 +32,10 @@ def report_stage_progress(fraction, message=None, *, force=False):
     return report(fraction, message, force=force)
 
 
+class JsonRepairError(ValueError):
+    """修复结果不可采用；手上仍有完整原料的调用方可以改用原料。"""
+
+
 class UniversalGPT(GPT):
     max_request_bytes = 45 * 1024 * 1024  # Also available to lightweight __new__ fixtures.
 
@@ -800,7 +804,7 @@ class UniversalGPT(GPT):
         )
         messages = [{"role": "user", "content": prompt}]
         if self._request_size(messages) > self.max_request_bytes:
-            raise ValueError("完整 JSON 修复请求超过本地请求预算，未截断或发送，请缩小来源范围后重试")
+            raise JsonRepairError("完整 JSON 修复请求超过本地请求预算，未截断或发送，请缩小来源范围后重试")
         if getattr(self, '_http_attempt_count', 0) >= getattr(self, '_max_http_attempts', 64):
             return raw_text
         prev_intermediate = getattr(self, '_intermediate_step', False)
@@ -834,9 +838,12 @@ class UniversalGPT(GPT):
             )
             if doc is not None:
                 expected = self._repair_item_floor(cleaned, ("sections", "chapters"))
-                actual = len(doc.get("sections") or [])
+                # 与原文同口径计数：规范化会去掉只有标题的章节，那不是修复造成的丢失。
+                obj = sn.extract_json_object(repaired) or {}
+                items = obj.get("sections") or obj.get("chapters")
+                actual = sum(isinstance(item, dict) for item in items) if isinstance(items, list) else 0
                 if actual < expected:
-                    raise ValueError(f"JSON 修复后章节减少（至少 {expected} 节，仅返回 {actual} 节），未采用")
+                    raise JsonRepairError(f"JSON 修复后章节减少（至少 {expected} 节，仅返回 {actual} 节），未采用")
         if doc is not None:
             return doc
         # Deterministic structured fallback so valid prose is never discarded,
@@ -893,7 +900,7 @@ class UniversalGPT(GPT):
             items = obj.get("cards") if isinstance(obj, dict) else None
             actual = sum(isinstance(item, dict) for item in items) if isinstance(items, list) else 0
             if actual < expected:
-                raise ValueError(f"JSON 修复后知识卡片减少（至少 {expected} 张，仅返回 {actual} 张），未采用")
+                raise JsonRepairError(f"JSON 修复后知识卡片减少（至少 {expected} 张，仅返回 {actual} 张），未采用")
         if isinstance(obj, dict) and isinstance(obj.get("cards"), list) and obj["cards"]:
             return [c for c in obj["cards"] if isinstance(c, dict)]
         start_s = self._format_time(segments[0].start) if segments else "00:00"
@@ -980,7 +987,7 @@ class UniversalGPT(GPT):
                         resp = self._chat_completion_create(batch_msg(group))
                         text = self._validated_response(resp, '素材整理')
                         merged_cards.extend(self._parse_knowledge_cards(text, source.segment, source.title))
-                    except IncompleteOutputError:
+                    except (IncompleteOutputError, JsonRepairError):
                         for raw_card in group:
                             merged_cards.extend(json.loads(raw_card))
                     finally:

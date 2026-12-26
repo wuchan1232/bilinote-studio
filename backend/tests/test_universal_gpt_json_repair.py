@@ -1,12 +1,21 @@
 """Regression tests for lossless single-shot JSON repair. No client or network."""
+import importlib.util
 import json
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 try:
     from .test_universal_gpt_content_format import UniversalGPT
 except ImportError:
     from test_universal_gpt_content_format import UniversalGPT
+
+
+# The shared fixture replaces app.models with a stub, so load the real normaliser by path.
+_spec = importlib.util.spec_from_file_location(
+    "real_structured_note", Path(__file__).resolve().parents[1] / "app/models/structured_note.py")
+structured_note = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(structured_note)
 
 
 def extract(text, **_kwargs):
@@ -99,6 +108,38 @@ class JsonRepairTests(unittest.TestCase):
             body = {key: [{"title": "one"}]}
             self.assertEqual(self.parse(key, json.dumps(body)), body[key])
         self.assertEqual(self.calls, [])
+
+    def test_heading_only_section_survives_a_faithful_repair(self):
+        # The real normaliser drops sections without content; that is not a loss caused by the repair.
+        self.gpt._structured_module = lambda: structured_note
+        sections = [{"title": "正文", "blocks": [{"type": "paragraph", "text": "内容"}]}, {"title": "过渡", "blocks": []}]
+        self.reply = json.dumps({"sections": sections}, ensure_ascii=False)
+        self.assertEqual([s["title"] for s in self.parse("sections", self.reply[:-1])], ["正文"])
+        self.reply = json.dumps({"sections": sections[:1]}, ensure_ascii=False)
+        with self.assertRaisesRegex(ValueError, "减少"):
+            self.parse("sections", json.dumps({"sections": sections}, ensure_ascii=False)[:-1])
+
+    def test_unusable_card_merge_keeps_the_original_cards(self):
+        cards = [{"topic": f"t{i}", "claims": ["x" * 60]} for i in range(3)]
+        self.gpt._structured_module = lambda: structured_note
+        self.gpt.max_merge_text_chars = 250
+        self.gpt._validated_response = lambda resp, _phase: resp
+        doc = json.dumps({"sections": [{"title": "ok", "blocks": [{"type": "paragraph", "text": "ok"}]}]})
+        sent = []
+
+        def create(messages):
+            sent.append(messages[0]["content"])
+            node = self.gpt._generation_context["node"]
+            if node.startswith("cards-group"):
+                return '{"cards":[{"topic":"a","claims":["1"]},{"topic":"b"'
+            return '{"cards":[]}' if node == "json_repair" else doc
+
+        self.gpt._chat_completion_create = create
+        source = SimpleNamespace(title="fixture", segment=[], _format=[], tags="", extras="", output_language="zh-CN")
+        self.gpt._consolidate_knowledge_cards([json.dumps({"cards": cards})], [], source, None, None)
+        self.assertGreater(len(sent), 2)
+        for card in cards:
+            self.assertIn(json.dumps(card, ensure_ascii=False), sent[-1])
 
 
 if __name__ == "__main__":
