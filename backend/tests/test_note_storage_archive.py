@@ -372,7 +372,7 @@ class NoteStorageArchiveTest(unittest.TestCase):
         rows, scans, parses = self.count_work(storage.list_tasks)
         self.assertEqual(({x["id"] for x in rows}, scans, parses), ({"a__b", "b"}, 1, 2))
         self.assertEqual(
-            {k: v.resolve() for k, v in storage.library_folders()},
+            {k: v.resolve() for k, v, _ in storage.library_manifests()},
             {"a__b": (self.root / "Title__a__b").resolve(), "b": (self.root / "Other__b").resolve()},
         )
         self.assertEqual({x["task_id"] for x in learning_state.query_review_bank(status="all")["wrong_quizzes"]},
@@ -381,7 +381,7 @@ class NoteStorageArchiveTest(unittest.TestCase):
             self.assertEqual([x["task_id"] for x in related_notes.find_related_notes("a__b")], ["b"])
         (self.root / "_tombstones").mkdir()
         (self.root / "_tombstones" / "b.json").write_text("{}", encoding="utf-8")
-        self.assertEqual([tid for tid, _ in storage.library_folders()], ["a__b"])
+        self.assertEqual([tid for tid, _, _ in storage.library_manifests()], ["a__b"])
         self.assertEqual([x["id"] for x in storage.list_tasks()], ["a__b"])
 
     def test_temporary_sharing_violation_does_not_hide_a_note(self):
@@ -420,6 +420,28 @@ class NoteStorageArchiveTest(unittest.TestCase):
              patch.object(Path, "iterdir", iterdir):
             result = action()
         return result, len(scans), len(parses)
+
+    def test_library_is_read_one_note_at_a_time(self):
+        for task_id in ("one", "two", "three"):
+            storage.save_task(self.task(task_id))
+        notes = storage.library_manifests()
+        _, scans, parses = self.count_work(lambda: next(notes))
+        self.assertEqual((scans, parses), (1, 1))
+        self.assertEqual(len(list(notes)), 2)
+
+    def test_locating_a_note_does_not_read_its_manifest(self):
+        def poll(task_id):
+            return self.count_work(lambda: [storage.check_cancellation(task_id, "request") for _ in range(3)])[2]
+
+        storage.save_task(dict(self.task("plain"), audioMeta={"title": "Plain title"}))
+        storage.request_cancellation("plain", "other")
+        self.assertEqual(poll("plain"), 0)
+        # "x__a__b" can be split in two ways: its record says whose folder it is, and once is enough.
+        storage.save_task(dict(self.task("b"), audioMeta={"title": "x__a"}))
+        storage._FOLDER_OWNERS.clear()
+        self.assertEqual(poll("b"), 1)
+        self.assertTrue(storage._note_dir("b").name.endswith("x__a__b"))
+        self.assertIsNone(storage._note_dir("a__b"))
 
     def test_each_operation_scans_the_library_once(self):
         for task_id in ("one", "two", "three"):

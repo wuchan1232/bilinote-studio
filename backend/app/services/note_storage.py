@@ -30,6 +30,7 @@ LOCK = threading.RLock()
 _STRUCTURED_MODULE = None
 NOTE_READ_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError)
 _SKIP_LOGGED = {}
+_FOLDER_OWNERS = {}
 _LOOKUP = object()  # folder 参数的默认值：调用方没有现成目录，需要自己扫描（None 表示已确认没有目录）
 
 
@@ -216,9 +217,21 @@ def _folder_record(folder, hint=None):
     return task_id, folder, manifest
 
 
-def _folders_by_id(*, skip_finished=False):
+def _records_by_id(*, skip_finished=False):
+    """逐组给出 (task_id, [(folder, manifest), ...])，不把全库清单同时留在内存里。
+
+    同一篇笔记的目录名末段必然相同，因此只需在末段相同的目录之间判断归属与重复。
+    """
+    groups = {}
+    for folder in sorted(_scan_root(), key=lambda path: path.name):
+        groups.setdefault(folder.name.rsplit("__", 1)[-1], []).append(folder)
+    for folders in groups.values():
+        yield from _group_records(folders, skip_finished).items()
+
+
+def _group_records(folders, skip_finished):
     found = {}
-    for folder in _scan_root():
+    for folder in folders:
         try:
             # Startup need not parse a complete note just to read its status.
             if skip_finished and not (folder / "_meta").is_symlink() and not (folder / "_meta" / "status.json").is_symlink():
@@ -251,9 +264,23 @@ def _locate(task_id):
 
 
 def _note_dir(task_id, create=False, title=""):
-    folder, _ = _locate(task_id)
-    if folder:
-        return folder
+    valid_id(task_id)
+    ROOT.mkdir(parents=True, exist_ok=True)
+    folders = _scan_root("__" + task_id)
+    if folders:
+        # 取消检查等高频调用只需要位置，而 Windows 上读取正在被替换的清单会与写入互相阻塞：
+        # 目录名只有一种拆法时不读清单，有歧义时（标题含 "__" 或以 "?" 等字符结尾）只核对一次。
+        only = folders[0] if len(folders) == 1 else None
+        if only and (only.name.find("__") == only.name.rfind("__")
+                     or _FOLDER_OWNERS.get(only) == (task_id, only.stat().st_ino)):
+            return _owned(only)
+        folder, record = _locate(task_id)
+        if only and record:
+            if len(_FOLDER_OWNERS) > 4096:
+                _FOLDER_OWNERS.clear()
+            _FOLDER_OWNERS[only] = (task_id, only.stat().st_ino)
+        if folder:
+            return folder
     if create:
         path = ROOT / f"{_safe_title(title)}__{task_id}"
         path.mkdir(parents=True, exist_ok=False)
@@ -452,7 +479,7 @@ def library_manifests():
     """Yield each live note with the manifest already parsed to verify its identity."""
     if not ROOT.is_dir():
         return
-    for task_id, records in sorted(_folders_by_id().items(), key=lambda item: item[1][0][0].name):
+    for task_id, records in _records_by_id():
         if (ROOT / "_tombstones" / f"{task_id}.json").exists():
             continue
         if len(records) > 1:
@@ -461,11 +488,6 @@ def library_manifests():
         folder, record = records[0]
         if record:
             yield task_id, folder, record
-
-
-def library_folders():
-    for task_id, folder, _ in library_manifests():
-        yield task_id, folder
 
 
 def list_tasks():
@@ -1494,7 +1516,7 @@ def recover_interrupted_runs():
     recovered = []
     with LOCK:
         ROOT.mkdir(parents=True, exist_ok=True)
-        found = _folders_by_id(skip_finished=True)
+        found = dict(_records_by_id(skip_finished=True))
         pending = ROOT / "_pending_deletions"
         if pending.exists():
             for path in pending.glob("*.json"):
