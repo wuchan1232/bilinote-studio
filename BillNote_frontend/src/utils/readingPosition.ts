@@ -47,7 +47,7 @@ export function readingPositionTop(viewport: HTMLElement, article: HTMLElement, 
 
 /** Only deliberate navigation writes progress; opening/resetting a reader never erases it. */
 export function trackReadingPosition(viewport: HTMLElement, article: HTMLElement, options: {
-  saved: ReadingPosition | null; autoRestore: boolean
+  saved: ReadingPosition | null; autoRestore: boolean; keepScroll?: boolean
   onProgress: (progress: number) => void; onSave: (position: ReadingPosition) => void
 }) {
   let restoring = options.autoRestore ? options.saved : null
@@ -109,7 +109,7 @@ export function trackReadingPosition(viewport: HTMLElement, article: HTMLElement
   const jump = () => { intent() }
   const observer = new ResizeObserver(geometryChanged)
   observer.observe(article); observer.observe(viewport)
-  if (!restoring) viewport.scrollTop = 0
+  if (!restoring && !options.keepScroll) viewport.scrollTop = 0
   restore()
   viewport.addEventListener('scroll', scrolled, { passive: true })
   viewport.addEventListener(READER_PAN_START, panStart)

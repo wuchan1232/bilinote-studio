@@ -188,18 +188,28 @@ export default function ReaderPane({ taskId, versionId, content, title, children
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ fontSize, wide })) } catch { setStorageError(true) }
   }, [fontSize, wide])
 
+  const trackedKey = useRef('')
   useLayoutEffect(() => {
     const element = viewport.current
     const body = article.current
     if (!element || !body) return
-    const saved = parseReadingPosition(readJSON(readingKey))
-    const autoRestore = useInterfaceStore.getState().restoreReadingPosition
+    // 阅读页没有重建而键变了，说明刚保存过正文：停在原处，并把阅读位置带到新版本。
+    const previousKey = trackedKey.current
+    const continued = Boolean(previousKey) && previousKey !== readingKey
+    trackedKey.current = readingKey
+    const saved = parseReadingPosition(readJSON(continued ? previousKey : readingKey))
+    if (continued) {
+      if (saved) try { localStorage.setItem(readingKey, JSON.stringify(saved)) } catch { setStorageError(true) }
+    }
+    const autoRestore = !continued && useInterfaceStore.getState().restoreReadingPosition
     savedPosition.current = saved
-    setSavedProgress(autoRestore ? 0 : saved?.progress || 0)
-    setResumeDocked(false)
-    setResumePaused(false)
+    if (!continued) {
+      setSavedProgress(autoRestore ? 0 : saved?.progress || 0)
+      setResumeDocked(false)
+      setResumePaused(false)
+    }
     const tracker = trackReadingPosition(element, body, {
-      saved, autoRestore,
+      saved, autoRestore, keepScroll: continued,
       onProgress: next => {
         setProgress(next)
         setShowBackToTop((element.scrollHeight - element.clientHeight) > 80 && element.scrollTop > 140)
@@ -366,7 +376,7 @@ export default function ReaderPane({ taskId, versionId, content, title, children
       element.removeEventListener('pointerdown', markGesture)
       element.removeEventListener('keydown', markGesture)
     }
-  }, [readingKey, taskId])
+  }, [taskId])
 
   useLayoutEffect(() => {
     setOutlineAnimate(false)
