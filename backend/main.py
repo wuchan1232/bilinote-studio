@@ -119,8 +119,8 @@ CORS_ORIGIN_REGEX = resolve_cors_origin_regex()
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(StudioAuthMiddleware)
-app.add_middleware(StudioCORSMiddleware, allow_origin_regex=CORS_ORIGIN_REGEX)
 register_exception_handlers(app)
+app.add_middleware(StudioCORSMiddleware, allow_origin_regex=CORS_ORIGIN_REGEX)
 app.mount(
     runtime.static_url_path,
     StaticFiles(directory=str(runtime.static_dir), check_dir=False),

@@ -347,7 +347,15 @@ def import_notes(data: ImportNotes):
             note_storage.valid_id(task["id"])
             if (note_storage.ROOT / "_tombstones" / f"{task['id']}.json").exists():
                 continue
-            if task.get("status") not in ("SUCCESS", "FAILED") and not note_storage.get_task(task["id"]):
+            try:
+                stored = note_storage.stored_for_import(task["id"])
+            except note_storage.UnreadableNoteError as exc:
+                note_storage.log_skipped(task["id"], exc)
+                continue
+            if stored:
+                imported.append(stored)
+                continue
+            if task.get("status") not in ("SUCCESS", "FAILED"):
                 with _active_lock:
                     if task["id"] not in _active_tasks:
                         task = dict(task, status="FAILED")
@@ -851,13 +859,12 @@ def get_task_status(task_id: str):
         note_storage.valid_id(task_id)
     except ValueError:
         return R.error("任务 ID 不合法", code=400)
-    status_path = note_storage.status_path(task_id)
-    result_path = note_storage.result_path(task_id)
-    stored = note_storage.get_task(task_id)
+    status_path, status_content, result_path, stored = note_storage.poll_task(task_id)
+    has_status = status_content is not None
+    status_content = status_content or {}
     admission_path = status_path.with_suffix(".admission.json")
     admission = json.loads(admission_path.read_text(encoding="utf-8")) if admission_path.exists() else {}
     request_id = admission.get("request_id") if admission else (stored or {}).get("formData", {}).get("request_id")
-    status_content = {}
 
     def status_response(payload):
         return R.success({"last_active_status": status_content.get("last_active_status") or (stored or {}).get("last_active_status"),
@@ -869,15 +876,11 @@ def get_task_status(task_id: str):
                           **payload, "request_id": request_id})
 
     # 优先读状态文件
-    if os.path.exists(status_path):
-        with open(status_path, "r", encoding="utf-8") as f:
-            status_content = json.load(f)
-
+    if has_status:
         status = status_content.get("status") or "UNKNOWN"
         message = status_content.get("message", "")
 
         if status == TaskStatus.SUCCESS.value:
-            stored = note_storage.get_task(task_id)
             if stored:
                 return status_response({"status": status, "result": _poll_result(stored),
                                   "message": message, "task_id": task_id})
@@ -910,7 +913,6 @@ def get_task_status(task_id: str):
         })
 
     # 没有状态文件，但有结果
-    stored = note_storage.get_task(task_id)
     if stored and stored.get("status") == "SUCCESS":
         return status_response({"status": TaskStatus.SUCCESS.value,
                           "result": _poll_result(stored), "task_id": task_id})

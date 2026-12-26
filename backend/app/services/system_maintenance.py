@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import zipfile
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,7 @@ SECRET_CONFIG_NAMES = frozenset({
     "secrets.json",
     "secret_store.json",
     "credentials.json",
+    "downloader.json",  # 各平台登录 Cookie
 })
 
 DEFAULT_PLAYBACK_CACHE_POLICY: dict[str, Any] = {
@@ -284,23 +286,21 @@ def clear_temp_media_cache() -> dict[str, Any]:
 
 
 def _snapshot_sqlite(src_db: Path, dst_db: Path, *, strip_secrets: bool) -> None:
-    src_conn = sqlite3.connect(str(src_db), timeout=10.0)
     try:
-        dst_conn = sqlite3.connect(str(dst_db), timeout=10.0)
-        try:
+        with closing(sqlite3.connect(str(src_db), timeout=10.0)) as src_conn, closing(
+            sqlite3.connect(str(dst_db), timeout=10.0)
+        ) as dst_conn:
             src_conn.backup(dst_conn)
             if strip_secrets:
-                try:
-                    cols = [row[1] for row in dst_conn.execute("PRAGMA table_info(providers)").fetchall()]
-                    if "api_key" in cols:
-                        dst_conn.execute("UPDATE providers SET api_key = ''")
-                        dst_conn.commit()
-                except sqlite3.Error:
-                    pass
-        finally:
-            dst_conn.close()
-    finally:
-        src_conn.close()
+                cols = [row[1] for row in dst_conn.execute("PRAGMA table_info(providers)")]
+                if "api_key" in cols:
+                    dst_conn.execute("UPDATE providers SET api_key = ''")
+                    dst_conn.commit()
+                    dst_conn.execute("VACUUM")
+    except BaseException:
+        if strip_secrets:
+            dst_db.unlink(missing_ok=True)
+        raise
 
 
 def _ensure_no_active_jobs_for_restore() -> None:
@@ -331,6 +331,26 @@ def _is_secret_config(rel_name: str) -> bool:
     return "cookie" in lower or "secret" in lower or "credential" in lower
 
 
+def _exportable_proxy_bytes(path: Path) -> bytes | None:
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError("重复的配置字段")
+        return fields
+
+    try:
+        snapshot = path.read_bytes()
+        config = json.loads(snapshot.decode("utf-8"), object_pairs_hook=unique_fields)
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(config, dict):
+        return None
+    url = config.get("url")
+    if url is not None and (not isinstance(url, str) or "@" in url):
+        return None
+    return snapshot
+
+
 def _add_dir_to_zip(zf: zipfile.ZipFile, src_dir: Path, arc_prefix: str, *, skip_secret_config: bool = False) -> int:
     if not src_dir.exists():
         return 0
@@ -341,20 +361,34 @@ def _add_dir_to_zip(zf: zipfile.ZipFile, src_dir: Path, arc_prefix: str, *, skip
         rel = item.relative_to(src_dir).as_posix()
         if skip_secret_config and _is_secret_config(item.name):
             continue
-        zf.write(item, f"{arc_prefix}/{rel}")
+        arc_name = f"{arc_prefix}/{rel}"
+        if skip_secret_config and item.name.lower() == "proxy.json":
+            snapshot = _exportable_proxy_bytes(item)
+            if snapshot is None:
+                continue
+            zf.writestr(arc_name, snapshot)
+        else:
+            zf.write(item, arc_name)
         added += 1
     return added
 
 
 def create_library_backup_zip(*, include_secrets: bool = False, dest_path: Path | None = None) -> Path:
     """导出一致性整库 .zip 备份，默认排除明文 API Key 与 Cookie 凭据。"""
-    if dest_path is None:
-        fd, raw_path = tempfile.mkstemp(prefix="bilinote-backup-", suffix=".zip")
-        os.close(fd)
-        zip_path = Path(raw_path)
-    else:
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
-        zip_path = dest_path
+    parent = dest_path.parent if dest_path is not None else Path(tempfile.gettempdir())
+    parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="bilinote-backup-", dir=parent) as staging:
+        stage = Path(staging)
+        zip_path = dest_path if dest_path is not None else stage.with_suffix(".zip")
+        staged_zip = stage / "archive.tmp"
+        if dest_path is None:
+            staged_zip.touch(mode=0o600)  # 落在公共临时目录，不能让其他用户读取
+        _write_library_backup_zip(staged_zip, include_secrets=include_secrets)
+        os.replace(staged_zip, zip_path)
+    return zip_path
+
+
+def _write_library_backup_zip(zip_path: Path, *, include_secrets: bool) -> None:
 
     counts: dict[str, int] = {}
     with tempfile.TemporaryDirectory(prefix="bilinote-db-snap-") as snap_dir:
@@ -387,7 +421,6 @@ def create_library_backup_zip(*, include_secrets: bool = False, dest_path: Path 
                 "counts": counts,
             }
             zf.writestr("backup_manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
-    return zip_path
 
 
 def _validate_zip_member(info: zipfile.ZipInfo) -> str:

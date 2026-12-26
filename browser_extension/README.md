@@ -7,4 +7,4 @@
 3. 保持桌面端运行，点击扩展图标即可**免配自动直连**（顶部亮绿灯「已直连」），无需手动输入端口、扩展 ID 或令牌。
 4. 在 B 站或 YouTube 视频页打开弹窗，可查看是否已收录并一键加入桌面端蒸馏队列；若需连接自定义端口，也可展开「连接」改用手动配对码。
 
-离线测试（Node.js 22.7 以上）：在项目根目录运行 `node --test browser_extension/test/extractors.test.mjs`。
+离线测试（Node.js 22.7 以上）：在项目根目录运行 `node --test browser_extension/test/extractors.test.mjs browser_extension/test/background.test.mjs`。

@@ -10,6 +10,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 def _run_isolated(script: str) -> None:
     env = os.environ.copy()
+    env["BILINOTE_LOCAL_WHISPER"] = "1"  # conftest mimics the installer, which has no local Whisper
     env["PYTHONPATH"] = os.pathsep.join(
         filter(None, [str(ROOT), env.get("PYTHONPATH")])
     )
@@ -55,6 +56,7 @@ def test_note_generator_forwards_configured_whisper_model_size():
 def test_whisper_cache_is_rebuilt_when_model_size_changes():
     _run_isolated(
         """
+        import sys, types
         from app.transcriber import transcriber_provider as provider
 
         class FakeWhisperTranscriber:
@@ -66,7 +68,8 @@ def test_whisper_cache_is_rebuilt_when_model_size_changes():
         provider._transcriber_configs = {
             key: None for key in provider._transcribers
         }
-        provider.WhisperTranscriber = FakeWhisperTranscriber
+        sys.modules["app.transcriber.whisper"] = types.SimpleNamespace(
+            WhisperTranscriber=FakeWhisperTranscriber)
 
         base = provider.get_whisper_transcriber("base", device="cpu")
         turbo = provider.get_whisper_transcriber("large-v3-turbo", device="cpu")
@@ -87,6 +90,7 @@ def test_explicit_model_size_wins_over_environment_default():
         """
         import os
 
+        import sys, types
         from app.transcriber import transcriber_provider as provider
 
         class FakeWhisperTranscriber:
@@ -99,7 +103,8 @@ def test_explicit_model_size_wins_over_environment_default():
         provider._transcriber_configs = {
             key: None for key in provider._transcribers
         }
-        provider.WhisperTranscriber = FakeWhisperTranscriber
+        sys.modules["app.transcriber.whisper"] = types.SimpleNamespace(
+            WhisperTranscriber=FakeWhisperTranscriber)
 
         transcriber = provider.get_transcriber(
             transcriber_type="fast-whisper",

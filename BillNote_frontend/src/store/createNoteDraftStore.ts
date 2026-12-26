@@ -1,9 +1,21 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware'
 import type { FormInput } from '@/pages/HomePage/components/NoteForm'
 import type { GenerateNotePayload } from '@/services/note'
 import type { GenerationOptions } from '@/services/generationRuns'
 import { CHUNK_PRESETS } from '@/utils/generationOptions'
+
+const safeLocalStorage: StateStorage = {
+  getItem(name) {
+    try { return window.localStorage.getItem(name) } catch { return null }
+  },
+  setItem(name, value) {
+    try { window.localStorage.setItem(name, value) } catch { /* keep the draft in memory */ }
+  },
+  removeItem(name) {
+    try { window.localStorage.removeItem(name) } catch { /* storage may be disabled */ }
+  },
+}
 
 interface LinkSourceDraft {
   video_url: string
@@ -59,6 +71,7 @@ export const useCreateNoteDraftStore = create<CreateNoteDraft & {
   }),
 }), {
   name: 'bilinote-create-draft-v1',
+  storage: createJSONStorage(() => safeLocalStorage),
   // Never restore an in-flight spinner after restarting. Keep an uncertain submission
   // so the user checks its request ID before generating the same video again.
   partialize: state => ({ values: state.values, providerId: state.providerId, generationOptions: state.generationOptions,

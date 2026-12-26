@@ -67,7 +67,8 @@ def error_details(exc, protocol='openai-chat', api_key=None):
         request_id = headers.get('x-request-id') or headers.get('request-id')
     name = type(exc).__name__.lower()
     timeout = 'timeout' in name
-    kind = 'upstream_http' if status else 'timeout' if timeout else 'connection' if ('connection' in name or 'connect' in name) else 'validation' if isinstance(exc, ValueError) else 'upstream' if upstream else 'internal'
+    connection = 'connect' in name or name in ('readerror', 'writeerror', 'closeerror', 'remoteprotocolerror', 'proxyerror')
+    kind = 'upstream_http' if status else 'timeout' if timeout else 'connection' if connection else 'validation' if isinstance(exc, ValueError) else 'upstream' if upstream else 'internal'
     detail = _safe(upstream.get('message'), api_key)
     if not detail:
         detail = (_safe(str(exc), api_key) if isinstance(exc, ValueError) else

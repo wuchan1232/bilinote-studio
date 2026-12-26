@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import sys
 import zlib
@@ -298,23 +299,39 @@ def test_parse_markdown_and_txt_documents(tmp_path):
     assert "核心结论" in transcript2.full_text
 
 
-def test_parse_pdf_minimal_fallback_and_encrypted_rejection(tmp_path):
+@pytest.mark.parametrize("with_pypdf", [True, False])
+def test_parse_pdf_and_encrypted_rejection(tmp_path, monkeypatch, with_pypdf):
     from app.domains.ingestion.document_parser import parse_document_file
+
+    encrypted = tmp_path / "encrypted.pdf"
+    # A static, password-protected blank page; reading the fixture needs no PDF library.
+    encrypted.write_bytes(zlib.decompress(base64.b64decode(
+        b"eJytUk2P0zAQvftXzKVH1t+TWIp6YHcrIUBbdRcuaA92PC5FVbJKU2mXP8mBfwB/hGmAJaIciRzL"
+        b"fvPe83jGi/XV6oW+sGLx7fuXr0KDgj59Ek0j5Hro87GlARryhrQjW1dLsVwK6vKJY2bcu6cHArmO"
+        b"WzoIedkfuxG0kK93+QAfwDFxA/czqT2TXsYx7vut+OkBJ+/NTOD+eZaQGzr0x6FlBUeYLt9S3sWX"
+        b"/SMfqy7U9Gs8jfuT9UCc2N/efub9HgybghXyDXXb8SNoU7MQnAkuYGUCh1e7/chVkbdj7HIcspA3"
+        b"0KTSVjmgJVSqIh2Vqwt6F1W2npJWJjoqKRIZU7KhVGNUOrU51hjalohTfweNMioVm4hc8B6dzt76"
+        b"EEOLRbmWUjB1Ko48Oap8HZ1GpxTvsZTCdqqet+dxoCIUoFDPH6BnQyjwjGm+/BTp/mA+nGFa1+cY"
+        b"VmeYmWvHIe72NEx1vd19Jk5Fbvp+BDs1QL7qSg/61/qKG9ZYixoRnXXobeC1ttoa5B0a66yyTODZ"
+        b"MMoxtMziKk2Kyio0y/9hwQ/lumuHp4cR/O+XchjjME4FdZUTi8X1zUr8ACOtzME="
+    )))
+    if with_pypdf:
+        pytest.importorskip("pypdf")
+    else:
+        monkeypatch.setitem(sys.modules, "pypdf", None)  # exercise the built-in extractor
 
     pdf_path = tmp_path / "sample.pdf"
     pdf_path.write_bytes(_build_minimal_pdf("Hello BiliNote Studio PDF Pipeline 0.4.0"))
-
     transcript, meta = parse_document_file(pdf_path, original_name="ArchitectureGuide.pdf")
     assert meta["title"] == "ArchitectureGuide"
     assert meta["document_type"] == "pdf"
     assert meta["page_count"] == 1
+    assert meta["parser_engine"] == ("pypdf" if with_pypdf else "fallback-minimal")
     assert "Hello BiliNote Studio PDF Pipeline" in transcript.full_text
 
     # 加密 PDF 必须返回明确中文提示
-    enc_pdf = tmp_path / "encrypted.pdf"
-    enc_pdf.write_bytes(b"%PDF-1.4\n1 0 obj << /Encrypt 2 0 R >> endobj\n%%EOF\n")
     with pytest.raises(ValueError, match="加密"):
-        parse_document_file(enc_pdf)
+        parse_document_file(encrypted)
 
 
 def test_local_downloader_handles_document_without_ffmpeg(tmp_path, monkeypatch):

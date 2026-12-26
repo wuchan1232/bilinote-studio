@@ -1,3 +1,4 @@
+import inspect
 import json
 import os
 import re
@@ -321,6 +322,15 @@ class VectorStoreManager:
             })
         return chunks
 
+    @staticmethod
+    def _embed_question(collection, query_text: str) -> dict:
+        """用集合自身的嵌入函数计算一次问题向量；chromadb 未公开此入口，缺失时退回逐次传文本。"""
+        embed = getattr(collection, "_embed", None)
+        if embed is None:
+            return {"query_texts": [query_text]}
+        options = {"is_query": True} if "is_query" in inspect.signature(embed).parameters else {}
+        return {"query_embeddings": embed(input=[query_text], **options)}
+
     def query(self, task_id: str, query_text: str, n_results: int = 6) -> list[dict]:
         """
         按固定配额从各来源检索：meta 1 条、markdown 2 条、transcript 3 条，
@@ -333,6 +343,15 @@ class VectorStoreManager:
             logger.warning(f"Collection 不存在: {col_name}")
             return []
 
+        # 模型下载失败时会留下空集合；每次嵌入都会重新尝试下载，所以先排除空集合，且只嵌入一次。
+        try:
+            if collection.count() == 0:
+                return []
+            question = self._embed_question(collection, query_text)
+        except Exception as exc:
+            logger.warning(f"问题向量化失败，跳过语义检索: {exc}")
+            return []
+
         all_chunks = []
 
         # 每种来源的配额
@@ -341,13 +360,14 @@ class VectorStoreManager:
         for source_type, quota in quotas.items():
             try:
                 results = collection.query(
-                    query_texts=[query_text],
+                    **question,
                     n_results=quota,
                     where={"source_type": source_type},
                 )
                 all_chunks.extend(self._parse_results(results))
             except Exception:
-                pass
+                if "query_texts" in question:
+                    break
 
         return all_chunks
 

@@ -167,13 +167,23 @@ def _requires_tools_intent(instruction):
     return bool(_REQUIRES_TOOLS_INTENT_RE.search(str(instruction or '')))
 
 
+# A cancel sets stream_state at once; the database check only backs that up.
+CANCEL_RECHECK_SECONDS = .5
+
+
 def _complete_stream(client, model, messages, *, event_sink=None, cancellation=None, stream_state=None, **options):
     """Consume real protocol deltas while retaining the full tool/native response."""
     iterator = complete(client, model, messages, stream=True,
                         cancellation=stream_state if stream_state is not None else cancellation, **options)
+    checked = None
     try:
         while True:
-            if callable(cancellation) and cancellation():
+            now = time.monotonic()
+            if stream_state is None or checked is None or now - checked >= CANCEL_RECHECK_SECONDS:
+                stopped, checked = callable(cancellation) and cancellation(), now
+            else:
+                stopped = stream_state.get('cancelled')
+            if stopped:
                 raise ValueError('此任务已停止，未继续请求模型')
             try:
                 event = next(iterator)

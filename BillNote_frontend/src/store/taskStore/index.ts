@@ -8,6 +8,7 @@ import { v4 as uuidv4 } from 'uuid'
 import toast from 'react-hot-toast'
 import { createTaskStorage } from '@/utils/taskStorage'
 import { mergeTaskSnapshot } from '@/utils/taskProgress'
+import { clearEditHistory } from '@/utils/noteEditHistory'
 
 
 export type TaskStatus = 'PENDING' | 'RUNNING' | 'SUCCESS' | 'FAILED' | string
@@ -402,6 +403,7 @@ export const useTaskStore = create<TaskStore>()(
       },
       removeTask: async id => {
         await deleteNote(id)
+        clearEditHistory(id)
         set(state => ({ tasks: state.tasks.filter(t => t.id !== id),
           currentTaskId: state.currentTaskId === id ? null : state.currentTaskId }))
         useChatStore.getState().clearChat(id)

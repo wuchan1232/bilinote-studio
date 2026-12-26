@@ -1,6 +1,8 @@
 """Milestone 4D 后端测试：存储统计、临时缓存清理、低码率回看策略、整库 .zip 脱敏备份与预备份恢复、检查更新。"""
 from __future__ import annotations
 
+import contextlib
+import inspect
 import io
 import json
 import os
@@ -109,6 +111,49 @@ class Milestone4DMaintenanceTests(unittest.TestCase):
 
         bad = self.client.put("/api/system/playback-cache", json={"retention_days": 999})
         self.assertEqual(bad.json()["code"], 400)
+
+    def test_stripped_keys_do_not_linger_in_the_backup_file(self):
+        from unittest.mock import patch
+        from app.services import system_maintenance
+
+        real_connect = sqlite3.connect
+
+        def connect(*args, **kwargs):
+            conn = real_connect(*args, **kwargs)
+            conn.execute("PRAGMA secure_delete=OFF")  # Windows 版 Python 的默认值；部分 Linux 版默认开启会掩盖问题
+            return conn
+
+        source = Path(self.tmp.name) / "providers.db"
+        with contextlib.closing(real_connect(source)) as conn, conn:
+            conn.execute("CREATE TABLE providers(id TEXT, api_key TEXT)")
+            conn.executemany("INSERT INTO providers VALUES(?, ?)", [(str(n), "sk-residue-" + "x" * 60) for n in range(6)])
+
+        out = Path(self.tmp.name) / "stripped.db"
+        with patch.object(system_maintenance.sqlite3, "connect", connect):
+            system_maintenance._snapshot_sqlite(source, out, strip_secrets=True)
+        self.assertNotIn(b"sk-residue", out.read_bytes())
+
+    def test_default_backup_leaves_out_login_cookies_and_proxy_password(self):
+        # 用应用自己的管理类写配置，避免文件名改动后测试仍检查旧名字
+        from app.services.cookie_manager import CookieConfigManager
+        from app.services.proxy_config_manager import ProxyConfigManager
+
+        cookies = CookieConfigManager(str(self.config_dir / "downloader.json"))
+        self.assertEqual(Path(inspect.signature(CookieConfigManager).parameters["filepath"].default).name, "downloader.json")
+        cookies.set("bilibili", "SESSDATA=login-cookie")
+        ProxyConfigManager(str(self.config_dir / "proxy.json")).update_config(True, "http://user:proxy-pass@127.0.0.1:7890")
+
+        def packed(include_secrets):
+            data = self.client.get(f"/api/system/backup?include_secrets={include_secrets}").content
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                return b"".join(zf.read(name) for name in zf.namelist() if name.startswith("config/"))
+
+        default = packed("false")
+        self.assertNotIn(b"login-cookie", default)
+        self.assertNotIn(b"proxy-pass", default)
+        full = packed("true")
+        self.assertIn(b"login-cookie", full)
+        self.assertIn(b"proxy-pass", full)
 
     def test_backup_excludes_secrets_by_default_and_restore_creates_pre_backup(self):
         # 1. 默认导出排除明文凭据（排除 cookies.json，且快照 DB 内 api_key 清空，原 DB 不受影响）
@@ -286,6 +331,139 @@ class Milestone4DMaintenanceTests(unittest.TestCase):
             conn.close()
         self.assertEqual(integrity, "ok")
         self.assertEqual(restored_provider_name, "DeepSeek")
+
+
+class LibraryBackupPackagingTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.out = root / "exports"
+        self.out.mkdir()
+        self.config = root / "config"
+        self.config.mkdir()
+        self.db = root / "source.db"
+        with contextlib.closing(sqlite3.connect(self.db)) as conn, conn:
+            conn.execute("CREATE TABLE providers(api_key TEXT)")
+            conn.execute("INSERT INTO providers VALUES (?)", ("sample-value",))
+        for name, path in {
+            "_db_file": self.db, "_config_dir": self.config,
+            "_data_dir": root / "data", "_note_results_dir": root / "notes",
+            "_screenshots_dir": root / "images",
+        }.items():
+            p = patch.object(system_maintenance, name, return_value=path)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_snapshot_failure_does_not_publish_an_archive(self):
+        real_connect = sqlite3.connect
+
+        for phase in ("PRAGMA", "UPDATE", "commit", "VACUUM"):
+            with self.subTest(phase=phase):
+                class Interrupted(sqlite3.Connection):
+                    def execute(self, sql, *args, **kwargs):
+                        if sql.split()[0] == phase:
+                            raise sqlite3.OperationalError(phase)
+                        return super().execute(sql, *args, **kwargs)
+
+                    def commit(self):
+                        if phase == "commit":
+                            raise sqlite3.OperationalError(phase)
+                        return super().commit()
+
+                def connect(database, *args, **kwargs):
+                    if Path(database) != self.db:
+                        kwargs["factory"] = Interrupted
+                    return real_connect(database, *args, **kwargs)
+
+                target = self.out / (phase + ".zip")
+                snapshot = self.out / (phase + ".db")
+                with patch.object(sqlite3, "connect", connect):
+                    with self.assertRaisesRegex(sqlite3.Error, phase):
+                        system_maintenance.create_library_backup_zip(dest_path=target)
+                    self.assertFalse(target.exists())
+                    with self.assertRaisesRegex(sqlite3.Error, phase):
+                        system_maintenance._snapshot_sqlite(self.db, snapshot, strip_secrets=True)
+                    self.assertFalse(snapshot.exists())
+                self.assertEqual(list(self.out.iterdir()), [])
+
+    def test_unfinished_archive_does_not_replace_previous_export(self):
+        target = self.out / "saved.zip"
+        with zipfile.ZipFile(target, "w") as zf:
+            zf.writestr("earlier.txt", b"previous")
+        before = target.read_bytes()
+        original = zipfile.ZipFile.writestr
+
+        def interrupt(zf, name, *args, **kwargs):
+            if name == "backup_manifest.json":
+                raise OSError("manifest")
+            return original(zf, name, *args, **kwargs)
+
+        with patch.object(zipfile.ZipFile, "writestr", interrupt), patch.object(tempfile, "tempdir", str(self.out)):
+            for destination in (target, None):
+                with self.subTest(destination=destination):
+                    target.write_bytes(before)
+                    with self.assertRaisesRegex(OSError, "manifest"):
+                        system_maintenance.create_library_backup_zip(dest_path=destination)
+                    self.assertEqual(target.read_bytes(), before)
+                    self.assertEqual(list(self.out.iterdir()), [target])
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_temporary_archive_is_private(self):
+        previous = os.umask(0o022)
+        self.addCleanup(os.umask, previous)
+        with patch.object(tempfile, "tempdir", str(self.out)):
+            result = system_maintenance.create_library_backup_zip()
+        self.assertEqual(result.stat().st_mode & 0o777, 0o600)
+
+    def test_proxy_entry_uses_the_single_validated_read(self):
+        import builtins
+
+        proxy = self.config / "proxy.json"
+        ordinary = b'{ "url": "http://localhost:7890" }\n'
+        changed = b'{"url":"http://user:dummy@localhost:7890"}'
+        proxy.write_bytes(ordinary)
+        loads = json.loads
+        reads = []
+
+        def track(original):
+            def open_file(file, mode="r", *args, **kwargs):
+                if isinstance(file, (str, os.PathLike)) and Path(file) == proxy and "r" in mode:
+                    reads.append(mode)
+                return original(file, mode, *args, **kwargs)
+            return open_file
+
+        def read_config(value, *args, **kwargs):
+            result = loads(value, *args, **kwargs)
+            if result == {"url": "http://localhost:7890"}:
+                proxy.write_bytes(changed)
+            return result
+
+        with patch.object(json, "loads", read_config), patch.object(io, "open", track(io.open)), \
+                patch.object(builtins, "open", track(builtins.open)):
+            result = system_maintenance.create_library_backup_zip(dest_path=self.out / "current.zip")
+        self.assertEqual(proxy.read_bytes(), changed)
+        with zipfile.ZipFile(result) as zf:
+            self.assertEqual(zf.read("config/proxy.json"), ordinary)
+        self.assertEqual(len(reads), 1)
+
+    def test_invalid_proxy_entry_is_omitted(self):
+        proxy = self.config / "proxy.json"
+        target = self.out / "filtered.zip"
+        for value in (b"{", b"null", b"[]", b'{"url":"a@b"}', b'{"url":"a@b","url":"b"}'):
+            with self.subTest(value=value):
+                proxy.write_bytes(value)
+                system_maintenance.create_library_backup_zip(dest_path=target)
+                with zipfile.ZipFile(target) as zf:
+                    self.assertNotIn("config/proxy.json", zf.namelist())
+                    self.assertIn("backup_manifest.json", zf.namelist())
+
+    def test_docker_context_excludes_local_runtime_directories(self):
+        root = Path(__file__).resolve().parents[2]
+        rules = set((root / ".dockerignore").read_text(encoding="utf-8").splitlines())
+        expected = {"config/", ".BiliNote-dev/", ".tmp/", "vector_db/",
+                    "BillNote_frontend/.preview-settings-build/", "BillNote_frontend/.edition-check/"}
+        self.assertFalse(expected - rules, expected - rules)
 
 
 if __name__ == "__main__":

@@ -17,6 +17,8 @@ import unittest
 import uuid
 from unittest.mock import Mock, patch
 
+from app.routers import note as note_router
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -43,17 +45,10 @@ class Response:
         return {'code': code, 'msg': msg, 'data': data}
 
 
-class Request:
-    def __init__(self, **changes):
-        self.__dict__.update(video_url='local.mp4', platform='local', quality='medium', link=True,
-                             screenshot=False, model_name='test', provider_id='test', format=['link'],
-                             task_id='test-task', request_id='attempt-1', style='tutorial', extras=None,
-                             video_understanding=False, video_interval=0, grid_size=[], frame_mode='dynamic',
-                             prefetched_transcript=None)
-        self.__dict__.update(changes)
-
-    def model_dump(self, mode=None, exclude=()):
-        return {k: v for k, v in vars(self).items() if k not in exclude}
+def Request(**changes):
+    return note_router.VideoRequest(**{**dict(
+        video_url='local.mp4', platform='local', quality='medium', link=True, model_name='test', provider_id='test',
+        format=['link'], task_id='test-task', request_id='attempt-1', style='tutorial'), **changes})
 
 
 class HTTPError(Exception):
@@ -77,7 +72,8 @@ class AdmissionTests(unittest.TestCase):
         with patch.dict(os.environ, {'NOTE_OUTPUT_DIR': str(self.root / 'notes')}):
             exec(compile((ROOT / 'app/services/note_storage.py').read_text(encoding='utf-8-sig'), 'storage', 'exec'), storage.__dict__)
         self.storage = storage
-        self.ns = {'Path': Path, 'json': json, 'hashlib': hashlib, 'uuid': uuid, 'os': os, 'math': math,
+        # Start from the router's own globals so a new import there cannot break this harness.
+        self.ns = {**vars(note_router), 'Path': Path, 'json': json, 'hashlib': hashlib, 'uuid': uuid, 'os': os, 'math': math,
                    'shutil': shutil, 'logger': Mock(spec=logging.Logger), 'note_storage': storage,
                    'note_diagnostics': Mock(),
                    'R': Response, 'HTTPException': HTTPError, 'NOTE_OUTPUT_DIR': storage.ROOT,

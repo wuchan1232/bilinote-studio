@@ -134,19 +134,8 @@ def find_related_notes(task_id: str, *, limit: int = 3) -> list[dict[str, Any]]:
     target_profile: dict[str, Any] | None = None
     candidates: list[dict[str, Any]] = []
 
-    for folder in sorted(root.iterdir(), key=lambda p: p.name):
-        if not folder.is_dir() or folder.is_symlink() or "__" not in folder.name:
-            continue
-        cid = folder.name.rsplit("__", 1)[-1]
-        if not note_storage.TASK_ID.fullmatch(cid):
-            continue
-        if (root / "_tombstones" / f"{cid}.json").exists():
-            continue
-        manifest_path = folder / "_meta" / "manifest.json"
-        if not manifest_path.is_file() or manifest_path.is_symlink():
-            continue
+    for cid, folder, manifest in note_storage.library_manifests():
         try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             if manifest.get("deletion_pending"):
                 continue
             task = manifest.get("task") or {}
@@ -156,7 +145,8 @@ def find_related_notes(task_id: str, *, limit: int = 3) -> list[dict[str, Any]]:
                 continue
             tags = list((library_entries.get(cid) or {}).get("tags") or [])
             profile = _extract_note_profile(folder, task, tags)
-        except (OSError, ValueError, TypeError):
+        except note_storage.NOTE_READ_ERRORS as exc:
+            note_storage.log_skipped(cid, exc)
             continue
 
         if cid == task_id:

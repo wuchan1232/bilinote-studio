@@ -13,6 +13,12 @@ from typing import Any
 from app.services import fsrs, note_storage
 
 SCHEMA_VERSION = 1
+
+
+class LearningStateError(RuntimeError):
+    """学习记录存在但读不出来：不能当作空记录，更不能据此写回。"""
+
+
 SRS_INTERVALS = (1, 3, 7, 21)
 DEFAULT_SRS_EASE = 2.0
 
@@ -117,16 +123,39 @@ def _state_path(task_id: str) -> Path:
     return path
 
 
-def _read_state_file(path: Path) -> dict[str, Any]:
+def _read_state_file(path: Path, *, for_write=False) -> dict[str, Any]:
     base = _default_state()
-    if not path.is_file() or path.is_symlink():
-        return base
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        if path.is_symlink():
+            raise ValueError("linked")
+        raw = json.loads(note_storage.read_text(path))
+        if not isinstance(raw, dict):
+            raise ValueError("schema")
+        if for_write:
+            types = {"quiz_attempts": dict, "pinned_annotations": dict, "pit_statuses": dict,
+                     "checklist_states": dict, "user_annotations": list, "flashcards": list,
+                     "updated_at": (str, type(None))}
+            if any(key in raw and not isinstance(raw[key], cls) for key, cls in types.items()):
+                raise ValueError("schema")
+            if any(not isinstance(value, dict) for key in ("quiz_attempts", "pinned_annotations", "pit_statuses")
+                   for value in raw.get(key, {}).values()):
+                raise ValueError("entry")
+            if any(type(value) is not bool for value in raw.get("checklist_states", {}).values()):
+                raise ValueError("checklist")
+            seen_annotations = set()
+            for item in raw.get("user_annotations", []):
+                if (not isinstance(item, dict)
+                        or any(not isinstance(item.get(k), str) or not item[k].strip() for k in ("id", "detail"))
+                        or any(k in item and not isinstance(item[k], str) for k in (
+                            "section_id", "section_title", "block_id", "anchor_text", "title", "created_at", "updated_at"))
+                        or item.get("source", "manual") not in ("manual", "assistant")
+                        or item["id"].strip()[:64] in seen_annotations):
+                    raise ValueError("annotation")
+                seen_annotations.add(item["id"].strip()[:64])
+    except FileNotFoundError:
         return base
-    if not isinstance(raw, dict):
-        return base
+    except (OSError, ValueError, RecursionError) as exc:
+        raise LearningStateError("学习记录读取失败，原文件已保留") from exc
     if isinstance(raw.get("quiz_attempts"), dict):
         base["quiz_attempts"] = dict(raw["quiz_attempts"])
     if isinstance(raw.get("pinned_annotations"), dict):
@@ -164,11 +193,17 @@ def _read_state_file(path: Path) -> dict[str, Any]:
     if isinstance(raw.get("flashcards"), list):
         for row in raw["flashcards"]:
             if not isinstance(row, dict):
+                if for_write:
+                    raise LearningStateError("学习记录读取失败，原文件已保留")
                 continue
             try:
                 card = _clean_card(row)
-            except (TypeError, ValueError, OverflowError):
+            except (TypeError, ValueError, OverflowError) as exc:
+                if for_write:
+                    raise LearningStateError("学习记录读取失败，原文件已保留") from exc
                 continue
+            if for_write and card["id"] in seen:
+                raise LearningStateError("学习记录读取失败，原文件已保留")
             if card["id"] not in seen:
                 seen.add(card["id"])
                 base["flashcards"].append(card)
@@ -187,7 +222,7 @@ def update_learning_state(task_id: str, payload: dict[str, Any]) -> dict[str, An
         raise ValueError("学习状态载荷必须是对象")
     with note_storage.LOCK:
         path = _state_path(task_id)
-        state = _read_state_file(path)
+        state = _read_state_file(path, for_write=True)
         now = _now_iso()
 
         # 1. Merge quiz attempts
@@ -344,7 +379,7 @@ def add_user_annotation(task_id: str, payload: dict[str, Any]) -> dict[str, Any]
 
     with note_storage.LOCK:
         path = _state_path(task_id)
-        state = _read_state_file(path)
+        state = _read_state_file(path, for_write=True)
         now = _now_iso()
         entry = {
             "id": f"ua_{uuid.uuid4().hex[:12]}",
@@ -374,7 +409,7 @@ def update_user_annotation(task_id: str, annotation_id: str, payload: dict[str, 
         raise ValueError("批注更新载荷必须是对象")
     with note_storage.LOCK:
         path = _state_path(task_id)
-        state = _read_state_file(path)
+        state = _read_state_file(path, for_write=True)
         items = state.get("user_annotations") or []
         target = next((item for item in items if item.get("id") == anno_id), None)
         if target is None:
@@ -410,7 +445,7 @@ def delete_user_annotation(task_id: str, annotation_id: str) -> dict[str, Any]:
         raise ValueError("annotation_id 不能为空")
     with note_storage.LOCK:
         path = _state_path(task_id)
-        state = _read_state_file(path)
+        state = _read_state_file(path, for_write=True)
         items = state.get("user_annotations") or []
         remaining = [item for item in items if item.get("id") != anno_id]
         if len(remaining) == len(items):
@@ -447,7 +482,7 @@ def _record_quiz_practice_locked(
     if not sec_id:
         raise ValueError("section_id 不能为空")
     path = _state_path(task_id)
-    state = _read_state_file(path)
+    state = _read_state_file(path, for_write=True)
     _, structured = _load_note_manifest_and_structured(task_id)
     quiz_meta: dict[str, Any] = {}
     if structured:
@@ -544,7 +579,7 @@ def _set_pit_mastered_locked(
         raise ValueError("请提供 mastered 或 remembered 状态")
     key = f"{sec_id}:{anno_id}"
     path = _state_path(task_id)
-    state = _read_state_file(path)
+    state = _read_state_file(path, for_write=True)
     prev = (state.get("pit_statuses") or {}).get(key) or {}
     now_dt = _now_dt()
     now = now_dt.isoformat()
@@ -623,19 +658,8 @@ def query_review_bank(
             },
         }
 
-    for folder in sorted(root.iterdir(), key=lambda p: p.name):
-        if not folder.is_dir() or folder.is_symlink() or "__" not in folder.name:
-            continue
-        task_id = folder.name.rsplit("__", 1)[-1]
-        if not note_storage.TASK_ID.fullmatch(task_id):
-            continue
-        if (root / "_tombstones" / f"{task_id}.json").exists():
-            continue
-        manifest_path = folder / "_meta" / "manifest.json"
-        if not manifest_path.is_file() or manifest_path.is_symlink():
-            continue
+    for task_id, folder, manifest in note_storage.library_manifests():
         try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             if manifest.get("deletion_pending"):
                 continue
             task = manifest.get("task") or {}
@@ -646,7 +670,8 @@ def query_review_bank(
             note_title = str((task.get("audioMeta") or {}).get("title") or task_id)[:300]
             version_id, structured = _load_latest_structured(folder, task)
             state = _read_state_file(folder / "_meta" / "learning_state.json")
-        except (OSError, ValueError, TypeError):
+        except (*note_storage.NOTE_READ_ERRORS, LearningStateError) as exc:
+            note_storage.log_skipped(task_id, exc)
             continue
 
         sections_by_id: dict[str, dict[str, Any]] = {}
@@ -838,25 +863,14 @@ def collect_topic_quizzes(
     candidates: list[dict[str, Any]] = []
     matched_note_ids: set[str] = set()
 
-    for folder in sorted(root.iterdir(), key=lambda p: p.name):
-        if not folder.is_dir() or folder.is_symlink() or "__" not in folder.name:
-            continue
-        task_id = folder.name.rsplit("__", 1)[-1]
-        if not note_storage.TASK_ID.fullmatch(task_id):
-            continue
+    for task_id, folder, manifest in note_storage.library_manifests():
         if allowed_ids is not None and task_id not in allowed_ids:
             continue
         if target_folder and target_folder != "all":
             assigned = assignments.get(task_id) or "default"
             if assigned != target_folder:
                 continue
-        if (root / "_tombstones" / f"{task_id}.json").exists():
-            continue
-        manifest_path = folder / "_meta" / "manifest.json"
-        if not manifest_path.is_file() or manifest_path.is_symlink():
-            continue
         try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             if manifest.get("deletion_pending"):
                 continue
             task = manifest.get("task") or {}
@@ -869,7 +883,8 @@ def collect_topic_quizzes(
             if not structured:
                 continue
             state = _read_state_file(folder / "_meta" / "learning_state.json")
-        except (OSError, ValueError, TypeError):
+        except (*note_storage.NOTE_READ_ERRORS, LearningStateError) as exc:
+            note_storage.log_skipped(task_id, exc)
             continue
 
         attempts = state.get("quiz_attempts") or {}
@@ -1016,7 +1031,7 @@ def create_flashcard(task_id: str, payload: dict) -> dict:
         raise ValueError("闪卡载荷必须是对象")
     with note_storage.LOCK:
         path = _state_path(task_id)
-        state = _read_state_file(path)
+        state = _read_state_file(path, for_write=True)
         now = _now_iso()
         card = _clean_card({**{k: payload[k] for k in _CARD_FIELDS if k in payload},
                             "id": f"fc-{uuid.uuid4().hex[:12]}", "created_at": now, "updated_at": now})
@@ -1037,7 +1052,7 @@ def update_flashcard(task_id: str, card_id: str, payload: dict) -> dict:
         raise ValueError("闪卡载荷必须是对象")
     with note_storage.LOCK:
         path = _state_path(task_id)
-        state = _read_state_file(path)
+        state = _read_state_file(path, for_write=True)
         i, prev = _find_card(state, card_id)
         now = _now_iso()
         card = _clean_card({**prev, **{k: payload[k] for k in _CARD_FIELDS if k in payload}, "updated_at": now})
@@ -1049,7 +1064,7 @@ def update_flashcard(task_id: str, card_id: str, payload: dict) -> dict:
 def delete_flashcard(task_id: str, card_id: str) -> dict:
     with note_storage.LOCK:
         path = _state_path(task_id)
-        state = _read_state_file(path)
+        state = _read_state_file(path, for_write=True)
         i, _ = _find_card(state, card_id)
         state["flashcards"].pop(i)
         _save_cards(path, state, _now_iso())
@@ -1107,22 +1122,11 @@ def _key(kind, tid, sid, local_id):
 
 
 def _deck_notes(target, include_archived):
-    root = note_storage.ROOT
-    if not root.is_dir():
-        return
-    for folder in sorted(root.iterdir(), key=lambda p: p.name):
-        if not folder.is_dir() or folder.is_symlink() or "__" not in folder.name:
-            continue
-        tid = folder.name.rsplit("__", 1)[-1]
-        if (target is not None and tid != target) or not note_storage.TASK_ID.fullmatch(tid):
+    for tid, folder, raw in note_storage.library_manifests():
+        if target is not None and tid != target:
             continue
         meta = folder / "_meta"
-        manifest = meta / "manifest.json"
-        if meta.is_symlink() or manifest.is_symlink() or (root / "_tombstones" / f"{tid}.json").exists():
-            continue
         try:
-            note_storage._owned(folder)
-            raw = json.loads(manifest.read_text(encoding="utf-8"))
             if not isinstance(raw, dict) or raw.get("deletion_pending"):
                 continue
             task = raw.get("task")
@@ -1133,8 +1137,12 @@ def _deck_notes(target, include_archived):
             audio = task.get("audioMeta")
             title = audio.get("title") if isinstance(audio, dict) else None
             yield tid, str(title or tid)[:300], str(version or ""), structured, state
-        except (ValueError, OSError, TypeError):
-            continue
+        except LearningStateError as exc:
+            if target is not None:
+                raise
+            note_storage.log_skipped(tid, exc)
+        except note_storage.NOTE_READ_ERRORS as exc:
+            note_storage.log_skipped(tid, exc)
 
 
 def query_flashcard_deck(*, status: str = "due", source: str = "all", task_id: str | None = None,
@@ -1193,7 +1201,7 @@ def rate_flashcard(*, task_id: str, source_kind: str, rating: int | None = None,
     local = annotation_id if source_kind == "pit" else card_id
     with note_storage.LOCK:
         path = _state_path(task_id)
-        state = _read_state_file(path)
+        state = _read_state_file(path, for_write=True)
         if source_kind in ("qa", "image_occlusion"):
             _, entry = _find_card(state, card_id)
             if entry["card_type"] != source_kind:

@@ -10,6 +10,40 @@ function storageKey(taskId: string, kind: 'structured' | 'markdown'): string {
   return `${STORAGE_PREFIX}:${taskId}:${kind}`
 }
 
+// History is a disposable cache. Never touch note data, drafts or other origin storage.
+export function clearEditHistory(taskId: string): void {
+  if (!taskId || typeof window === 'undefined') return
+  for (const kind of ['structured', 'markdown'] as const) {
+    try { window.localStorage.removeItem(storageKey(taskId, kind)) } catch { /* storage unavailable */ }
+  }
+}
+
+export function pruneSingleEntryEditHistories(): void {
+  if (typeof window === 'undefined') return
+  try {
+    const storage = window.localStorage
+    const keys: string[] = []
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i)
+      if (key?.startsWith(STORAGE_PREFIX + ':')) keys.push(key)
+    }
+    for (const key of keys) {
+      // A read error is not evidence of a corrupt value.
+      let raw: string | null
+      try { raw = storage.getItem(key) } catch { continue }
+      if (raw === null) continue
+      try {
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed?.entries) && parsed.entries.length > 1) continue
+      } catch { /* invalid JSON is disposable */ }
+      try {
+        // Recheck in case a different tab just started editing this note.
+        if (storage.getItem(key) === raw) storage.removeItem(key)
+      } catch { /* leave the cache untouched when storage is restricted */ }
+    }
+  } catch { /* storage access/enumeration may be disabled */ }
+}
+
 function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalize)
   if (value && typeof value === 'object') {
@@ -83,14 +117,14 @@ export function loadEditHistory<T>(
           }
           const matched = entries.findIndex(item => snapshotKey(item) === currentKey)
           if (matched >= 0) {
-            return writeHistory(taskId, kind, { entries, index: matched })
+            return { entries, index: matched }
           }
           const nextEntries = [...entries.slice(0, index + 1), current]
           while (nextEntries.length > MAX_HISTORY_ENTRIES) {
             nextEntries.splice(1, 1)
           }
           index = nextEntries.length - 1
-          return writeHistory(taskId, kind, { entries: nextEntries, index })
+          return { entries: nextEntries, index }
         }
       }
     } catch {
@@ -102,7 +136,7 @@ export function loadEditHistory<T>(
     fallbackInitial != null && fallbackKey !== currentKey
       ? { entries: [fallbackInitial, current], index: 1 }
       : { entries: [current], index: 0 }
-  return writeHistory(taskId, kind, initial)
+  return initial
 }
 
 export function pushEditHistory<T>(
@@ -140,6 +174,7 @@ export function replaceHistoryEntry<T>(
   history: PersistedEditHistory<T>,
   value: T,
 ): PersistedEditHistory<T> {
+  if (snapshotKey(history.entries[history.index]) === snapshotKey(value)) return history
   const entries = history.entries.map((item, idx) => (idx === history.index ? value : item))
   return writeHistory(taskId, kind, { entries, index: history.index })
 }

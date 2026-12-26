@@ -21,7 +21,7 @@ def load_pipeline():
                  'uuid': uuid, 'logger': Mock(spec=logging.Logger)}
     # These models/enums/helpers only import the standard library and have no app startup.
     for relative in ('app/models/audio_model.py', 'app/models/transcriber_model.py',
-                     'app/enmus/task_status_enums.py', 'app/enmus/note_enums.py',
+                     'app/enums/task_status_enums.py', 'app/enums/note_enums.py',
                      'app/transcriber/hints.py'):
         file = ROOT / relative
         exec(compile(file.read_text(encoding='utf-8-sig'), str(file), 'exec'), namespace)

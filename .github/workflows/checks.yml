@@ -5,6 +5,10 @@ on:
   pull_request:
 permissions:
   contents: read
+concurrency:
+  # Only pull requests share a group; every push run keeps its own.
+  group: checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   frontend:
     runs-on: ubuntu-latest
@@ -30,6 +34,10 @@ jobs:
           VITE_BILINOTE_LOCAL_WHISPER: "0"
       - run: pnpm lint
       - run: pnpm test:release
+      - run: node --test src/components/BackendHealth/backend-events.test.mjs
+      - name: Browser extension tests
+        working-directory: browser_extension
+        run: node --test test/extractors.test.mjs test/background.test.mjs
   backend-tests:
     runs-on: ubuntu-latest
     defaults:
@@ -70,10 +78,22 @@ jobs:
       - name: Prepare minimal frontend dist placeholder for tauri-build
         shell: pwsh
         run: New-Item -ItemType Directory -Force -Path BillNote_frontend/dist | Out-Null
-      - name: Check and test Tauri Rust library
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            BillNote_frontend/src-tauri/target
+          key: checks-cargo-${{ runner.os }}-${{ hashFiles('BillNote_frontend/src-tauri/Cargo.lock') }}
+          restore-keys: checks-cargo-${{ runner.os }}-
+      - name: Check Tauri Rust code
         working-directory: BillNote_frontend/src-tauri
         env:
           TAURI_CONFIG: '{"bundle":{"externalBin":[],"resources":[]}}'
-        run: |
-          cargo check --locked
-          cargo test --lib --locked
+        run: cargo check --locked
+      - name: Test Tauri Rust library
+        working-directory: BillNote_frontend/src-tauri
+        env:
+          TAURI_CONFIG: '{"bundle":{"externalBin":[],"resources":[]}}'
+        run: cargo test --lib --locked

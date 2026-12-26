@@ -19,7 +19,7 @@ from app.utils.video_reader import VideoReader
 class NoteStatusAndGridTests(unittest.TestCase):
     def test_summary_updates_the_original_task_status(self):
         with tempfile.TemporaryDirectory() as directory:
-            note = NoteGenerator.__new__(NoteGenerator)
+            note = NoteGenerator()
             note._update_status = Mock()
             seen_keys = []
             gpt = SimpleNamespace(summarize=lambda source: seen_keys.append(source.checkpoint_key) or "summary")
@@ -43,17 +43,21 @@ class NoteStatusAndGridTests(unittest.TestCase):
                                  font_path="", unit_width=100, unit_height=60)
 
             def create_frames():
-                for index in range(2):
-                    Image.new("RGB", (100, 60), (220, 20, 20)).save(
-                        Path(reader.frame_dir) / f"frame_00_0{index}.jpg")
+                for index, color in enumerate(((220, 20, 20), (20, 20, 220))):
+                    path = Path(reader.frame_dir) / f"frame_00_0{index}_000.jpg"
+                    Image.new("RGB", (100, 60), color).save(path)
+                    reader.evidence.append({"time": index, "path": str(path)})
 
             reader.extract_frames = create_frames
             urls = reader.run()
             self.assertEqual(len(urls), 1)
             with Image.open(Path(reader.grid_dir) / "grid_1.jpg") as grid:
-                self.assertEqual(grid.size, (200, 120))
-                self.assertGreater(grid.getpixel((50, 30))[0], 150)
-                self.assertGreater(grid.getpixel((50, 90))[0], 200)
+                self.assertEqual(grid.size, (200, 60))  # unused rows are not padded
+                lr, lg, lb = grid.getpixel((50, 20))[:3]
+                rr, rg, rb = grid.getpixel((150, 20))[:3]
+                self.assertGreater(lr, max(150, lg + 70, lb + 70))
+                self.assertGreater(rb, max(150, rr + 70, rg + 70))
+            self.assertEqual(reader.grouped_ranges, [{"start": 0, "end": 1}])
 
 
 if __name__ == "__main__":

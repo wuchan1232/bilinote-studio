@@ -1,4 +1,5 @@
 import json
+import shutil
 import tempfile
 import unittest
 from dataclasses import dataclass
@@ -10,7 +11,7 @@ from fastapi.testclient import TestClient
 from app.routers import note as note_router
 from app.services.note import NoteGenerator, _cache_task_id
 from app.enums.task_status_enums import TaskStatus
-from app.services import note_storage as storage
+from app.services import learning_state, note_storage as storage, related_notes
 
 
 class NoteStorageArchiveTest(unittest.TestCase):
@@ -236,6 +237,267 @@ class NoteStorageArchiveTest(unittest.TestCase):
             self.assertTrue(ckpt.exists())
             storage.delete_task("ckpt-retry")
         self.assertFalse(ckpt.exists())
+
+    def damaged_library(self, kind):
+        """Two healthy notes around "bad", which is unreadable in one of the ways seen on real disks."""
+        pit = {"title": "T", "sections": [{"id": "s", "title": "S", "blocks": [{"type": "paragraph", "text": "body"}], "annotations": [
+            {"id": "a", "kind": "pit", "short_hint": "h", "full_detail": "d"}]}]}
+        for task_id in ("one", "bad", "two"):
+            storage.save_task(self.task(task_id, [{"ver_id": "v1", "content": "x", "structured": pit}]))
+        folder = storage._note_dir("bad")
+        manifest = folder / "_meta" / "manifest.json"
+        if kind == "duplicate":
+            shutil.copytree(folder, self.root / "Old title__bad")
+        else:
+            raw = manifest.read_bytes()
+            manifest.write_bytes({"truncated": raw[:len(raw) // 2], "nul": bytes(len(raw)),
+                                  "list": b"[]", "no_task": b'{"task": []}'}[kind])
+        return {path: path.read_bytes() for path in self.root.rglob("*")
+                if path.is_file() and "bad" in str(path.relative_to(self.root))}
+
+    def test_library_reads_and_startup_skip_one_damaged_note(self):
+        for kind in ("truncated", "nul", "list", "no_task", "duplicate"):
+            with self.subTest(kind):
+                shutil.rmtree(self.root, ignore_errors=True)
+                before = self.damaged_library(kind)
+                run = Path(self.temp.name) / "jobs" / "bad" / "run1"
+                run.mkdir(parents=True, exist_ok=True)
+                with self.assertLogs("app.services.note_storage", "WARNING") as logs:
+                    storage._SKIP_LOGGED.clear()
+                    self.assertEqual({t["id"] for t in storage.list_tasks()}, {"one", "two"})
+                self.assertIn("task_id=bad", "".join(logs.output))
+                self.assertEqual(storage.recover_interrupted_runs(), [])
+                self.assertEqual(storage.cleanup_completed_runs(run.parent.parent), [])
+                bank = learning_state.query_review_bank(status="all")
+                self.assertEqual({row["task_id"] for row in bank["pit_annotations"]}, {"one", "two"})
+                self.assertEqual({row["task_id"] for row in learning_state.query_flashcard_deck(status="all")["cards"]},
+                                 {"one", "two"})
+                related_notes.find_related_notes("one")
+                with self.assertRaises(ValueError):
+                    storage.get_task("bad")
+                with self.assertRaises(ValueError):
+                    storage.save_task(self.task("bad"))
+                self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    def test_import_skips_unreadable_note_and_keeps_its_files(self):
+        app = FastAPI()
+        app.include_router(note_router.router, prefix="/api")
+        client = TestClient(app)
+        for kind in ("truncated", "nul", "list", "duplicate"):
+            with self.subTest(kind):
+                shutil.rmtree(self.root, ignore_errors=True)
+                before = self.damaged_library(kind)
+                stale = dict(self.task("bad", [{"ver_id": "v1", "content": "stale browser copy"}]), status="PENDING")
+                reply = client.post("/api/notes/import", json={"tasks": [stale, self.task("new"), self.task("one")]}).json()
+                self.assertEqual(reply["code"], 0)
+                self.assertEqual([t["id"] for t in reply["data"]], ["new", "one"])
+                self.assertEqual({path: path.read_bytes() for path in self.root.rglob("*")
+                                  if path.is_file() and "bad" in str(path.relative_to(self.root))}, before)
+
+    def test_import_rebuilds_a_note_whose_manifest_is_missing(self):
+        # 客户端会丢掉服务端没有返回的笔记，跳过它会让浏览器里最后一份记录也消失。
+        storage.save_task(self.task("lost"))
+        (storage._note_dir("lost") / "_meta" / "manifest.json").unlink()
+        reply = note_router.import_notes(note_router.ImportNotes(tasks=[self.task("lost")]))
+        self.assertEqual([t["id"] for t in json.loads(reply.body)["data"]], ["lost"])
+        self.assertEqual([t["id"] for t in storage.list_tasks()], ["lost"])
+
+    def test_import_preserves_server_versions_and_metadata_without_manifest(self):
+        task_id = "recover-history"
+        folder = self.root / f"Server title__{task_id}"
+        versions, meta = folder / "versions", folder / "_meta"
+        versions.mkdir(parents=True)
+        meta.mkdir()
+        structured = {"schema_version": 1, "sections": [{"id": "server"}]}
+        disk = {versions / "v1.md": "new server text", versions / "v1.json": json.dumps(structured),
+                versions / "v0.md": "older server text", folder / "笔记.md": "new server text",
+                meta / "transcript.json": '{"full_text":"server transcript"}',
+                meta / "result.json": '{"audio_meta":{"title":"Server title","video_id":"server"}}',
+                meta / "status.json": '{"status":"SUCCESS"}'}
+        for path, value in disk.items():
+            path.write_text(value, encoding="utf-8")
+        before = {p: p.read_bytes() for p in disk}
+        stale = dict(self.task(task_id), status="FAILED", markdown=[
+            {"ver_id": "v1", "content": "stale client text"},
+            {"ver_id": "v0", "content": "older server text"}])
+        rebuilt = storage.save_task(stale, import_legacy=True)
+        rows = rebuilt["markdown"]
+        self.assertEqual([(v["ver_id"], v["content"]) for v in rows[:2]],
+                         [("v1", "new server text"), ("v0", "older server text")])
+        self.assertEqual(rows[0]["structured"], structured)
+        self.assertEqual(len(rows), 3)
+        self.assertNotIn(rows[2]["ver_id"], {"v1", "v0"})
+        self.assertRegex(rows[2]["ver_id"], storage.TASK_ID)
+        self.assertEqual((versions / (rows[2]["ver_id"] + ".md")).read_text(encoding="utf-8"), "stale client text")
+        self.assertEqual({p: p.read_bytes() for p in disk}, before)
+        stored = json.loads((meta / "manifest.json").read_text(encoding="utf-8"))["task"]
+        self.assertEqual(stored["status"], "SUCCESS")
+        self.assertEqual(stored["transcript"]["full_text"], "server transcript")
+        self.assertEqual(stored["audioMeta"]["video_id"], "server")
+
+    def test_rebuild_retains_unindexed_current_and_structured_only_conflict(self):
+        task_id = "loose-body"
+        folder = self.root / ("Course__" + task_id)
+        directory = folder / "versions"
+        directory.mkdir(parents=True)
+        (directory / "history.md").write_text("same text", encoding="utf-8")
+        original = b'{"sections":[],"title":"disk"}'
+        (directory / "history.json").write_bytes(original)
+        (folder / "笔记.md").write_text("current from disk", encoding="utf-8")
+        stale = {"ver_id": "history", "content": "same text", "structured": {"sections": [], "title": "client"}}
+        with patch.object(storage, "_structured_module", return_value=None):
+            rebuilt = storage.save_task(self.task(task_id, [stale]), import_legacy=True)
+        head, history, copy = rebuilt["markdown"]
+        self.assertEqual(head["content"], "current from disk")
+        self.assertEqual((directory / (head["ver_id"] + ".md")).read_text(encoding="utf-8"), head["content"])
+        self.assertEqual((history["ver_id"], history["structured"]["title"]), ("history", "disk"))
+        self.assertNotEqual(copy["ver_id"], "history")
+        self.assertEqual(copy["structured"]["title"], "client")
+        self.assertEqual((directory / "history.json").read_bytes(), original)
+        self.assertEqual(json.loads((directory / (copy["ver_id"] + ".json")).read_text(encoding="utf-8"))["title"],
+                         "client")
+
+    def test_library_resolves_colliding_suffixes_from_manifests(self):
+        for name, tid in (("Title__a__b", "a__b"), ("Other__b", "b")):
+            meta = self.root / name / "_meta"
+            meta.mkdir(parents=True)
+            task = {"id": tid, "status": "SUCCESS", "audioMeta": {"title": "Shared course"},
+                    "markdown": [{"ver_id": "v", "content": "## Shared lesson"}]}
+            (meta / "manifest.json").write_text(json.dumps({"task": task}), encoding="utf-8")
+            (meta / "learning_state.json").write_text(json.dumps({"quiz_attempts": {
+                "s": {"selected_key": "B", "correct_key": "A", "is_correct": False, "ever_wrong": True}}}),
+                encoding="utf-8")
+        for tid in ("a__b", "b"):
+            self.assertEqual(storage.get_task(tid)["id"], tid)
+        rows, scans, parses = self.count_work(storage.list_tasks)
+        self.assertEqual(({x["id"] for x in rows}, scans, parses), ({"a__b", "b"}, 1, 2))
+        self.assertEqual(
+            {k: v.resolve() for k, v, _ in storage.library_manifests()},
+            {"a__b": (self.root / "Title__a__b").resolve(), "b": (self.root / "Other__b").resolve()},
+        )
+        self.assertEqual({x["task_id"] for x in learning_state.query_review_bank(status="all")["wrong_quizzes"]},
+                         {"a__b", "b"})
+        with patch.object(related_notes.note_library, "list_entries", return_value={"entries": {}}):
+            self.assertEqual([x["task_id"] for x in related_notes.find_related_notes("a__b")], ["b"])
+        (self.root / "_tombstones").mkdir()
+        (self.root / "_tombstones" / "b.json").write_text("{}", encoding="utf-8")
+        self.assertEqual([tid for tid, _, _ in storage.library_manifests()], ["a__b"])
+        self.assertEqual([x["id"] for x in storage.list_tasks()], ["a__b"])
+
+    def test_temporary_sharing_violation_does_not_hide_a_note(self):
+        storage.save_task(self.task("busy"))
+        real, failures = Path.read_text, [PermissionError(13, "in use"), PermissionError(13, "in use")]
+
+        def read(path, *args, **kwargs):
+            if path.name == "manifest.json" and failures:
+                raise failures.pop()
+            return real(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", read), patch.object(storage.time, "sleep"):
+            self.assertEqual([t["id"] for t in storage.list_tasks()], ["busy"])
+
+    def count_work(self, action):
+        """Root directory scans and manifest parses done by one operation."""
+        scans, parses = [], []
+        real_scan, real_list, real_read = storage.os.scandir, Path.iterdir, Path.read_text
+
+        def scandir(path="."):
+            if Path(path) == self.root:
+                scans.append(path)
+            return real_scan(path)
+
+        def iterdir(path):
+            if path == self.root:
+                scans.append(path)
+            return real_list(path)
+
+        def read(path, *args, **kwargs):
+            if path.name == "manifest.json":
+                parses.append(path)
+            return real_read(path, *args, **kwargs)
+
+        with patch.object(storage.os, "scandir", scandir), patch.object(Path, "read_text", read), \
+             patch.object(Path, "iterdir", iterdir):
+            result = action()
+        return result, len(scans), len(parses)
+
+    def test_library_is_read_one_note_at_a_time(self):
+        for task_id in ("one", "two", "three"):
+            storage.save_task(self.task(task_id))
+        notes = storage.library_manifests()
+        _, scans, parses = self.count_work(lambda: next(notes))
+        self.assertEqual((scans, parses), (1, 1))
+        self.assertEqual(len(list(notes)), 2)
+
+    def test_locating_a_note_does_not_read_its_manifest(self):
+        def poll(task_id):
+            return self.count_work(lambda: [storage.check_cancellation(task_id, "request") for _ in range(3)])[2]
+
+        storage.save_task(dict(self.task("plain"), audioMeta={"title": "Plain title"}))
+        storage.request_cancellation("plain", "other")
+        self.assertEqual(poll("plain"), 0)
+        # "x__a__b" can be split in two ways: its record says whose folder it is, and once is enough.
+        storage.save_task(dict(self.task("b"), audioMeta={"title": "x__a"}))
+        storage._FOLDER_OWNERS.clear()
+        self.assertEqual(poll("b"), 1)
+        self.assertTrue(storage._note_dir("b").name.endswith("x__a__b"))
+        self.assertIsNone(storage._note_dir("a__b"))
+
+    def test_each_operation_scans_the_library_once(self):
+        for task_id in ("one", "two", "three"):
+            storage.save_task(self.task(task_id))
+            storage.write_status(task_id, "SUCCESS")
+        listed, scans, parses = self.count_work(storage.list_tasks)
+        self.assertEqual((len(listed), scans, parses), (3, 1, 3))
+        for action in (lambda: storage.get_task("one"), lambda: note_router.get_task_status("one"),
+                       lambda: storage.write_status("one", "SUCCESS"), lambda: storage.set_archived("one", True)):
+            _, scans, parses = self.count_work(action)
+            self.assertEqual((scans, parses), (1, 1))
+        (self.root / "linked__one").symlink_to(self.root / "Guide_____two", target_is_directory=True)
+        (self.root / "file__one").write_text("x")
+        self.assertEqual(storage.get_task("one")["id"], "one")
+        (self.root / "copy__one").mkdir()
+        with self.assertRaises(ValueError):
+            storage.get_task("one")
+
+    def test_startup_recovery_parses_only_unfinished_notes(self):
+        def add(task_id, manifest_status, status=None, legacy=None):
+            storage.save_task(dict(self.task(task_id), status=manifest_status))
+            if status is not None:
+                (storage._note_dir(task_id) / "_meta" / "status.json").write_text(status)
+            if legacy is not None:
+                (self.root / f"{task_id}.status.json").write_text(legacy)
+
+        for i in range(4):
+            add(f"done{i}", "SUCCESS", '{"status": "SUCCESS"}')
+        add("failed", "FAILED", '{"status": "FAILED"}')
+        add("stale", "SUMMARIZING", '{"status": "SUCCESS"}')
+        add("interrupted", "SUCCESS", '{"status": "TRANSCRIBING"}')
+        add("no-file", "SUMMARIZING")
+        add("no-file-done", "SUCCESS")
+        add("torn", "DOWNLOADING", '{"sta')
+        add("torn-done", "SUCCESS", "")
+        add("no-key", "SAVING", "{}")
+        add("a__b", "PARSING")
+        add("legacy", "SUCCESS", legacy='{"status": "FORMATTING"}')
+        add("deleting", "SUCCESS")
+        storage.set_archived("deleting", True)
+        with patch("app.services.vector_store.VectorStoreManager.delete_index", side_effect=OSError("locked")):
+            with self.assertRaises(OSError):
+                storage.delete_task("deleting")
+        expected = {t["id"] for t in storage.list_tasks() if t["status"] not in ("SUCCESS", "FAILED")}
+        self.assertEqual(expected, {"interrupted", "no-file", "torn", "no-key", "a__b", "legacy"})
+        parsed, real = [], Path.read_text
+
+        def read(path, *args, **kwargs):
+            if path.name == "manifest.json":
+                parsed.append(path.parent.parent.name.split("__", 1)[-1].lstrip("_"))
+            return real(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", read):
+            self.assertEqual(set(storage.recover_interrupted_runs()), expected)
+        self.assertFalse({"done0", "done1", "done2", "done3", "failed", "stale"} & set(parsed))
+        self.assertEqual(storage.recover_interrupted_runs(), [])
 
 
 if __name__ == "__main__":

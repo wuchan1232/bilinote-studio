@@ -13,7 +13,8 @@ import types
 import unittest
 from unittest.mock import patch
 
-from .test_universal_gpt_content_format import _load_universal_gpt_class
+import app.services
+from app.gpt.universal_gpt import UniversalGPT
 from . import test_note_admission_isolated as admission
 from . import test_note_pipeline_isolated as pipeline
 
@@ -46,16 +47,20 @@ class GenerationObservabilityTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.GPT = _load_universal_gpt_class()
+        self.GPT = UniversalGPT
         with patch.dict(os.environ, {'NOTE_OUTPUT_DIR': str(self.root / 'notes')}):
             self.storage = load('app/services/note_storage.py', 'offline_usage_storage')
-        services = types.ModuleType('app.services')
-        services.note_storage = self.storage
         self.modules = patch.dict(sys.modules, {'app.models.generation_options': Options,
-            'app.services': services, 'app.services.note_storage': self.storage})
+            'app.services.note_storage': self.storage})
         self.modules.start()
         self.addCleanup(self.modules.stop)
-        self.diagnostics = services.note_diagnostics = load('app/services/note_diagnostics.py', 'offline_usage_diagnostics')
+        storage_attribute = patch.object(app.services, 'note_storage', self.storage, create=True)
+        storage_attribute.start()
+        self.addCleanup(storage_attribute.stop)
+        self.diagnostics = load('app/services/note_diagnostics.py', 'offline_usage_diagnostics')
+        diagnostics_attribute = patch.object(app.services, 'note_diagnostics', self.diagnostics, create=True)
+        diagnostics_attribute.start()
+        self.addCleanup(diagnostics_attribute.stop)
         self.usage = load('app/services/generation_usage.py', 'offline_generation_usage')
         self.usage_module = patch.dict(sys.modules, {'app.services.generation_usage': self.usage})
         self.usage_module.start()
@@ -106,6 +111,14 @@ class GenerationObservabilityTests(unittest.TestCase):
         gpt.configure_generation(recorder.options, recorder)
         gpt._retry_base_backoff = 0
         return gpt, calls, sdk_options
+
+    def temporary_gpt_global(self, function, key, replacement):
+        namespace = function.__globals__
+        original = namespace[key]
+        # Register in LIFO order so identity is checked after restoration, even on failure.
+        self.addCleanup(lambda: self.assertIs(namespace[key], original))
+        self.addCleanup(namespace.__setitem__, key, original)
+        namespace[key] = replacement
 
     def test_options_boundaries_and_no_unvalidated_secret_fields(self):
         self.assertEqual(Options.GenerationOptions().retry_attempts, 1)
@@ -239,8 +252,10 @@ class GenerationObservabilityTests(unittest.TestCase):
     def test_truncation_split_phase_nodes_and_merge_count(self):
         recorder = self.recorder()
         gpt, calls, _ = self.gpt(recorder, [response('length', text='PRIVATE_PARTIAL'), response(text='complete A'), response(text='complete B')])
-        gpt.summarize.__globals__['RequestChunker'] = load('app/gpt/request_chunker.py', 'offline_observed_chunker').RequestChunker
-        gpt.create_messages.__globals__['generate_base_prompt'] = lambda **kw: kw.get('segment_text', '')
+        self.temporary_gpt_global(gpt.summarize, 'RequestChunker',
+                                  load('app/gpt/request_chunker.py', 'offline_observed_chunker').RequestChunker)
+        self.temporary_gpt_global(gpt.create_messages, 'generate_base_prompt',
+                                  lambda **kw: kw.get('segment_text', ''))
         source = types.SimpleNamespace(screenshot=False, link=False,
             segment=[types.SimpleNamespace(start=0, end=20, text='abcdefghijklmnop')],
             video_img_urls=[], video_image_ranges=[], checkpoint_key='task', title='fixture',
@@ -286,8 +301,10 @@ class GenerationObservabilityTests(unittest.TestCase):
     def test_raising_request_budget_resumes_without_rebilling_completed_chunk(self):
         first = self.recorder(max_requests=1, chunk_seconds=60)
         gpt, calls, _ = self.gpt(first, [response(text='complete-A')])
-        gpt.summarize.__globals__['RequestChunker'] = load('app/gpt/request_chunker.py', 'offline_resume_chunker').RequestChunker
-        gpt.create_messages.__globals__['generate_base_prompt'] = lambda **kwargs: kwargs.get('segment_text', '')
+        self.temporary_gpt_global(gpt.summarize, 'RequestChunker',
+                                  load('app/gpt/request_chunker.py', 'offline_resume_chunker').RequestChunker)
+        self.temporary_gpt_global(gpt.create_messages, 'generate_base_prompt',
+                                  lambda **kwargs: kwargs.get('segment_text', ''))
         source = types.SimpleNamespace(screenshot=False, link=False,
             segment=[types.SimpleNamespace(start=0, end=30, text='subtitle-A'),
                      types.SimpleNamespace(start=90, end=120, text='subtitle-B')],
@@ -301,7 +318,8 @@ class GenerationObservabilityTests(unittest.TestCase):
         second = self.recorder(max_requests=3, retry_attempts=2, chunk_seconds=60,
             price={'mode': 'tokens', 'input_per_million': 1, 'output_per_million': 2})
         resumed, resumed_calls, _ = self.gpt(second, [response(text='complete-B'), response(text='complete-merged')])
-        resumed.summarize.__globals__['RequestChunker'] = gpt.summarize.__globals__['RequestChunker']
+        self.temporary_gpt_global(resumed.summarize, 'RequestChunker',
+                                  gpt.summarize.__globals__['RequestChunker'])
         self.assertEqual(initial_signature, resumed._build_source_signature(source))
         self.assertEqual(resumed.summarize(source), 'complete-merged')
         self.assertEqual(len(resumed_calls), 2)  # Only unfinished B and one merger.
@@ -388,7 +406,8 @@ class GenerationObservabilityTests(unittest.TestCase):
         recorder = self.recorder(reasoning_effort='low', max_requests=2, max_output_tokens=1024)
         gpt, calls, _ = self.gpt(recorder, [response(usage={'prompt_tokens': 100,
             'completion_tokens': 40, 'total_tokens': 140}, text='COMPLETE_PIPELINE_NOTE')])
-        gpt.summarize.__globals__['RequestChunker'] = load('app/gpt/request_chunker.py', 'offline_pipeline_chunker').RequestChunker
+        self.temporary_gpt_global(gpt.summarize, 'RequestChunker',
+                                  load('app/gpt/request_chunker.py', 'offline_pipeline_chunker').RequestChunker)
         fixture.generator.generation_recorder = recorder
         fixture.generator._get_gpt.return_value = gpt
         fixture.generator._summarize_text = pipeline.PIPELINE['NoteGenerator']._summarize_text.__get__(fixture.generator)
@@ -396,7 +415,9 @@ class GenerationObservabilityTests(unittest.TestCase):
         with patch.dict(pipeline.PIPELINE, {'GPTSource': lambda **kwargs: types.SimpleNamespace(**kwargs)}):
             result = fixture.generate(generation_options=recorder.options, request_id='pipeline-1')
         self.assertIsNotNone(result)
-        self.assertEqual(result.markdown, 'COMPLETE_PIPELINE_NOTE')
+        document = json.loads(result.markdown)
+        self.assertEqual([span['text'] for section in document['sections'] for block in section['blocks']
+                          for span in block['spans']], ['COMPLETE_PIPELINE_NOTE'])
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]['reasoning_effort'], 'low')
         self.assertEqual(recorder.report()['summary']['input_tokens'], 100)

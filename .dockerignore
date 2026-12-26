@@ -1,9 +1,9 @@
 # Git 和 IDE
 .git
 .github
-.idea/
-.vscode/
-.DS_Store
+**/.idea
+**/.vscode
+**/.DS_Store
 
 # Tauri 构建产物（非常大）
 BillNote_frontend/src-tauri/target
@@ -11,25 +11,35 @@ BillNote_frontend/src-tauri/bin
 
 # 运行时数据
 backend/data
+backend/config
 backend/static
 backend/models
 backend/logs
-backend/uploads
-backend/*.db
-backend/note_results
-backend/bin/
+backend/vector_db
+backend/bin
+config/
+.BiliNote-dev/
+.tmp/
+vector_db/
+BillNote_frontend/.preview-settings-build/
+BillNote_frontend/.edition-check/
+**/uploads
+**/note_results
+**/*.db
+**/*.db-*
+**/*.sqlite3
 
 # 依赖和构建缓存
-node_modules/
-__pycache__/
-*.py[cod]
-dist/
-build/
-*.tar
-*.egg-info/
+**/node_modules
+**/.venv
+**/__pycache__
+**/*.py[cod]
+**/dist
+**/build
+**/*.tar
+**/*.egg-info
 
 # 环境文件
-.env
-.env.local
-.env.*.local
-!.env.example
+**/.env
+**/.env.local
+**/.env.*.local

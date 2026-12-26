@@ -20,6 +20,37 @@ from app.services.provider import ProviderService
 from app.utils.logger import get_logger
 
 logger=get_logger(__name__)
+LIST_TIMEOUT_SECONDS = 30.0
+
+
+def _list_models(gpt):
+    """只请求一次 /models 并限时，结束后释放客户端。"""
+    from app.services.ai_client import close_client
+    client = getattr(gpt, 'client', None)
+    try:
+        # Responses / Anthropic / Gemini 适配器把真正的客户端放在 .client。
+        inner = getattr(client, 'client', client)
+        if callable(getattr(inner, 'with_options', None)):
+            bounded = inner.with_options(max_retries=0, timeout=LIST_TIMEOUT_SECONDS)
+            if inner is client:
+                gpt.client = bounded
+            else:
+                client.models = bounded.models
+        elif inner is not None:
+            inner.timeout = LIST_TIMEOUT_SECONDS
+        return gpt.list_models()
+    finally:
+        close_client(client)
+
+
+def _list_error(exc, provider):
+    from app.utils.ai_errors import error_details
+    # 客户端会去掉 Key 首尾空白，上游回显的是去掉之后的值。
+    key = str(provider.get("api_key") or "").strip()
+    details = error_details(exc, provider.get("protocol") or "openai-chat", key)
+    return details["detail"] or "获取模型列表失败"
+
+
 class ModelService:
 
     @staticmethod
@@ -42,12 +73,12 @@ class ModelService:
         try:
             config = ModelService._build_model_config(provider)
             gpt = GPTFactory().from_config(config)
-            models = gpt.list_models()
+            models = _list_models(gpt)
             if verbose:
                 print(f"[{provider['name']}] 模型列表: {models}")
             return models
         except Exception as e:
-            print(f"[{provider['name']}] 获取模型失败: {e}")
+            print(f"[{provider['name']}] 获取模型失败: {_list_error(e, provider)}")
             return []
 
     @staticmethod
@@ -124,12 +155,12 @@ class ModelService:
         try:
             config = ModelService._build_model_config(provider)
             gpt = GPTFactory().from_config(config)
-            models = normalize_models(gpt.list_models())
+            models = normalize_models(_list_models(gpt))
             if verbose:
                 print(f"[{provider['name']}] 动态模型列表: {models}")
         except Exception as e:
-            error = str(e)
-            logger.warning(f"[{provider['name']}] 动态获取模型失败，尝试回退内置清单: {e}")
+            error = _list_error(e, provider)
+            logger.warning(f"[{provider['name']}] 动态获取模型失败，尝试回退内置清单: {error}")
 
         if not models:
             fallback = builtin_fallback_models(provider)

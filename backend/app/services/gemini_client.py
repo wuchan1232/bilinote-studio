@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
-from app.utils.protocol_response import json_response, require_sse, event_json
+from app.utils.protocol_response import json_response, require_sse
 
 from app.services.protocol_clients import Message, _dict, _response, _call, _web_sources
 from app.utils.ai_errors import ProtocolResponseError
@@ -248,7 +248,7 @@ class GeminiClient:
 
 
 def gemini_stream(client, model, messages, options, cancellation=None):
-    from app.services.reading_stream import _track
+    from app.services.reading_stream import _Upstream, _sse_events, _track
     payload = gemini_options(model, messages, options)
     aggregate = {'candidates': [{'index': 0, 'content': {'parts': []}}]}
     target = aggregate['candidates'][0]
@@ -259,32 +259,33 @@ def gemini_stream(client, model, messages, options, cancellation=None):
         upstream.raise_for_status()
         require_sse(upstream)
         request_id = upstream.headers.get('x-request-id') or upstream.headers.get('request-id')
-        lines = []
-        def events():
-            for line in upstream.iter_lines():
-                if not line:
-                    if lines:
-                        yield event_json('\n'.join(lines), upstream)
-                        lines.clear()
-                elif line.startswith('data:'):
-                    lines.append(line[5:].lstrip())
-            if lines:
-                yield event_json('\n'.join(lines), upstream)
-        for data in events():
+        reader = _Upstream(upstream)
+        for data in reader.read(_sse_events(upstream)):
             if cancellation and cancellation.get('cancelled'):
                 raise ValueError('流式请求已取消')
+            visible = False
             _error(data, request_id, upstream.status_code)
             if data.get('usageMetadata'):
                 aggregate['usageMetadata'] = data['usageMetadata']
             for candidate in data.get('candidates') or []:
                 if candidate.get('index', 0) != 0:
                     continue
+                if candidate.get('content', {}).get('parts'):
+                    reader.content()
+                    target.pop('finishReason', None)
                 if candidate.get('finishReason'):
                     target['finishReason'] = candidate['finishReason']
+                    if target['finishReason'] != 'FINISH_REASON_UNSPECIFIED':
+                        reader.finish()
                 if candidate.get('groundingMetadata'):
                     target.setdefault('groundingMetadata', {}).update(candidate['groundingMetadata'])
                 for part in candidate.get('content', {}).get('parts') or []:
                     target['content']['parts'].append(part)
                     if 'text' in part and not part.get('thought'):
+                        visible = True
                         yield {'type': 'delta', 'text': part['text']}
+            if not visible:
+                yield None
+        if not reader.finished:
+            raise ValueError('Gemini 流式连接提前结束，未收到完成标记')
         return gemini_response(aggregate, request_id)

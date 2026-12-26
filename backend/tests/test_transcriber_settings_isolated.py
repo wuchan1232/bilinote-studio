@@ -1,4 +1,5 @@
 """Temporary SQLite + JSON checks; no real credentials, services or uploads."""
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -34,6 +35,7 @@ class TranscriberSettingsTests(unittest.TestCase):
         with self.sessions() as db:
             return db.get(Provider, 'groq').api_key
 
+    @patch.dict(os.environ, BILINOTE_LOCAL_WHISPER='1')
     def test_mask_roundtrip_and_engine_switches_preserve_connection(self):
         self.assertEqual(self.connection()['api_key'], '********')
         settings.save_transcriber_settings(self.manager, transcriber_type='groq',
@@ -56,6 +58,7 @@ class TranscriberSettingsTests(unittest.TestCase):
         self.assertEqual(self.stored_key(), '')
         self.assertEqual(self.connection()['api_key'], '')
 
+    @patch.dict(os.environ, BILINOTE_LOCAL_WHISPER='1')
     def test_local_models_independent_and_legacy_value_preserved(self):
         self.manager._write({'transcriber_type': 'mlx-whisper', 'whisper_model_size': 'medium'})
         self.manager.update_config('fast-whisper', whisper_model_size='tiny')
