@@ -16,7 +16,7 @@ if (!process.exitCode) {
   const homeShim = path.join(root, 'tests/shims/generation-home.ts')
   await build({ entryPoints: [path.join(root, 'tests/generation-home.tsx')], outfile: homeFile, bundle: true,
     platform: 'node', format: 'esm', alias: { '@': path.join(root, 'src'), react: homeShim, 'react/jsx-runtime': homeShim, 'react-router-dom': homeShim,
-      '@/store/taskStore': homeShim, '@/store/interfaceStore': homeShim, '@/layouts/HomeLayout.tsx': homeShim,
+      '@/store/taskStore': homeShim, '@/store/interfaceStore': homeShim, '@/store/notesReadyStore': homeShim, '@/layouts/HomeLayout.tsx': homeShim,
       '@/pages/HomePage/components/NoteForm.tsx': homeShim, '@/pages/HomePage/components/MarkdownViewer.tsx': homeShim,
       '@/pages/HomePage/components/History.tsx': homeShim }, jsx: 'automatic', logLevel: 'warning' })
   process.exitCode = spawnSync(process.execPath, [homeFile], { stdio: 'inherit', cwd: root }).status ?? 1

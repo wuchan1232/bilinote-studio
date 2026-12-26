@@ -279,7 +279,7 @@ export default function StoragePage() {
                         aria-hidden="true"
                       />
                       <span>{cat.label}</span>
-                      <span className="tabular-nums opacity-75">{formatShare(cat.bytes, totalBytes)}</span>
+                      <span className="tabular-nums">{formatShare(cat.bytes, totalBytes)}</span>
                     </button>
                   )
                 })}
@@ -308,7 +308,7 @@ export default function StoragePage() {
                   </div>
                   <span className="text-xs font-medium tabular-nums text-muted-foreground">
                     {formatBytes(cat.bytes)}
-                    <span className="ml-1.5 opacity-70">{formatShare(cat.bytes, totalBytes)}</span>
+                    <span className="ml-1.5">{formatShare(cat.bytes, totalBytes)}</span>
                   </span>
                 </div>
               )
