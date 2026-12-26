@@ -690,8 +690,12 @@ def save_task(task, staging=None, import_legacy=False, recoverable=False):
         if existing and title != task_id and folder.name in (f"{task_id}__{task_id}", f"正在解析视频标题__{task_id}"):
             target = ROOT / f"{_safe_title(title)}__{task_id}"
             if not target.exists():
-                folder.rename(target)
-                folder = target
+                try:
+                    folder.rename(target)
+                    folder = target
+                except OSError:
+                    # 目录可能正被占用；改名只为好认，不能让已生成的内容存不下来，下次保存会再试。
+                    logger.warning("笔记目录暂时无法改名，沿用原目录 task_id=%s", task_id)
         versions = list(recovered)
         previous = existing["task"] if existing else None
         if previous and isinstance(previous.get("markdown"), list):
@@ -1412,6 +1416,32 @@ def delete_task(task_id):
         _atomic_json(tombstone, {"id": task_id, "deleted_at": datetime.now(timezone.utc).isoformat()})
         journal.unlink(missing_ok=True)
         return True
+
+
+def clear_restored_tombstones():
+    """从备份恢复回来的笔记不再算已删除，否则无法重新生成，也搜不到。"""
+    tombstones = ROOT / "_tombstones"
+    if not tombstones.is_dir():
+        return []
+    restored = []
+    with LOCK:
+        for marker in tombstones.glob("*.json"):
+            if marker.is_symlink() or not TASK_ID.fullmatch(marker.stem):
+                continue
+            state = _read_json(marker)
+            # 只有目录删净后才会写入 deleted_at，之后目录又出现即为恢复所得。
+            if not state.get("deleted_at") or state.get("deletion_pending"):
+                continue
+            try:
+                folder, manifest = _locate(marker.stem)
+                if folder is None or not manifest or manifest.get("deletion_pending"):
+                    continue
+                marker.unlink()
+            except NOTE_READ_ERRORS as exc:
+                log_skipped(marker.stem, exc)
+                continue
+            restored.append(marker.stem)
+    return restored
 
 
 def cleanup_deleted_checkpoints():

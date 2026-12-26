@@ -68,12 +68,15 @@ async def lifespan(app: FastAPI):
         from app.services.note_storage import (
             cleanup_completed_runs,
             cleanup_deleted_checkpoints,
+            clear_restored_tombstones,
             recover_interrupted_runs,
         )
         for task_id in recover_interrupted_runs():
             logger.warning("中断任务已标记为可重试: %s", task_id)
         for pending_dir in cleanup_completed_runs():
             logger.warning("临时截图清理待重试: %s", pending_dir)
+        for task_id in clear_restored_tombstones():
+            logger.info("已清除恢复笔记的删除标记: %s", task_id)
         cleaned_checkpoints = cleanup_deleted_checkpoints()
         if cleaned_checkpoints:
             logger.info("已清理 %d 份已删笔记遗留检查点", len(cleaned_checkpoints))

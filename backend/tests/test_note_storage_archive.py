@@ -160,6 +160,16 @@ class NoteStorageArchiveTest(unittest.TestCase):
                 NoteGenerator.__new__(NoteGenerator)._update_status("io-failure", TaskStatus.SUCCESS)
         self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["status"], "SAVING")
 
+    def test_busy_folder_does_not_lose_the_generated_note(self):
+        storage.create_draft("busy", {"platform": "bilibili"})
+        finished = {"id": "busy", "status": "SUCCESS", "markdown": "付费生成的正文",
+                    "audioMeta": {"title": "真实标题"}, "transcript": {}}
+        with patch.object(Path, "rename", side_effect=PermissionError("in use")):
+            storage.save_task(finished, recoverable=True)
+        self.assertEqual(storage.get_task("busy")["markdown"][0]["content"], "付费生成的正文")
+        storage.save_task({"id": "busy", "audioMeta": {"title": "真实标题"}})
+        self.assertEqual(storage._note_dir("busy").name, "真实标题__busy")
+
     def test_api_archive_read_restore_and_delete_guard(self):
         app = FastAPI()
         app.include_router(note_router.router, prefix="/api")
