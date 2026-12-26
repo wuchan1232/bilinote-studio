@@ -157,6 +157,20 @@ class TestRequestChunker(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, '单张图片超过请求预算.*未降级为无图.*请求预算'):
                     chunker.chunk(segs, ['TOO-LARGE-STATIC'], video_image_ranges=None)
 
+    def test_long_transcripts_do_not_rebuild_the_request_for_every_segment(self):
+        builds = []
+
+        def counted(segments, image_urls, **kwargs):
+            builds.append(len(segments))
+            return build_messages(segments, image_urls, **kwargs)
+
+        segments = [DummySeg(i, i + 1, 'ab') for i in range(2000)]
+        for ranges in (None, []):
+            builds.clear()
+            chunks = RequestChunker(counted, 1000, size_estimator).chunk(segments, [], video_image_ranges=ranges)
+            self.assertEqual([len(chunk.segments) for chunk in chunks], [500] * 4)
+            self.assertLess(len(builds), 100)
+
 
 if __name__ == "__main__":
     unittest.main()
