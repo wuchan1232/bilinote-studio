@@ -49,6 +49,7 @@
 | 受理/轮询/进度 | `check-note-generation.mjs`、`check-generation-polling.mjs`、`check-generation-options.mjs` | `test_note_admission_isolated.py`、`test_note_pipeline_isolated.py`、`test_generation_observability.py` |
 | 保存/诊断 | `check-desktop-experience-browser.mjs` | `test_note_save_recovery.py`、`test_note_diagnostics.py`、`test_note_diagnostics_routes.py` |
 | 查找/阅读 | `check-library-navigation.mjs`、`check-desktop-experience-browser.mjs`、`check-reading-position.mjs`、`check-reading-outline.mjs` | `test_direct_library_search.py`、`test_library_search.py` |
+| 界面稳定性（位移、点击区域、下拉、选字） | `check-ui-stability.mjs`（用例在 `tests/ui-stability.cases.mjs`） | — |
 | 图片/分栏/恢复 | `check-note-image-attachment.mjs`、`check-reading-chat-layout.mjs`、`check-reading-recovery.mjs`、`check-reading-recovery-browser.mjs` | `test_reading_protocols.py`、`test_reading_stream.py` |
 | 能力/模型 | `check-provider-key-recovery.mjs`、`check-capability-submission-browser.mjs` | `test_roadmap_phase1_batch2.py`、`test_model_capabilities.py`、`test_native_search_protocols.py`、`test_protocol_response_validation.py` |
 | 工作过程 | `check-work-progress.mjs`、`check-work-progress-browser.mjs`、`check-chat-stream.mjs` | `test_visible_tool_rounds.py`、`test_organizer_work_log.py` |
