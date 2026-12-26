@@ -69,8 +69,34 @@ def _cache_task_id(path: Path, kind: str) -> str:
 
 
 def _read_transcript_cache(path: Path) -> TranscriptResult:
+    import ast
+    import re
+
     data = json.loads(path.read_text(encoding='utf-8'))
-    segments = [TranscriptSegment(**seg) for seg in data.get('segments', [])]
+    segments = []
+    marker = 'FetchedTranscriptSnippet('
+    literal = r"""(?P<text>'(?:[^'\\\r\n]|\\.)*'|"(?:[^"\\\r\n]|\\.)*")"""
+    number = r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?'
+    for row in data.get('segments', []):
+        text = row.get('text')
+        if isinstance(text, str) and marker in text:
+            match = re.fullmatch(
+                r'FetchedTranscriptSnippet\(text=' + literal
+                + rf',\s*start=(?P<start>{number}),\s*duration=(?P<duration>{number})\)',
+                text.strip(),
+            )
+            if match is None:
+                raise ValueError('字幕缓存含无法还原的旧格式，需要重新获取')
+            try:
+                text = ast.literal_eval(match['text'])
+            except (SyntaxError, ValueError) as exc:
+                raise ValueError('字幕缓存中的文本字面量无效，需要重新获取') from exc
+            start, duration = float(match['start']), float(match['duration'])
+            if (marker in text or not math.isfinite(start) or not math.isfinite(duration)
+                    or start < 0 or duration < 0):
+                raise ValueError('字幕缓存含未解析文本或无效时间，需要重新获取')
+            row = {**row, 'text': text.strip(), 'start': start, 'end': start + duration}
+        segments.append(TranscriptSegment(**row))
     if not segments or any(not isinstance(seg.text, str) or not seg.text.strip()
                            or not math.isfinite(seg.start) or not math.isfinite(seg.end)
                            or seg.start < 0 or seg.end < seg.start for seg in segments):

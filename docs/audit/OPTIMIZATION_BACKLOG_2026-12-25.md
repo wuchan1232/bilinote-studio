@@ -23,7 +23,6 @@
 
 | # | 问题 | 位置 | 量 |
 | --- | --- | --- | --- |
-| 1 | YouTube 字幕存成对象文本、时间全为 0；重新生成会复用坏缓存 | `downloaders/youtube_subtitle.py:80`、`services/note.py` 的 `_read_transcript_cache` | S |
 | 2 | 长笔记 JSON 需要修复时只送前 18000 字，后半章节丢失仍显示成功 | `gpt/universal_gpt.py:750` | S |
 | 3 | 重命名或翻译字幕后，下一次编辑收到误报的 409，文字被丢弃；其他笔记生成完成会关闭正在编辑的框 | `note_storage.set_note_title` 未返回 `updated_at`；`MarkdownViewer.tsx:825`、`StructuredNoteReader.tsx:259` | S–M |
 | 4 | 生成途中做的备份，恢复后同一笔记出现两个目录 | `services/system_maintenance.py` 恢复流程 | M |
