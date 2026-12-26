@@ -22,6 +22,13 @@ async function loadTs(relPath) {
 const editMod = await loadTs('../src/utils/structuredNoteEdit.ts')
 const versionMod = await loadTs('../src/utils/versionLabel.ts')
 
+// 0. 同步得到的新对象内容不变时沿用旧引用，编辑框不会被重置
+const { keepUnchanged } = await loadTs('../src/hooks/useUnchanged.ts')
+const openVersion = { ver_id: 'v1', content: '正文', structured: { sections: [{ title: 'a' }] } }
+assert.equal(keepUnchanged(openVersion, structuredClone(openVersion)), openVersion)
+const changedVersion = { ...structuredClone(openVersion), content: '新正文' }
+assert.equal(keepUnchanged(openVersion, changedVersion), changedVersion)
+
 // 1. 行内语法往返转换与批注锚点保留
 const originalSpans = [
   { text: '连接池大小建议设为 ', emphasis: 'plain' },

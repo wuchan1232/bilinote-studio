@@ -102,6 +102,19 @@ class NoteContentEditTests(unittest.TestCase):
         self.assertEqual(self.client.put(self.content, json={"markdown": "改"}).json()["code"], 400)
         self.assertEqual(storage.get_task("one")["markdown"], self.original["markdown"])
 
+    def test_rename_and_caption_translation_do_not_conflict_with_an_open_editor(self):
+        opened = storage.get_task("one")
+        renamed = storage.set_note_title("one", {"text": "新名称", "source": "manual", "updated_at": "now"})
+        self.assertEqual(renamed["updated_at"], storage.get_task("one")["updated_at"])
+        storage.update_transcript("one", {"segments": [{"text": "hi", "translated_text": "你好"}]})
+        response = self.client.put(self.content, json={
+            "markdown": "改", "expected_version_id": "ai", "expected_updated_at": opened["updated_at"]})
+        self.assertEqual(response.json()["code"], 0)
+        saved = storage.get_task("one")
+        self.assertEqual(saved["markdown"][0]["content"], "改")
+        self.assertEqual(saved["note_title"]["text"], "新名称")
+        self.assertEqual(saved["transcript"]["segments"][0]["translated_text"], "你好")
+
     def test_manifest_failure_rolls_back(self):
         storage.save_user_edit("one", markdown="已提交")
         before = {p: p.read_bytes() for p in self.folder.rglob("*") if p.is_file()}

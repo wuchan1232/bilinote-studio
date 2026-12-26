@@ -863,8 +863,10 @@ def _editable_note(task_id, expected_version_id, expected_updated_at=None):
         raise ValueError("笔记版本格式错误")
     versions = list(raw)
     current = versions[0].get("ver_id") if versions else None
-    if ((expected_version_id and expected_version_id != current)
-            or (expected_updated_at and expected_updated_at != manifest.get("updated_at"))):
+    # 每次改正文都会换版本号；改名、翻译字幕只更新时间，不算正文冲突。
+    changed = (expected_version_id != current if expected_version_id
+               else expected_updated_at and expected_updated_at != manifest.get("updated_at"))
+    if changed:
         raise NoteEditConflictError("笔记版本已变化，请刷新后再编辑")
     task["markdown"] = versions
     return folder, manifest, versions
@@ -1273,14 +1275,14 @@ def set_note_title(task_id, value, *, replace_manual=True):
             raise ValueError("笔记正在删除，请刷新后重试")
         task = manifest["task"]
         if not replace_manual and note_naming.is_manual(task.get("note_title")):
-            return _public(task, folder=folder)
+            return _public(task, updated_at=manifest.get("updated_at"), folder=folder)
         if value is None:
             task.pop("note_title", None)
         else:
             task["note_title"] = dict(value)
         manifest["updated_at"] = datetime.now(timezone.utc).isoformat()
         _atomic_json(folder / "_meta" / "manifest.json", manifest)
-        return _public(task, folder=folder)
+        return _public(task, updated_at=manifest["updated_at"], folder=folder)
 
 
 def set_archived(task_id, archived, archived_at=None):
