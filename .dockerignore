@@ -17,6 +17,12 @@ backend/models
 backend/logs
 backend/vector_db
 backend/bin
+config/
+.BiliNote-dev/
+.tmp/
+vector_db/
+BillNote_frontend/.preview-settings-build/
+BillNote_frontend/.edition-check/
 **/uploads
 **/note_results
 **/*.db

@@ -333,5 +333,130 @@ class Milestone4DMaintenanceTests(unittest.TestCase):
         self.assertEqual(restored_provider_name, "DeepSeek")
 
 
+class LibraryBackupPackagingTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.out = root / "exports"
+        self.out.mkdir()
+        self.config = root / "config"
+        self.config.mkdir()
+        self.db = root / "source.db"
+        with contextlib.closing(sqlite3.connect(self.db)) as conn, conn:
+            conn.execute("CREATE TABLE providers(api_key TEXT)")
+            conn.execute("INSERT INTO providers VALUES (?)", ("sample-value",))
+        for name, path in {
+            "_db_file": self.db, "_config_dir": self.config,
+            "_data_dir": root / "data", "_note_results_dir": root / "notes",
+            "_screenshots_dir": root / "images",
+        }.items():
+            p = patch.object(system_maintenance, name, return_value=path)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_snapshot_failure_does_not_publish_an_archive(self):
+        real_connect = sqlite3.connect
+
+        for phase in ("PRAGMA", "UPDATE", "commit", "VACUUM"):
+            with self.subTest(phase=phase):
+                class Interrupted(sqlite3.Connection):
+                    def execute(self, sql, *args, **kwargs):
+                        if sql.split()[0] == phase:
+                            raise sqlite3.OperationalError(phase)
+                        return super().execute(sql, *args, **kwargs)
+
+                    def commit(self):
+                        if phase == "commit":
+                            raise sqlite3.OperationalError(phase)
+                        return super().commit()
+
+                def connect(database, *args, **kwargs):
+                    if Path(database) != self.db:
+                        kwargs["factory"] = Interrupted
+                    return real_connect(database, *args, **kwargs)
+
+                target = self.out / (phase + ".zip")
+                snapshot = self.out / (phase + ".db")
+                with patch.object(sqlite3, "connect", connect):
+                    with self.assertRaisesRegex(sqlite3.Error, phase):
+                        system_maintenance.create_library_backup_zip(dest_path=target)
+                    self.assertFalse(target.exists())
+                    with self.assertRaisesRegex(sqlite3.Error, phase):
+                        system_maintenance._snapshot_sqlite(self.db, snapshot, strip_secrets=True)
+                    self.assertFalse(snapshot.exists())
+                self.assertEqual(list(self.out.iterdir()), [])
+
+    def test_unfinished_archive_does_not_replace_previous_export(self):
+        target = self.out / "saved.zip"
+        with zipfile.ZipFile(target, "w") as zf:
+            zf.writestr("earlier.txt", b"previous")
+        before = target.read_bytes()
+        original = zipfile.ZipFile.writestr
+
+        def interrupt(zf, name, *args, **kwargs):
+            if name == "backup_manifest.json":
+                raise OSError("manifest")
+            return original(zf, name, *args, **kwargs)
+
+        with patch.object(zipfile.ZipFile, "writestr", interrupt), patch.object(tempfile, "tempdir", str(self.out)):
+            for destination in (target, None):
+                with self.subTest(destination=destination):
+                    target.write_bytes(before)
+                    with self.assertRaisesRegex(OSError, "manifest"):
+                        system_maintenance.create_library_backup_zip(dest_path=destination)
+                    self.assertEqual(target.read_bytes(), before)
+                    self.assertEqual(list(self.out.iterdir()), [target])
+
+    def test_proxy_entry_uses_the_single_validated_read(self):
+        import builtins
+
+        proxy = self.config / "proxy.json"
+        ordinary = b'{ "url": "http://localhost:7890" }\n'
+        changed = b'{"url":"http://user:dummy@localhost:7890"}'
+        proxy.write_bytes(ordinary)
+        loads = json.loads
+        reads = []
+
+        def track(original):
+            def open_file(file, mode="r", *args, **kwargs):
+                if isinstance(file, (str, os.PathLike)) and Path(file) == proxy and "r" in mode:
+                    reads.append(mode)
+                return original(file, mode, *args, **kwargs)
+            return open_file
+
+        def read_config(value, *args, **kwargs):
+            result = loads(value, *args, **kwargs)
+            if result == {"url": "http://localhost:7890"}:
+                proxy.write_bytes(changed)
+            return result
+
+        with patch.object(json, "loads", read_config), patch.object(io, "open", track(io.open)), \
+                patch.object(builtins, "open", track(builtins.open)):
+            result = system_maintenance.create_library_backup_zip(dest_path=self.out / "current.zip")
+        self.assertEqual(proxy.read_bytes(), changed)
+        with zipfile.ZipFile(result) as zf:
+            self.assertEqual(zf.read("config/proxy.json"), ordinary)
+        self.assertEqual(len(reads), 1)
+
+    def test_invalid_proxy_entry_is_omitted(self):
+        proxy = self.config / "proxy.json"
+        target = self.out / "filtered.zip"
+        for value in (b"{", b"null", b"[]", b'{"url":"a@b"}', b'{"url":"a@b","url":"b"}'):
+            with self.subTest(value=value):
+                proxy.write_bytes(value)
+                system_maintenance.create_library_backup_zip(dest_path=target)
+                with zipfile.ZipFile(target) as zf:
+                    self.assertNotIn("config/proxy.json", zf.namelist())
+                    self.assertIn("backup_manifest.json", zf.namelist())
+
+    def test_docker_context_excludes_local_runtime_directories(self):
+        root = Path(__file__).resolve().parents[2]
+        rules = set((root / ".dockerignore").read_text(encoding="utf-8").splitlines())
+        expected = {"config/", ".BiliNote-dev/", ".tmp/", "vector_db/",
+                    "BillNote_frontend/.preview-settings-build/", "BillNote_frontend/.edition-check/"}
+        self.assertFalse(expected - rules, expected - rules)
+
+
 if __name__ == "__main__":
     unittest.main()
