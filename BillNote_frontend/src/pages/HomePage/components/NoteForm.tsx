@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ClipboardEvent, type CSSProperties } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ClipboardEvent } from 'react'
 import { useForm, useWatch, type FieldErrors } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -51,6 +51,7 @@ import { chunkPresetOf, normalizeGenerationOptions, readGenerationDefaults, save
 import type { GenerationOptions } from '@/services/generationRuns'
 import { useDistillQueueStore } from '@/store/distillQueueStore'
 import { useInterfaceStore } from '@/store/interfaceStore'
+import Segmented from '@/components/ui/segmented'
 import {
   extractShareInput,
   isDocumentSourceName,
@@ -616,7 +617,6 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
     { value: 'dynamic', label: '动态关键帧' },
     { value: 'fixed', label: '固定间隔' },
   ] as const
-  const frameModeIndex = Math.max(0, frameModeOptions.findIndex(item => item.value === frameMode))
   const reasoningLabels: Record<string, string> = {
     auto: '思考自动',
     none: '关闭思考',
@@ -659,34 +659,17 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
           ) : (
             <>
               <div className="composer-card-head">
-                <div
-                  className="codex-segmented composer-source-segmented"
-                  role="group"
-                  aria-label="内容来源"
-                  style={{ '--segment-count': 2, '--segment-index': isLocal ? 1 : 0 } as CSSProperties}
-                >
-                  <span className="codex-segmented-thumb" aria-hidden="true" />
-                  <button
-                    type="button"
-                    className={`codex-segmented-tab ${!isLocal ? 'is-active' : ''}`}
-                    disabled={locked}
-                    aria-pressed={!isLocal}
-                    onClick={() => switchSource(false)}
-                  >
-                    <Link2 size={13} strokeWidth={1.7} aria-hidden="true" />
-                    <span>视频链接</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`codex-segmented-tab ${isLocal ? 'is-active' : ''}`}
-                    disabled={locked}
-                    aria-pressed={isLocal}
-                    onClick={() => switchSource(true)}
-                  >
-                    <FileAudio size={13} strokeWidth={1.7} aria-hidden="true" />
-                    <span>本地文件</span>
-                  </button>
-                </div>
+                <Segmented
+                  label="内容来源"
+                  className="composer-source-segmented"
+                  disabled={locked}
+                  value={isLocal ? 'local' : 'link'}
+                  onChange={value => switchSource(value === 'local')}
+                  options={[
+                    { value: 'link', label: <><Link2 size={13} strokeWidth={1.7} aria-hidden="true" />视频链接</> },
+                    { value: 'local', label: <><FileAudio size={13} strokeWidth={1.7} aria-hidden="true" />本地文件</> },
+                  ]}
+                />
 
                 {!isLocal ? (
                   <div className="composer-platform-chip">
@@ -1170,31 +1153,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                                 {isLocal ? '本地文件无需下载' : ''}
                               </span>
                             </div>
-                            <div
-                              className="codex-segmented composer-param-segmented"
-                              role="radiogroup"
-                              aria-label="下载质量"
-                              style={{ '--segment-count': qualityOptions.length, '--segment-index': qualityIndex } as CSSProperties}
-                            >
-                              <span className="codex-segmented-thumb" aria-hidden="true" />
-                              {qualityOptions.map(opt => {
-                                const active = field.value === opt.value
-                                return (
-                                  <button
-                                    key={opt.value}
-                                    type="button"
-                                    role="radio"
-                                    aria-checked={active}
-                                    disabled={disabledQuality}
-                                    tabIndex={advancedOpen ? 0 : -1}
-                                    className={`codex-segmented-tab ${active ? 'is-active' : ''}`}
-                                    onClick={() => field.onChange(opt.value)}
-                                  >
-                                    <span>{opt.label}</span>
-                                  </button>
-                                )
-                              })}
-                            </div>
+                            <Segmented kind="radio" label="下载质量" className="composer-param-segmented" disabled={disabledQuality} value={field.value} onChange={field.onChange} options={qualityOptions} />
                           </FormItem>
                         )
                       }}
@@ -1214,34 +1173,18 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
                                 {disabledFrame && !locked ? '需开启配图或画面理解' : ''}
                               </span>
                             </div>
-                            <div
-                              className="codex-segmented composer-param-segmented"
-                              role="radiogroup"
-                              aria-label="取帧方式"
-                              style={{ '--segment-count': frameModeOptions.length, '--segment-index': frameModeIndex } as CSSProperties}
-                            >
-                              <span className="codex-segmented-thumb" aria-hidden="true" />
-                              {frameModeOptions.map(opt => {
-                                const active = field.value === opt.value
-                                return (
-                                  <button
-                                    key={opt.value}
-                                    type="button"
-                                    role="radio"
-                                    aria-checked={active}
-                                    disabled={disabledFrame}
-                                    tabIndex={advancedOpen ? 0 : -1}
-                                    className={`codex-segmented-tab ${active ? 'is-active' : ''}`}
-                                    onClick={() => {
-                                      field.onChange(opt.value)
-                                      if (opt.value !== 'fixed') form.clearErrors('video_interval')
-                                    }}
-                                  >
-                                    <span>{opt.label}</span>
-                                  </button>
-                                )
-                              })}
-                            </div>
+                            <Segmented
+                              kind="radio"
+                              label="取帧方式"
+                              className="composer-param-segmented"
+                              disabled={disabledFrame}
+                              value={field.value ?? 'dynamic'}
+                              onChange={value => {
+                                field.onChange(value)
+                                if (value !== 'fixed') form.clearErrors('video_interval')
+                              }}
+                              options={frameModeOptions}
+                            />
 
                             <div className="composer-frame-subrow">
                               <FormField

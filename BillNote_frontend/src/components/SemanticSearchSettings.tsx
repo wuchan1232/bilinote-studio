@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import ChoiceSelect from '@/components/ChoiceSelect'
+import { Switch } from '@/components/ui/switch'
 import {
   cancelSemanticIndex,
   clearSemanticIndex,
@@ -107,7 +108,7 @@ export default function SemanticSearchSettings() {
 
   return <>
     <div className="settings-row"><div><h2>语义检索</h2><p>按意思查找笔记，搜“省钱”也能找到写着“预算”的内容。开启后笔记会分段发给所选服务商计算向量，可能产生少量费用</p></div>
-      <ChoiceSelect label="语义检索" disabled={!loaded || busy} value={form.enabled ? 'on' : 'off'} onChange={toggle} options={[{ value: 'off', label: '关闭（默认）' }, { value: 'on', label: '开启' }]} /></div>
+      <Switch aria-label="语义检索" disabled={!loaded || busy} checked={form.enabled} onCheckedChange={value => void toggle(value ? 'on' : 'off')} /></div>
     {form.enabled && <div className="settings-row"><div><h2>向量服务商与模型</h2><p>只支持 OpenAI 兼容接口，模型需是向量（embedding）模型，例如 text-embedding-3-small 或 BAAI/bge-m3</p></div>
       <div className="settings-row-group">
         <ChoiceSelect label="向量服务商" disabled={busy || !providers.length} value={form.provider_id}

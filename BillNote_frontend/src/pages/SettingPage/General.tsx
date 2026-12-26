@@ -12,6 +12,7 @@ import { isQuickEdition } from '@/utils/edition'
 import { isTauriDesktop } from '@/hooks/useQuickCapture'
 import toast from 'react-hot-toast'
 import { getNoteNamingSettings, updateNoteNamingSettings, type NoteNamingMode } from '@/services/note'
+import { Switch } from '@/components/ui/switch'
 
 const AudioStudySettings = lazy(() => import('@/components/AudioStudySettings'))
 
@@ -97,7 +98,7 @@ export default function General() {
         </div>
         <div className="settings-row" data-setting-target="general-restore-reading">
           <div><h2>自动恢复阅读位置</h2></div>
-          <ChoiceSelect label="自动恢复阅读位置" value={preferences.restoreReadingPosition ? 'on' : 'off'} onChange={value => preferences.update({ restoreReadingPosition: value === 'on' })} options={[{ value: 'on', label: '开启' }, { value: 'off', label: '关闭' }]} />
+          <Switch aria-label="自动恢复阅读位置" checked={preferences.restoreReadingPosition} onCheckedChange={value => preferences.update({ restoreReadingPosition: value })} />
         </div>
         <div className="settings-row" data-setting-target="general-notification">
           <div><h2>蒸馏完成提醒</h2></div>
@@ -115,8 +116,8 @@ export default function General() {
           <div className="settings-row" data-setting-target="general-quick-capture">
             <div><h2>全局快捷捕获</h2><p>后台读取剪贴板链接并提交队列</p></div>
             <div className="settings-row-group">
-              <ChoiceSelect label="全局快捷捕获开关" value={preferences.quickCaptureEnabled ? 'on' : 'off'} onChange={value => preferences.update({ quickCaptureEnabled: value === 'on' })} options={[{ value: 'off', label: '关闭' }, { value: 'on', label: '开启' }]} />
               <ChoiceSelect label="全局快捷键" disabled={!preferences.quickCaptureEnabled} value={preferences.quickCaptureShortcut || 'Alt+Shift+B'} onChange={value => preferences.update({ quickCaptureShortcut: value })} options={[{ value: 'Alt+Shift+B', label: 'Alt+Shift+B' }, { value: 'Ctrl+Shift+B', label: 'Ctrl+Shift+B' }, { value: 'Ctrl+Alt+B', label: 'Ctrl+Alt+B' }]} />
+              <Switch aria-label="全局快捷捕获开关" checked={preferences.quickCaptureEnabled} onCheckedChange={value => preferences.update({ quickCaptureEnabled: value })} />
             </div>
           </div>
         )}
@@ -130,7 +131,7 @@ export default function General() {
         </div>
         <div className="settings-row" data-setting-target="general-stream">
           <div><h2>流式回复</h2></div>
-          <ChoiceSelect label="流式回复" value={preferences.streamReading ? 'on' : 'off'} onChange={value => preferences.update({ streamReading: value === 'on' })} options={[{ value: 'on', label: '开启' }, { value: 'off', label: '关闭' }]} />
+          <Switch aria-label="流式回复" checked={preferences.streamReading} onCheckedChange={value => preferences.update({ streamReading: value })} />
         </div>
         {!isQuickEdition && (
           <div className="settings-row" data-setting-target="general-organizer-retention">

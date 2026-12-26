@@ -8,8 +8,8 @@
   --ui-dim: #eef0f4;
   --ui-ink: #1d1d1f;
   --ui-muted: #5a5a60;
-  --ui-ok: #24a148;
-  --ui-err: #e5352b;
+  --ui-ok: #187a37;
+  --ui-err: #c9281f;
   --ui-err-soft: rgba(255, 59, 48, 0.1);
   --ui-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   color: var(--ui-ink);
@@ -167,7 +167,6 @@
 }
 
 .structured-note-shell .ts-pill-sep {
-  opacity: 0.65;
   margin: 0 0.12em;
 }
 
@@ -1040,7 +1039,7 @@
   border: 0;
   padding: 0.16em 0.28em;
   cursor: pointer;
-  opacity: 0.78;
+  opacity: 1;
   transition: opacity 0.16s ease, color 0.16s ease;
 }
 

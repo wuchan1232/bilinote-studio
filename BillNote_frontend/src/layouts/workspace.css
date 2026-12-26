@@ -561,6 +561,7 @@ html[data-reduced-motion=true] .workspace :is(.workspace-sidebar, .workspace-sid
   background: color-mix(in srgb, #ffffff 14%, transparent);
 }
 .library-folder-row {
+  position: relative;
   display: flex;
   min-width: 0;
   align-items: center;
@@ -575,6 +576,29 @@ html[data-reduced-motion=true] .workspace :is(.workspace-sidebar, .workspace-sid
   background: color-mix(in srgb, #ffffff 12%, transparent);
   box-shadow: none;
 }
+/* 操作按钮悬停时才出现，盖在数量的位置上，平时数量靠右对齐 */
+.library-folder-count {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.library-folder-actions {
+  position: absolute;
+  top: 0;
+  right: 4px;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+}
+.library-folder-row:is(:hover, :focus-within):not([data-actions="0"]) .library-folder-count { opacity: 0; }
+.library-folder-row:is(:hover, :focus-within) .library-folder-actions { opacity: 1; pointer-events: auto; }
+.library-folder-row[data-actions="1"]:is(:hover, :focus-within) > button { padding-right: 32px; }
+.library-folder-row[data-actions="2"]:is(:hover, :focus-within) > button { padding-right: 56px; }
+.library-folder-row[data-actions="3"]:is(:hover, :focus-within) > button { padding-right: 80px; }
 .library-folder-action {
   display: inline-flex;
   align-items: center;
@@ -603,18 +627,8 @@ html[data-reduced-motion=true] .workspace :is(.workspace-sidebar, .workspace-sid
   align-items: stretch;
   padding: 3px;
   border-radius: 10px;
-  background: color-mix(in srgb, var(--surface-text) 5%, transparent);
-  box-shadow: none;
-  border: 0;
+  background: var(--segment-track);
 }
-.dark .codex-segmented {
-  background: color-mix(in srgb, #ffffff 4.5%, transparent);
-  box-shadow: none;
-}
-.codex-segmented[data-active-index="0"] { --segment-index: 0; }
-.codex-segmented[data-active-index="1"] { --segment-index: 1; }
-.codex-segmented[data-active-index="2"] { --segment-index: 2; }
-.codex-segmented[data-active-index="3"] { --segment-index: 3; }
 .codex-segmented-thumb {
   position: absolute;
   top: 3px;
@@ -622,15 +636,11 @@ html[data-reduced-motion=true] .workspace :is(.workspace-sidebar, .workspace-sid
   left: 3px;
   width: calc((100% - 6px) / var(--segment-count));
   border-radius: 7px;
-  background: var(--surface-raised);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  background: var(--segment-thumb);
+  box-shadow: var(--segment-thumb-shadow);
   transform: translate3d(calc(var(--segment-index) * 100%), 0, 0);
   transition: transform 280ms var(--ease-spring), background-color 180ms var(--ease-apple);
   pointer-events: none;
-}
-.dark .codex-segmented-thumb {
-  background: color-mix(in srgb, #ffffff 14%, var(--surface-shell));
-  box-shadow: none;
 }
 .codex-segmented-tab {
   position: relative;
@@ -639,16 +649,22 @@ html[data-reduced-motion=true] .workspace :is(.workspace-sidebar, .workspace-sid
   align-items: center;
   justify-content: center;
   gap: 5px;
+  min-width: 0;
   padding: 6px 8px;
   line-height: 1.25;
   border-radius: 7px;
-  color: var(--muted-foreground);
+  font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
+  color: var(--muted-foreground);
   cursor: pointer;
   transition: color 180ms var(--ease-apple);
 }
-.codex-segmented-tab:hover { color: var(--foreground); }
-.codex-segmented-tab.is-active { color: var(--text-emphasis); font-weight: 500; }
+.codex-segmented-tab:hover:not(:disabled) { color: var(--foreground); }
+.codex-segmented-tab.is-active { color: var(--text-emphasis); font-weight: 600; }
+.codex-segmented-tab:disabled { opacity: 0.45; cursor: not-allowed; }
+.codex-segmented--compact { border-radius: 9px; }
+.codex-segmented--compact .codex-segmented-tab { padding: 4px 8px; font-size: 11.5px; }
 .codex-segmented-panel { animation: workspace-route-enter 160ms var(--ease-apple) both; }
 .workspace-search-pill {
   display: flex;

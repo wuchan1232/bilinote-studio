@@ -104,3 +104,23 @@ description: BiliNote Studio UI/UX 设计指导规范（融合 Apple HIG 视觉�
 ### 3. 原型与生产样式的衔接注意点
 1. **颜色空间与深浅模式写法**：参考样板使用 `light-dark(...)` 与 `color-mix(in srgb, ...)`；生产代码在 `accent.css` 中统一通过 `html[data-accent]` / `html.dark[data-accent]`（及 `.dark .structured-note-shell`）切换浅/深色值，并在 `structured-note.css` 中使用 `color-mix(in oklab, ...)`（与 `accent.css` 的 `color-mix(in srgb, ...)` 共同遵循动态强调色派生原则）。新增组件时必须接入 `--reading-accent` / `--primary` 与 `--glass-*` / `--ui-*` 变量，不得硬编码十六进制色值。
 2. **字号自适应**：主阅读区内组件优先使用相对字号 `em`（参考 `structured-note.css`），确保用户切换阅读字号档位时，`.anno-dot`、`.ts-pill-group`、`.morph-quiz` 与表格说明列能够等比协调缩放。
+
+---
+
+## 四、控件统一规则
+
+新增或修改界面时直接复用下列控件，不再单独写一套样式。
+
+| 用途 | 使用 | 不要 |
+| --- | --- | --- |
+| 2–5 个互斥选项 | `components/ui/segmented.tsx`（`kind`：换视图用 `buttons`，表单取值用 `radio`，换整块内容用 `tabs`；窄处加 `codex-segmented--compact`） | 自写滑块、胶囊或下划线页签 |
+| 开 / 关 | `components/ui/switch.tsx`，设置行内靠右 | “开启 / 关闭”两项的下拉 |
+| 更多互斥选项 | `components/ChoiceSelect.tsx` | 原生 `select` |
+| 设置页按钮 | `.settings-button`，主操作加 `.is-primary`，次要加 `.is-quiet` | 单独指定圆角和高度 |
+| 主操作配色 | `--action-primary-bg` 配 `--action-primary-fg` | 强调色配 `text-white`（深色下强调色偏亮，白字看不清） |
+| 笔记的更多操作 | `NoteActionsPopover` | 另写菜单 |
+
+- **颜色**：文字用 `--foreground`、`--muted-foreground`、`--text-emphasis`，不用透明度调淡。正文和小字与底色的对比度不低于 4.5:1，浅色、深色、护眼三套主题都要满足。
+- **选中状态**：除颜色外，还要有底色、描边或字重的变化。
+- **工具栏**：按钮集合固定，不可用时禁用而不是移除；切换状态时其他按钮不移动。
+- **主题**：颜色写在 `accent.css` 的变量里，组件样式不写死白色、黑色。

@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import Segmented from '@/components/ui/segmented'
 
 interface HistoryProps { onSelectNote?: (taskId: string) => void; onCollapse?: () => void }
 
@@ -45,10 +46,7 @@ const History = ({ onSelectNote }: HistoryProps) => {
   }
   const foldersReady = loadState === 'ready'
   return <div className="flex h-full min-h-0 w-full flex-col gap-2 p-2.5">
-    <div className="codex-segmented shrink-0" role="tablist" aria-label="笔记分类" data-active-index={archived ? 1 : 0}>
-      <span className="codex-segmented-thumb" aria-hidden="true" />
-      {([false, true] as const).map(value => <button key={String(value)} type="button" role="tab" aria-selected={archived === value} onClick={() => setArchived(value)} className={`codex-segmented-tab min-w-0 flex-1 text-xs ${archived === value ? 'is-active' : ''}`}>{value ? '归档区' : '正常笔记'}</button>)}
-    </div>
+    <Segmented kind="tabs" label="笔记分类" className="shrink-0" value={archived ? 'archived' : 'normal'} onChange={value => setArchived(value === 'archived')} options={[{ value: 'normal', label: '正常笔记' }, { value: 'archived', label: '归档区' }]} />
     {loadState === 'error' ? <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm"><p className="text-muted-foreground">{errorMessage}</p><Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => void loadFolders().catch(() => undefined)}>重试</Button></div> :
       <div className="flex min-h-0 flex-1 flex-col gap-2">
         <FolderSidebar tasks={tasks} archived={archived} disabled={!foldersReady} onCreate={openCreate} onRename={openRename} onDelete={id => setFolderDialog({ mode: 'delete', id })} />

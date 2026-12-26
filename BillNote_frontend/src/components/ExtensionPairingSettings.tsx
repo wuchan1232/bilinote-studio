@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Eye, EyeOff } from 'lucide-react'
 import toast from 'react-hot-toast'
-import ChoiceSelect from '@/components/ChoiceSelect'
+import { Switch } from '@/components/ui/switch'
 import {
   getExtensionPairing,
   normalizeExtensionIdInput,
@@ -197,16 +197,7 @@ export default function ExtensionPairingSettings() {
           <h2>浏览器扩展接入</h2>
           <p>开启后允许已授权扩展提交视频与查重</p>
         </div>
-        <ChoiceSelect
-          label="浏览器扩展接入"
-          disabled={!loaded || busy}
-          value={config?.enabled ? 'on' : 'off'}
-          onChange={value => void handleToggle(value)}
-          options={[
-            { value: 'off', label: '关闭' },
-            { value: 'on', label: '开启' },
-          ]}
-        />
+        <Switch aria-label="浏览器扩展接入" disabled={!loaded || busy} checked={Boolean(config?.enabled)} onCheckedChange={value => void handleToggle(value ? 'on' : 'off')} />
       </div>
 
       {config?.enabled && (

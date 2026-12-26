@@ -227,7 +227,7 @@
   font-size: max(11.5px, calc(var(--ui-font-size) - 1.5px));
   font-weight: 600;
   letter-spacing: 0.02em;
-  color: color-mix(in oklab, var(--foreground) 58%, transparent);
+  color: var(--muted-foreground);
 }
 .settings-menu-item {
   display: flex;
@@ -686,10 +686,10 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 34px;
-  padding: 6px 14px;
+  min-height: 30px;
+  padding: 4px 13px;
   border: 1px solid var(--surface-border);
-  border-radius: 9px;
+  border-radius: 999px;
   background: var(--surface-raised);
   color: var(--foreground);
   font-size: max(12px, calc(var(--ui-font-size) - 1px));

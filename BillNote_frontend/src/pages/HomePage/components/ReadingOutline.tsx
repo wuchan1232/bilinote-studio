@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { ChevronRight, List, ListTree, X } from 'lucide-react'
+import Segmented from '@/components/ui/segmented'
 import { buildReadingOutline, type ReadingOutlineHeading } from '@/utils/readingOutline'
 import { formatSeconds, parseTimeSearchQuery } from '@/types/structuredNote'
 
@@ -41,11 +42,10 @@ export default function ReadingOutline({ headings, activeId, progress, minutes, 
   }
   return <aside className="reading-outline-panel" aria-label="阅读目录">
     <div className="reading-outline-header"><strong>目录</strong><span>{full || query || !hasGroups ? `${results.length} 项` : `${model.groups.length} 组`} · <span className="reader-progress" title={`约 ${minutes} 分钟读完`}>已读 {progress}%</span></span><button type="button" onClick={onClose} aria-label="收起目录"><X size={15} /></button></div>
-    <div className="reading-outline-modes" data-mode={full ? 'all' : 'grouped'} role="group" aria-label="目录显示方式">
-      <span className="reading-outline-mode-indicator" aria-hidden="true" />
-      <button type="button" aria-pressed={!full} title="按分类分组，展开查看章节" onClick={() => setFull(false)}><ListTree size={14} aria-hidden="true" />分组</button>
-      <button type="button" aria-pressed={full} title="平铺显示全部章节" onClick={() => setFull(true)}><List size={14} aria-hidden="true" />全部</button>
-    </div>
+    <Segmented label="目录显示方式" className="reading-outline-modes" value={full ? 'all' : 'grouped'} onChange={value => setFull(value === 'all')} options={[
+      { value: 'grouped', title: '按分类分组，展开查看章节', label: <><ListTree size={14} aria-hidden="true" />分组</> },
+      { value: 'all', title: '平铺显示全部章节', label: <><List size={14} aria-hidden="true" />全部</> },
+    ]} />
     <input className="reading-outline-search" aria-label="搜索章节" placeholder="搜索章节或时间（如 14:05）…" value={search} onChange={event => setSearch(event.target.value)} />
     <nav className="reading-outline-list" aria-label="章节列表">
       {!results.length && <p className="reading-outline-empty">{query ? '没有匹配的章节' : '这篇笔记暂无标题'}</p>}

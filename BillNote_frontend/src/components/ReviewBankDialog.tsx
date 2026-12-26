@@ -1,4 +1,4 @@
-import { lazy, Suspense, type CSSProperties, type KeyboardEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   AlertTriangle,
   BookMarked,
@@ -25,20 +25,19 @@ import { useTaskStore } from '@/store/taskStore'
 import { useSourceNavigationStore } from '@/store/sourceNavigationStore'
 import {
   createReviewBankController,
-  type ReviewFilterKind,
 } from '@/utils/reviewBankState'
 import { notifyReviewChanged } from '@/utils/reviewReminder'
 import ReviewReminderSettingsRow from '@/components/ReviewReminderSettingsRow'
 import { useNavigate } from 'react-router-dom'
+import Segmented from '@/components/ui/segmented'
 
 const TopicQuizDialog = lazy(() => import('@/components/TopicQuizDialog'))
 const AudioStudyBar = lazy(() => import('@/components/AudioStudyBar'))
 const FlashcardSessionModal = lazy(() => import('@/components/FlashcardSessionModal'))
 
-const FILTER_TABS: readonly ReviewFilterKind[] = ['all', 'wrong_quiz', 'pit']
 
 const REVIEW_ACTION_BTN = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-[var(--surface-border)] bg-[color-mix(in_srgb,var(--surface-raised)_82%,transparent)] px-2.5 text-[11.5px] font-medium text-foreground whitespace-nowrap transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-45'
-const REVIEW_ACTION_ACCENT_BTN = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--reading-accent,var(--primary))_38%,transparent)] bg-[color-mix(in_srgb,var(--reading-accent,var(--primary))_12%,transparent)] px-2.5 text-[11.5px] font-medium text-[var(--reading-accent,var(--primary))] whitespace-nowrap transition-colors hover:bg-[color-mix(in_srgb,var(--reading-accent,var(--primary))_20%,transparent)] disabled:opacity-45'
+const REVIEW_ACTION_ACCENT_BTN = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--reading-accent,var(--primary))_38%,transparent)] bg-[color-mix(in_srgb,var(--reading-accent,var(--primary))_12%,var(--surface-raised))] px-2.5 text-[11.5px] font-medium text-[color-mix(in_srgb,var(--reading-accent,var(--primary))_86%,var(--text-emphasis))] whitespace-nowrap transition-colors hover:bg-[color-mix(in_srgb,var(--reading-accent,var(--primary))_20%,transparent)] disabled:opacity-45'
 
 function formatSrsBadge(item: ReviewBankItem): string | null {
   if (item.mastered) return null
@@ -126,18 +125,6 @@ export default function ReviewBankDialog({
     navigate('/?view=read')
   }
 
-  const activeIndex = FILTER_TABS.indexOf(kind)
-  const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft' && event.key !== 'Home' && event.key !== 'End') return
-    event.preventDefault()
-    const nextIndex = event.key === 'Home'
-      ? 0
-      : event.key === 'End'
-        ? FILTER_TABS.length - 1
-        : (activeIndex + (event.key === 'ArrowRight' ? 1 : -1) + FILTER_TABS.length) % FILTER_TABS.length
-    controller.setKind(FILTER_TABS[nextIndex])
-  }
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="review-bank-dialog sm:max-w-2xl">
@@ -165,39 +152,18 @@ export default function ReviewBankDialog({
                 <Headphones size={12} strokeWidth={1.7} aria-hidden="true" />
                 听今日错题
               </button>
-              <div
-                className="inline-flex items-center rounded-full border border-[var(--surface-hairline)] bg-[var(--surface-input)] p-[3px] text-[11px]"
-                role="radiogroup"
-                aria-label="复习状态筛选"
-              >
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={statusFilter === 'due'}
-                  className={`inline-flex items-center justify-center rounded-full px-2.5 py-1 leading-none transition-colors ${statusFilter === 'due' ? 'bg-[var(--surface-raised)] font-medium text-[var(--reading-accent,var(--primary))] shadow-[inset_0_0_0_1px_var(--surface-hairline)]' : 'text-muted-foreground hover:text-foreground'}`}
-                  onClick={() => controller.setStatusFilter('due')}
-                >
-                  今日到期{typeof counts.due_total === 'number' ? ` (${counts.due_total})` : ''}
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={statusFilter === 'pending'}
-                  className={`inline-flex items-center justify-center rounded-full px-2.5 py-1 leading-none transition-colors ${statusFilter === 'pending' ? 'bg-[var(--surface-raised)] font-medium text-[var(--reading-accent,var(--primary))] shadow-[inset_0_0_0_1px_var(--surface-hairline)]' : 'text-muted-foreground hover:text-foreground'}`}
-                  onClick={() => controller.setStatusFilter('pending')}
-                >
-                  待复习{typeof counts.pending_total === 'number' ? ` (${counts.pending_total})` : ''}
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={statusFilter === 'mastered'}
-                  className={`inline-flex items-center justify-center rounded-full px-2.5 py-1 leading-none transition-colors ${statusFilter === 'mastered' ? 'bg-[var(--surface-raised)] font-medium text-[var(--reading-accent,var(--primary))] shadow-[inset_0_0_0_1px_var(--surface-hairline)]' : 'text-muted-foreground hover:text-foreground'}`}
-                  onClick={() => controller.setStatusFilter('mastered')}
-                >
-                  已掌握{typeof counts.mastered_total === 'number' ? ` (${counts.mastered_total})` : ''}
-                </button>
-              </div>
+              <Segmented
+                kind="radio"
+                label="复习状态筛选"
+                className="codex-segmented--compact"
+                value={statusFilter}
+                onChange={value => controller.setStatusFilter(value)}
+                options={[
+                  { value: 'due', label: `今日到期${typeof counts.due_total === 'number' ? ` (${counts.due_total})` : ''}` },
+                  { value: 'pending', label: `待复习${typeof counts.pending_total === 'number' ? ` (${counts.pending_total})` : ''}` },
+                  { value: 'mastered', label: `已掌握${typeof counts.mastered_total === 'number' ? ` (${counts.mastered_total})` : ''}` },
+                ]}
+              />
             </div>
           </div>
           <DialogDescription>
@@ -205,32 +171,18 @@ export default function ReviewBankDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div
-          className="codex-segmented shrink-0"
-          role="tablist"
-          aria-label="复习类型"
-          data-active-index={activeIndex}
-          style={{ '--segment-count': 3, '--segment-index': activeIndex } as CSSProperties}
-          onKeyDown={handleTabKeyDown}
-        >
-          <span className="codex-segmented-thumb" aria-hidden="true" />
-          {([
-            { id: 'all', label: `全部${currentData ? ` (${currentData.total})` : ''}` },
-            { id: 'wrong_quiz', label: `错题${currentData ? ` (${currentData.wrong_quiz_count})` : ''}` },
-            { id: 'pit', label: `高频避坑${currentData ? ` (${currentData.pit_count})` : ''}` },
-          ] as const).map(tab => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={kind === tab.id}
-              className={`codex-segmented-tab text-xs ${kind === tab.id ? 'is-active' : ''}`}
-              onClick={() => controller.setKind(tab.id)}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          kind="tabs"
+          label="复习类型"
+          className="shrink-0"
+          value={kind}
+          onChange={value => controller.setKind(value)}
+          options={[
+            { value: 'all', label: `全部${currentData ? ` (${currentData.total})` : ''}` },
+            { value: 'wrong_quiz', label: `错题${currentData ? ` (${currentData.wrong_quiz_count})` : ''}` },
+            { value: 'pit', label: `高频避坑${currentData ? ` (${currentData.pit_count})` : ''}` },
+          ]}
+        />
 
         <div className="review-bank-panel px-0.5 pr-2" role="tabpanel" aria-label="复习条目列表">
           {phase === 'loading' ? (
@@ -289,7 +241,7 @@ export default function ReviewBankDialog({
                             {item.kind === 'wrong_quiz' ? '错题' : <><AlertTriangle size={11} strokeWidth={1.7} />避坑</>}
                           </span>
                           <span className="truncate font-medium text-foreground/85">{item.note_title}</span>
-                          {item.section_title && <span className="truncate opacity-75">· {item.section_title}</span>}
+                          {item.section_title && <span className="truncate">· {item.section_title}</span>}
                           {item.review_count ? <span className="opacity-65">· 复习 {item.review_count} 次</span> : null}
                           {(() => {
                             const srsLabel = formatSrsBadge(item)

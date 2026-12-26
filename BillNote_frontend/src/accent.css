@@ -72,7 +72,11 @@ html[data-accent] {
   --control-active-foreground:var(--primary-foreground);
   --action-primary-bg:var(--primary);
   --action-primary-fg:var(--primary-foreground);
-  --control-off:#d2d5dc;
+  --control-off:#b9bec9;
+  --segment-track:color-mix(in srgb,var(--surface-text) 9%,transparent);
+  --segment-thumb:#ffffff;
+  --segment-thumb-shadow:inset 0 0 0 1px rgba(15,23,42,0.16),0 1px 3px rgba(15,23,42,0.14);
+  --destructive:#c81e1e;
   --control-thumb:#ffffff;
   --control-off-thumb:#ffffff;
   --focus-ring:var(--primary);
@@ -111,7 +115,11 @@ html.dark[data-accent] {
   --surface-user-message:color-mix(in srgb,var(--primary) 11%,#26282e);
   --surface-user-border:rgba(255,255,255,0.08);
   --text-emphasis:#ffffff;
-  --control-off:#464a54;
+  --control-off:#5a5f6b;
+  --segment-track:color-mix(in srgb,#ffffff 8%,transparent);
+  --segment-thumb:#474b55;
+  --segment-thumb-shadow:inset 0 0 0 1px rgba(255,255,255,0.20),0 1px 3px rgba(0,0,0,0.30);
+  --destructive:oklch(0.704 0.191 22.216);
   --control-thumb:#16181c;
   --control-off-thumb:#d2d6df;
   --surface-shadow:0 14px 36px rgba(0,0,0,0.34);
@@ -196,7 +204,7 @@ html[data-accent] :is(.reader-body .markdown-body,.mindmap-reader .markmap-forei
 }
 html[data-accent] ::selection { background:color-mix(in srgb,var(--primary) 22%,transparent); color:var(--text-emphasis); }
 html[data-accent] :is(input,textarea,[contenteditable=true]) { caret-color:var(--primary); }
-html[data-accent] :is(.workspace-topbar,.reader-tools) button[aria-pressed=true]:not(.codex-segmented-tab) { background:var(--surface-selected); color:var(--text-emphasis); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--primary) 20%,transparent); }
+html[data-accent] :is(.workspace-topbar,.reader-tools) button[aria-pressed=true]:not(.codex-segmented-tab,.is-primary) { background:var(--surface-selected); color:var(--text-emphasis); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--primary) 20%,transparent); }
 html[data-accent] [data-slot=select-trigger]:not(:disabled) > svg { opacity:1; }
 html[data-accent] [data-slot=select-item]:is([data-highlighted],[data-state=checked]) svg { color:inherit; }
 html[data-accent] ::-webkit-scrollbar { width:8px; height:8px; }

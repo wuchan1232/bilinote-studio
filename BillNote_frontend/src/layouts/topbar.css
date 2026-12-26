@@ -72,14 +72,10 @@
 }
 .topbar-mode .codex-segmented-tab {
   padding: 0 4px;
-  font-size: 12px;
-  white-space: nowrap;
-}
-.topbar-mode .codex-segmented-tab:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
 }
 .topbar-edit-history {
+  border-radius: 10px;
+  background: var(--segment-track);
   display: grid;
   grid-template-columns: 1fr 1fr;
   align-items: center;
@@ -220,6 +216,11 @@
   background: var(--surface-selected);
   color: var(--text-emphasis);
   box-shadow: none;
+}
+.workspace-topbar-btn.is-primary,
+.workspace-topbar-btn.is-primary:hover:not(:disabled) {
+  background: var(--action-primary-bg);
+  color: var(--action-primary-fg);
 }
 .workspace-topbar .note-version-trigger {
   height: 28px;

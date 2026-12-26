@@ -96,49 +96,6 @@ html.dark .distill-queue-inline {
 }
 
 /* 极简三档提醒切换胶囊 */
-.distill-notify-switch {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--surface-text) 6%, transparent);
-  border: 1px solid var(--surface-hairline);
-}
-
-html.dark .distill-notify-switch {
-  background: color-mix(in srgb, #ffffff 7%, transparent);
-}
-
-.distill-notify-option {
-  height: 21px;
-  padding: 0 7px;
-  border-radius: 999px;
-  border: 0;
-  background: transparent;
-  color: var(--muted-foreground);
-  font-size: 10.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 160ms var(--ease-apple), color 160ms var(--ease-apple);
-}
-
-.distill-notify-option:hover {
-  color: var(--foreground);
-}
-
-.distill-notify-option[aria-checked="true"] {
-  background: var(--surface-raised);
-  color: var(--reading-accent, var(--primary));
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
-}
-
-html.dark .distill-notify-option[aria-checked="true"] {
-  background: color-mix(in srgb, #ffffff 14%, transparent);
-  color: var(--foreground);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
-}
-
 .distill-queue-close {
   width: 24px;
   height: 24px;

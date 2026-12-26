@@ -65,7 +65,7 @@ const FolderSidebar = ({ tasks, archived, disabled, onCreate, onRename, onDelete
       {folderRows.map(folder => {
         const system = folder.id === DEFAULT_FOLDER_ID
         const selected = selectedFolderId === folder.id
-        return <div key={folder.id} className={cn('group library-folder-row', selected && 'is-selected')}>
+        return <div key={folder.id} className={cn('group library-folder-row', selected && 'is-selected')} data-actions={disabled || folder.id === ALL_FOLDER_ID ? 0 : (count(folder.id) > 0 ? 1 : 0) + (system ? 0 : 2)}>
           <button type="button" disabled={disabled} aria-current={selected ? 'true' : undefined} onClick={() => {
             selectFolder(folder.id)
             const search = useLibrarySearchStore.getState()
@@ -74,9 +74,9 @@ const FolderSidebar = ({ tasks, archived, disabled, onCreate, onRename, onDelete
             className="flex min-w-0 flex-1 items-center gap-1.5 rounded-[9px] px-2 py-1.5 text-left text-xs hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed">
             {selected ? <FolderOpen className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.6} /> : <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.6} />}
             <span className="min-w-0 flex-1 truncate">{folder.name}</span>
-            <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{count(folder.id)}</span>
+            <span className="library-folder-count">{count(folder.id)}</span>
           </button>
-          {!disabled && folder.id !== ALL_FOLDER_ID && <div className="flex shrink-0 items-center gap-0.5 pr-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+          {!disabled && folder.id !== ALL_FOLDER_ID && <div className="library-folder-actions">
             {count(folder.id) > 0 && (
               <button type="button" className="library-folder-action" title="专题综合自测" aria-label={`${folder.name}专题综合自测`} onClick={() => setQuizFolderId(folder.id)}><Layers className="h-3 w-3" strokeWidth={1.55} /></button>
             )}

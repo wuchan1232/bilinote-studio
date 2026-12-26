@@ -69,15 +69,14 @@
   width: 100%;
   height: 32px;
   padding: 5px 11px;
-  border: 1px solid transparent;
+  border: 1px solid var(--surface-border);
   border-radius: 9px;
-  background: color-mix(in srgb, var(--surface-text) 5%, transparent);
+  background: var(--surface-raised);
   color: var(--foreground);
   font-size: 13px;
   transition: background-color 150ms var(--ease-apple), border-color 150ms var(--ease-apple), box-shadow 150ms var(--ease-apple);
 }
-.dark .api-settings input:not([type=checkbox]) { background: color-mix(in srgb, #ffffff 5.5%, transparent); }
-.api-settings input:not([type=checkbox]):hover:not(:disabled):not(:focus) { background: color-mix(in srgb, var(--surface-text) 7%, transparent); }
+.api-settings input:not([type=checkbox]):hover:not(:disabled):not(:focus) { border-color: var(--surface-border-strong); }
 .api-settings input:not([type=checkbox]):focus {
   background: var(--surface-raised);
   border-color: color-mix(in srgb, var(--focus-ring, var(--primary)) 52%, transparent);
@@ -99,9 +98,7 @@
   margin: 0;
   padding: 0 11px;
   font-size: 13px;
-  border: 1px solid transparent;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--surface-text) 5%, transparent);
 }
 /* Keep fixed-width row selects aligned with settings rows instead of stretching to 100% and crushing the label column. */
 .api-settings .settings-row > .choice-trigger,
@@ -109,8 +106,6 @@
   width: var(--settings-control-width);
   max-width: 100%;
 }
-.dark .api-settings .choice-trigger { background: color-mix(in srgb, #ffffff 5.5%, transparent); }
-.api-settings .choice-trigger:hover:not(:disabled) { background: var(--surface-hover); }
 .api-input-action { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .api-input-action > input { flex: 1; }
 .api-icon-button {
@@ -187,7 +182,7 @@
 .api-remote-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .api-model-footer { margin-top: 8px; font-size: 11px; }
 .api-provider-group-title { display: flex; align-items: center; gap: 6px; color: var(--settings-heading-muted, var(--muted-foreground)); font-size: max(12px, calc(var(--ui-font-size) - 1px)); font-weight: 600; margin: 12px 0 6px; }
-.api-provider-group-title > span { opacity: 0.78; font-variant-numeric: tabular-nums; }
+.api-provider-group-title > span { font-variant-numeric: tabular-nums; }
 .api-provider-list { padding: 0 16px; margin-bottom: 6px; border: 1px solid var(--surface-border); border-radius: 13px; background: var(--surface-panel); }
 .api-provider-row { display: flex; align-items: center; gap: 12px; padding: 9px 0; }
 .api-provider-row + .api-provider-row { border-top: 1px solid var(--surface-hairline); }

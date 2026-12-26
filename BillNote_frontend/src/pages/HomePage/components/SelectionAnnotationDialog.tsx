@@ -120,7 +120,7 @@ const SelectionAnnotationDialog = memo(function SelectionAnnotationDialog({
           <button
             type="button"
             disabled={saving || !detailInput.trim()}
-            className="rounded-full bg-[var(--reading-accent,var(--primary))] px-3.5 py-1 text-xs font-medium text-white hover:opacity-90 disabled:opacity-45"
+            className="rounded-full bg-[var(--action-primary-bg)] px-3.5 py-1 text-xs font-medium text-[var(--action-primary-fg)] hover:opacity-90 disabled:opacity-45"
             onClick={() => void submitManualAnnotation()}
           >
             {saving ? '保存中…' : '保存批注'}

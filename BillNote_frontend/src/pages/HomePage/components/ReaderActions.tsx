@@ -26,7 +26,7 @@ export function ReaderActions({ disabled, editable, editing, onEditing, studying
     <>
       <button
         type="button"
-        className="workspace-topbar-btn"
+        className={`workspace-topbar-btn ${editing ? 'is-primary' : ''}`}
         disabled={disabled || !editable}
         aria-pressed={editing}
         aria-label={editing ? '退出编辑模式' : '进入编辑模式'}

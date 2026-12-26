@@ -54,7 +54,7 @@ export default function ReviewRailButton() {
           <span>{title}</span>
           <button
             type="button"
-            className="rounded-full bg-[var(--reading-accent,var(--primary))] px-2.5 py-1 text-xs font-medium text-white"
+            className="rounded-full bg-[var(--action-primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--action-primary-fg)]"
             onClick={() => {
               toast.dismiss(t.id)
               openReview()

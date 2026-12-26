@@ -18,7 +18,8 @@ export const cases = [
       await page.sleep(400)
       const seen = await page.record(() => document.querySelector('.workspace-body').scrollLeft, () => page.click('.ask-pill'))
       assert.deepEqual(seen, [0], `打开过程中的横向滚动：${seen}`)
-      assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'TEXTAREA', '输入框应获得焦点')
+      // 面板按需载入，机器忙时会晚一点
+      await page.waitFor('.workspace-body textarea:focus')
       await page.evaluate(() => { document.querySelector('.workspace-body').scrollLeft = 12 })
       assert.equal(await scrollLeft(), 0, '工作区不应能被程序横向滚动')
     },

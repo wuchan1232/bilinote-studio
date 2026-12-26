@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArchiveRestore, Download, Loader2, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import ChoiceSelect from '@/components/ChoiceSelect'
+import { Switch } from '@/components/ui/switch'
 import {
   clearTempMediaCache,
   downloadLibraryBackup,
@@ -354,14 +355,7 @@ export default function StoragePage() {
           {playbackError ? (
             <button type="button" className="settings-button" onClick={() => void loadPlaybackPolicy()}>重新读取</button>
           ) : (
-            <ChoiceSelect
-              label="低码率回看缓存"
-              disabled={playbackBusy || !playbackPolicy}
-              value={playbackPolicy?.enabled ? 'on' : 'off'}
-              displayValue={!playbackPolicy ? '读取中…' : undefined}
-              onChange={value => void savePlaybackPolicy({ enabled: value === 'on' })}
-              options={[{ value: 'off', label: '关闭（默认）' }, { value: 'on', label: '开启' }]}
-            />
+            <Switch aria-label="低码率回看缓存" disabled={playbackBusy || !playbackPolicy} checked={Boolean(playbackPolicy?.enabled)} onCheckedChange={value => void savePlaybackPolicy({ enabled: value })} />
           )}
         </div>
         {playbackPolicy?.enabled && (
@@ -419,7 +413,7 @@ export default function StoragePage() {
             type="button"
             disabled={exporting}
             onClick={() => void handleExportBackup()}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--reading-accent,var(--primary))] px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-55"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--action-primary-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--action-primary-fg)] hover:opacity-90 disabled:opacity-55"
           >
             {exporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
             <span>{exporting ? '正在导出…' : '导出备份'}</span>
@@ -476,7 +470,7 @@ export default function StoragePage() {
               <button
                 type="button"
                 disabled={restoring}
-                className="inline-flex items-center gap-1 rounded-full bg-[var(--reading-accent,var(--primary))] px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--action-primary-bg)] px-3 py-1 text-xs font-medium text-[var(--action-primary-fg)] disabled:opacity-50"
                 onClick={() => void handleRestoreConfirm()}
               >
                 {restoring && <Loader2 size={12} className="animate-spin" />}
