@@ -55,6 +55,49 @@ class RetentionConflict(ValueError):
                          '会话或保留设置已变化，请重新查看覆盖名单并确认')
 
 
+class _TurnStopped(ValueError):
+    stopped = True
+
+
+class _TurnCancel(dict):
+    """One SSE reader and one worker share this state, never a whole session."""
+
+    def __init__(self):
+        super().__init__(cancelled=False)
+        self.key = None
+        self.finished = False
+
+    def check(self, key):
+        if self.key != key or self['cancelled']:
+            raise _TurnStopped('此任务已停止')
+
+    def disconnect(self):
+        with LOCK:
+            if self.finished or self['cancelled']:
+                return
+            self['cancelled'] = True
+            close = self.get('stream_close')
+        self._close(close)
+
+    @staticmethod
+    def _close(close):
+        if close:
+            try:
+                close()
+            except Exception:
+                pass
+
+    def __setitem__(self, key, value):
+        if key != 'stream_close':
+            return super().__setitem__(key, value)
+        # Handle a disconnect that raced with the provider publishing its handle.
+        with LOCK:
+            super().__setitem__(key, value)
+            stopped = self['cancelled']
+        if stopped:
+            self._close(value)
+
+
 def _start_active(session_id):
     token = uuid.uuid4().hex
     ACTIVE[session_id] = token
@@ -426,6 +469,10 @@ def _live(state):
         session = _load(db, state['session_id'])
         if session['revision'] != state['revision'] or session['status'] == 'cancelled':
             raise ValueError('此任务已被停止或新消息替代，晚到结果已丢弃')
+        key = (state['session_id'], state['revision'])
+        turn = STREAMS.get(key)
+        if isinstance(turn, _TurnCancel):
+            turn.check(key)
         return session
 
 
@@ -544,10 +591,11 @@ def _confirmation(text):
 
 def _stream_callbacks(state):
     key = (state['session_id'], state['revision'])
-    stream_state = {'cancelled': False}
     with LOCK:
         _live(state)
-        STREAMS[key] = stream_state
+        stream_state = STREAMS.setdefault(key, {'cancelled': False})
+        if isinstance(stream_state, _TurnCancel):
+            stream_state.check(key)
     text, last_save, save_interval = '', 0.0, .15
 
     def cancelled():
@@ -830,7 +878,10 @@ def _config(session):
     return {'configurable': {'thread_id': session['graph_thread']}, 'callbacks': []}
 
 
-def message(session_id, data, *, live_sink=None):
+def message(session_id, data, *, live_sink=None, turn_cancel=None):
+    if turn_cancel is not None:
+        with LOCK:
+            turn_cancel.check(None)
     if data['instruction'].strip().lower() in ('/compact', '压缩上下文'):
         return compact(session_id, {**{key: data[key] for key in
                                    ('expected_revision', 'request_id', 'provider_id', 'model_name')},
@@ -853,8 +904,11 @@ def message(session_id, data, *, live_sink=None):
             return _public(session)
         if session.get('plan') and session['status'] == 'awaiting_approval':
             _history(session, 'assistant', '上一版计划已失效；需要重新确认新计划。', 'superseded')
-        session['revision'] += 1
-        revision = session['revision']
+        revision = session['revision'] + 1
+        key = (session_id, revision)
+        if turn_cancel is not None:
+            turn_cancel.check(None)
+        session['revision'] = revision
         session.update(
             status='planning', plan=None, error=None, error_details=None, result=None, context=None,
             streaming_reply='', streaming_tool_events=[], streaming_work_log=[], streaming_phase='preparing',
@@ -876,7 +930,23 @@ def message(session_id, data, *, live_sink=None):
         _save(db, session)
         token = _start_active(session_id)
         if live_sink is not None:
-            LIVE_SINKS[(session_id, revision)] = live_sink
+            LIVE_SINKS[key] = live_sink
+        if turn_cancel is not None:
+            turn_cancel.key = key
+            STREAMS[key] = turn_cancel
+
+    retired = False
+
+    def retire():
+        nonlocal retired
+        if not retired:
+            LIVE_SINKS.pop(key, None)
+            STREAMS.pop(key, None)
+            if turn_cancel is not None:
+                turn_cancel.finished = True
+            _finish_active(session_id, token)
+            retired = True
+
     try:
         with _graph() as graph:
             output = graph.invoke({
@@ -895,7 +965,10 @@ def message(session_id, data, *, live_sink=None):
         with LOCK, _db() as db:
             session = _load(db, session_id)
             if session['revision'] != revision:
+                retire()
                 return _public(session)
+            if turn_cancel is not None:
+                turn_cancel.check(key)
             status = 'awaiting_approval' if output.get('__interrupt__') else 'completed'
             plan = output.get('plan')
             session.update(
@@ -929,6 +1002,7 @@ def message(session_id, data, *, live_sink=None):
             _clear_streaming(session)
             _event(session, status, output['text'])
             _save(db, session)
+            retire()
             return _public(session)
     except Exception as exc:
         detail = str(exc) if isinstance(exc, SafeAIError) else model_error(exc)
@@ -937,7 +1011,7 @@ def message(session_id, data, *, live_sink=None):
             if session['revision'] == revision:
                 work_log = _pending_work_log(session)
                 # We closed this stream ourselves, so its error says nothing about the model.
-                stopped = getattr(exc, 'stopped', False)
+                stopped = (turn_cancel is not None and turn_cancel['cancelled']) or getattr(exc, 'stopped', False)
                 session.update(
                     status='cancelled' if stopped else 'failed',
                     error=None if stopped else detail,
@@ -959,12 +1033,11 @@ def message(session_id, data, *, live_sink=None):
                 _clear_streaming(session)
                 _event(session, session['status'], STOPPED_EVENT if stopped else '任务失败，没有执行修改')
                 _save(db, session)
+            retire()
             return _public(session)
     finally:
         with LOCK:
-            LIVE_SINKS.pop((session_id, revision), None)
-            STREAMS.pop((session_id, revision), None)
-            _finish_active(session_id, token)
+            retire()
 
 
 def action(session_id, kind, data):
@@ -993,7 +1066,9 @@ def action(session_id, kind, data):
                 recorded = session['status'] == 'cancelled' and session_id not in ACTIVE
                 work_log = _pending_work_log(session)
                 stream_state = STREAMS.get((session_id, session['revision']))
-                if stream_state is not None:
+                if isinstance(stream_state, _TurnCancel):
+                    stream_state.disconnect()
+                elif stream_state is not None:
                     stream_state['cancelled'] = True
                     close_stream = stream_state.get('stream_close')
                     if close_stream:
@@ -1063,7 +1138,7 @@ def stream_message(session_id, data, cancellation=None):
     """Bridge unified LangGraph message execution to real-time SSE frames."""
     event_queue = queue.Queue()
     sentinel = object()
-    done_flag = {'finished': False}
+    turn_cancel = _TurnCancel()
 
     def on_live_event(raw):
         etype = raw.get('type')
@@ -1091,7 +1166,7 @@ def stream_message(session_id, data, cancellation=None):
 
     def runner():
         try:
-            result = message(session_id, data, live_sink=on_live_event)
+            result = message(session_id, data, live_sink=on_live_event, turn_cancel=turn_cancel)
             event_queue.put({'type': 'done', 'session': result})
         except SafeAIError as exc:
             event_queue.put({'type': 'error', 'code': 500, 'msg': str(exc), 'data': {'error_details': exc.details}})
@@ -1103,10 +1178,11 @@ def stream_message(session_id, data, cancellation=None):
             detail = str(exc) if isinstance(exc, RuntimeError) else '知识助手流式请求失败，请检查所选模型连接或后端日志'
             event_queue.put({'type': 'error', 'code': 500, 'msg': detail})
         finally:
-            done_flag['finished'] = True
             event_queue.put(sentinel)
 
     yield {'type': 'meta', 'session_id': session_id, 'expected_revision': data.get('expected_revision')}
+    if cancellation and cancellation.get('cancelled'):
+        return
     worker = threading.Thread(target=runner, daemon=True)
     worker.start()
     try:
@@ -1121,17 +1197,7 @@ def stream_message(session_id, data, cancellation=None):
                 break
             yield item
     finally:
-        if not done_flag['finished']:
-            with LOCK:
-                for (sid, _rev), st in list(STREAMS.items()):
-                    if sid == session_id:
-                        st['cancelled'] = True
-                        close_stream = st.get('stream_close')
-                        if close_stream:
-                            try:
-                                close_stream()
-                            except Exception:
-                                pass
+        turn_cancel.disconnect()
 
 
 def enqueue_session_candidates(session_id, data):

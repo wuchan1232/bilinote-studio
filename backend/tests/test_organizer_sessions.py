@@ -6,6 +6,7 @@ import types
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -1205,6 +1206,146 @@ class OrganizerSessionsTest(unittest.TestCase):
         self.assertEqual(result['status'], 'failed')
         self.assertIsNone(result['plan'])
         self.assertIn('没有可执行计划', result['error'])
+
+
+class TurnCancellationTest(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        p = patch.object(sessions, 'SESSION_ROOT', Path(self.root.name))
+        p.start()
+        self.addCleanup(p.stop)
+        self.sid = sessions.create()['session_id']
+
+    def data(self, revision):
+        return {'instruction': '解释', 'provider_id': 'fake', 'model_name': 'fake',
+                'expected_revision': revision, 'request_id': uuid.uuid4().hex}
+
+    def graph(self, invoke):
+        return patch.object(sessions, '_graph',
+                            lambda: nullcontext(types.SimpleNamespace(invoke=invoke)))
+
+    def test_disconnect_before_stream_registration(self):
+        release, finished, started = (threading.Event() for _ in range(3))
+        real_message = sessions.message
+
+        def tracked(*args, **kwargs):
+            try:
+                return real_message(*args, **kwargs)
+            finally:
+                finished.set()
+
+        def invoke(state, config):
+            sessions.LIVE_SINKS[(self.sid, state['revision'])]({'type': 'status'})
+            if not release.wait(5):
+                raise AssertionError('worker did not resume')
+            sessions._stream_callbacks(state)
+            started.set()
+            return {'text': 'ok'}
+
+        with self.graph(invoke), patch.object(sessions, 'message', tracked):
+            reader = sessions.stream_message(self.sid, self.data(0))
+            try:
+                self.assertEqual(next(reader)['type'], 'meta')
+                self.assertEqual(next(reader)['type'], 'work')
+            finally:
+                reader.close()
+                release.set()
+            self.assertTrue(finished.wait(5))
+        self.assertFalse(started.is_set(), 'disconnected before upstream registration')
+        self.assertEqual(sessions.get(self.sid)['status'], 'cancelled')
+
+    def test_old_reader_close_leaves_next_turn_running(self):
+        old_returned, release_old, new_ready, release_new, new_closed, finished = (
+            threading.Event() for _ in range(6))
+        real_message = sessions.message
+
+        def tracked(*args, **kwargs):
+            try:
+                result = real_message(*args, **kwargs)
+                old_returned.set()
+                if not release_old.wait(5):
+                    raise AssertionError('old reader did not close')
+                return result
+            finally:
+                finished.set()
+
+        def invoke(state, config):
+            _, _, st = sessions._stream_callbacks(state)
+            if state['revision'] == 1:
+                sessions.LIVE_SINKS[(self.sid, 1)]({'type': 'status'})
+            else:
+                st['stream_close'] = new_closed.set
+                new_ready.set()
+                if not release_new.wait(5):
+                    raise AssertionError('new worker did not resume')
+                if st['cancelled']:
+                    raise ValueError('unexpected stop')
+            return {'text': 'ok'}
+
+        with self.graph(invoke), patch.object(sessions, 'message', tracked), ThreadPoolExecutor(1) as pool:
+            reader = sessions.stream_message(self.sid, self.data(0))
+            try:
+                self.assertEqual(next(reader)['type'], 'meta')
+                self.assertEqual(next(reader)['type'], 'work')
+                self.assertTrue(old_returned.wait(5))
+                new = pool.submit(real_message, self.sid, self.data(1))
+                self.assertTrue(new_ready.wait(5))
+                reader.close()
+                self.assertFalse(new_closed.is_set(), 'old close must not touch a newer request')
+            finally:
+                reader.close()
+                release_old.set()
+                release_new.set()
+            self.assertEqual(new.result(5)['status'], 'completed')
+            self.assertTrue(finished.wait(5))
+
+    def test_cancel_after_terminal_commit_records_one_stop(self):
+        committed, resume = threading.Event(), threading.Event()
+        state = threading.local()
+        lock, save = sessions.LOCK, sessions._save
+
+        class Gate:
+            def __enter__(self):
+                lock.acquire()
+                return self
+
+            def __exit__(self, *exc):
+                lock.release()
+                if getattr(state, 'pause', False):
+                    state.pause = False
+                    committed.set()
+                    if not resume.wait(5):
+                        raise AssertionError('worker did not resume')
+
+        def observe(db, record):
+            save(db, record)
+            if getattr(state, 'worker', False) and record['status'] == 'cancelled':
+                state.pause = True
+
+        def invoke(*args):
+            exc = ValueError('stopped')
+            exc.stopped = True
+            raise exc
+
+        def work():
+            state.worker = True
+            return sessions.message(self.sid, self.data(0))
+
+        with self.graph(invoke), patch.object(sessions, 'LOCK', Gate()), patch.object(
+                sessions, '_save', observe), ThreadPoolExecutor(1) as pool:
+            future = pool.submit(work)
+            try:
+                self.assertTrue(committed.wait(5))
+                result = sessions.action(self.sid, 'cancel',
+                                         {'expected_revision': 1, 'request_id': uuid.uuid4().hex})
+                self.assertEqual([e['phase'] for e in result['history'] if e['role'] == 'assistant'],
+                                 ['cancelled'])
+                self.assertEqual(sum(e['type'] == 'cancelled' for e in result['events']), 1)
+                self.assertNotIn(self.sid, sessions.ACTIVE)
+            finally:
+                resume.set()
+            self.assertEqual(future.result(5)['status'], 'cancelled')
 
 
 if __name__ == '__main__':
