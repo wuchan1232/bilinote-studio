@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 mod app_updater;
 mod desktop;
+#[cfg(target_os = "windows")]
+mod child_job;
 mod edition;
 #[cfg(target_os = "windows")]
 mod startup_gate;
@@ -415,6 +417,11 @@ fn spawn_backend_sidecar(app_handle: &tauri::AppHandle) -> Result<CommandChild, 
         .current_dir(sidecar_dir)
         .spawn()
         .map_err(|e| format!("spawn sidecar 失败: {}", e))?;
+    // 正常退出仍由 kill_backend_sidecar 处理；这里兜住外壳崩溃或被强制结束的情况。
+    #[cfg(target_os = "windows")]
+    if let Err(error) = child_job::end_with_this_process(child.pid()) {
+        eprintln!("后端未能绑定到外壳进程，外壳异常退出后可能残留: {error}");
+    }
 
     // 异步监听 stdout / stderr / terminated 事件，转发到前端 webview
     let app_handle_for_listener = app_handle.clone();
