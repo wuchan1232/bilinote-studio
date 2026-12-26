@@ -134,12 +134,8 @@ def find_related_notes(task_id: str, *, limit: int = 3) -> list[dict[str, Any]]:
     target_profile: dict[str, Any] | None = None
     candidates: list[dict[str, Any]] = []
 
-    for cid, folder in note_storage.library_folders():
-        manifest_path = folder / "_meta" / "manifest.json"
-        if not manifest_path.is_file() or manifest_path.is_symlink():
-            continue
+    for cid, folder, manifest in note_storage.library_manifests():
         try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             if manifest.get("deletion_pending"):
                 continue
             task = manifest.get("task") or {}

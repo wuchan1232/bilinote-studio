@@ -170,6 +170,46 @@ class DeckTests(unittest.TestCase):
         self.assertEqual({c["task_id"] for c in learning.query_flashcard_deck(status="all")["cards"]}, {self.tid})
         self.assertEqual(learning.query_review_bank(status="due")["counts"]["due_total"], 2)
 
+    def test_writes_reject_damaged_children_without_changing_original(self):
+        path = self.folder / "_meta" / "learning_state.json"
+        tid = self.tid
+        writes = (lambda: learning.update_learning_state(tid, {}),
+                  lambda: learning.add_user_annotation(tid, {"detail": "title"}),
+                  lambda: learning.update_user_annotation(tid, "x", {"detail": "y"}),
+                  lambda: learning.delete_user_annotation(tid, "x"),
+                  lambda: learning.create_flashcard(tid, {"card_type": "qa", "front": "x", "back": "y"}),
+                  lambda: learning.update_flashcard(tid, "x", {"back": "y"}),
+                  lambda: learning.delete_flashcard(tid, "x"),
+                  lambda: learning.record_quiz_practice(tid, "s", mastered=True),
+                  lambda: learning.set_pit_mastered(tid, "s", "a", mastered=True),
+                  lambda: learning.rate_flashcard(task_id=tid, source_kind="qa", card_id="x", mastered=True))
+        samples = [{"flashcards": {}}, {"user_annotations": {}}, {"quiz_attempts": []},
+                   {"pinned_annotations": []}, {"pit_statuses": []}, {"checklist_states": []},
+                   {"quiz_attempts": {"s": 0}}, {"pit_statuses": {"p": []}},
+                   {"pinned_annotations": {"p": []}}, {"checklist_states": {"c": "false"}},
+                   {"updated_at": 1}, {"flashcards": ["broken"]}, {"flashcards": [{"id": "x"}]},
+                   {"user_annotations": [{"id": "x", "detail": {"bad": True}}]}]
+        for sample in samples:
+            raw = (json.dumps(sample, indent=3) + "\n").encode()
+            for i, write in enumerate(writes):
+                with self.subTest(sample=sample, operation=i):
+                    path.write_bytes(raw)
+                    with self.assertRaisesRegex(learning.LearningStateError, "学习记录读取失败，原文件已保留"):
+                        write()
+                    self.assertEqual(path.read_bytes(), raw)
+
+    def test_deck_and_reminders_keep_notes_with_shared_id_suffix(self):
+        other = self.folder.parent / ("Second__group__" + self.tid)
+        (other / "_meta").mkdir(parents=True)
+        raw = json.loads((self.folder / "_meta" / "manifest.json").read_text(encoding="utf-8"))
+        long_id = "group__" + self.tid
+        raw.update(task_id=long_id)
+        raw["task"]["id"] = long_id
+        (other / "_meta" / "manifest.json").write_text(json.dumps(raw), encoding="utf-8")
+        self.assertEqual({c["task_id"] for c in learning.query_flashcard_deck(status="all")["cards"]},
+                         {self.tid, long_id})
+        self.assertEqual(learning.query_review_bank(status="due")["counts"]["due_total"], 2)
+
     def test_one_sharing_violation_keeps_the_saved_state(self):
         learning.update_learning_state(self.tid, {"checklist_states": {"a": True}})
         real, failures = Path.read_text, [PermissionError(13, "in use")]

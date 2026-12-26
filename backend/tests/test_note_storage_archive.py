@@ -302,6 +302,88 @@ class NoteStorageArchiveTest(unittest.TestCase):
         self.assertEqual([t["id"] for t in json.loads(reply.body)["data"]], ["lost"])
         self.assertEqual([t["id"] for t in storage.list_tasks()], ["lost"])
 
+    def test_import_preserves_server_versions_and_metadata_without_manifest(self):
+        task_id = "recover-history"
+        folder = self.root / f"Server title__{task_id}"
+        versions, meta = folder / "versions", folder / "_meta"
+        versions.mkdir(parents=True)
+        meta.mkdir()
+        structured = {"schema_version": 1, "sections": [{"id": "server"}]}
+        disk = {versions / "v1.md": "new server text", versions / "v1.json": json.dumps(structured),
+                versions / "v0.md": "older server text", folder / "笔记.md": "new server text",
+                meta / "transcript.json": '{"full_text":"server transcript"}',
+                meta / "result.json": '{"audio_meta":{"title":"Server title","video_id":"server"}}',
+                meta / "status.json": '{"status":"SUCCESS"}'}
+        for path, value in disk.items():
+            path.write_text(value, encoding="utf-8")
+        before = {p: p.read_bytes() for p in disk}
+        stale = dict(self.task(task_id), status="FAILED", markdown=[
+            {"ver_id": "v1", "content": "stale client text"},
+            {"ver_id": "v0", "content": "older server text"}])
+        rebuilt = storage.save_task(stale, import_legacy=True)
+        rows = rebuilt["markdown"]
+        self.assertEqual([(v["ver_id"], v["content"]) for v in rows[:2]],
+                         [("v1", "new server text"), ("v0", "older server text")])
+        self.assertEqual(rows[0]["structured"], structured)
+        self.assertEqual(len(rows), 3)
+        self.assertNotIn(rows[2]["ver_id"], {"v1", "v0"})
+        self.assertRegex(rows[2]["ver_id"], storage.TASK_ID)
+        self.assertEqual((versions / (rows[2]["ver_id"] + ".md")).read_text(encoding="utf-8"), "stale client text")
+        self.assertEqual({p: p.read_bytes() for p in disk}, before)
+        stored = json.loads((meta / "manifest.json").read_text(encoding="utf-8"))["task"]
+        self.assertEqual(stored["status"], "SUCCESS")
+        self.assertEqual(stored["transcript"]["full_text"], "server transcript")
+        self.assertEqual(stored["audioMeta"]["video_id"], "server")
+
+    def test_rebuild_retains_unindexed_current_and_structured_only_conflict(self):
+        task_id = "loose-body"
+        folder = self.root / ("Course__" + task_id)
+        directory = folder / "versions"
+        directory.mkdir(parents=True)
+        (directory / "history.md").write_text("same text", encoding="utf-8")
+        original = b'{"sections":[],"title":"disk"}'
+        (directory / "history.json").write_bytes(original)
+        (folder / "笔记.md").write_text("current from disk", encoding="utf-8")
+        stale = {"ver_id": "history", "content": "same text", "structured": {"sections": [], "title": "client"}}
+        with patch.object(storage, "_structured_module", return_value=None):
+            rebuilt = storage.save_task(self.task(task_id, [stale]), import_legacy=True)
+        head, history, copy = rebuilt["markdown"]
+        self.assertEqual(head["content"], "current from disk")
+        self.assertEqual((directory / (head["ver_id"] + ".md")).read_text(encoding="utf-8"), head["content"])
+        self.assertEqual((history["ver_id"], history["structured"]["title"]), ("history", "disk"))
+        self.assertNotEqual(copy["ver_id"], "history")
+        self.assertEqual(copy["structured"]["title"], "client")
+        self.assertEqual((directory / "history.json").read_bytes(), original)
+        self.assertEqual(json.loads((directory / (copy["ver_id"] + ".json")).read_text(encoding="utf-8"))["title"],
+                         "client")
+
+    def test_library_resolves_colliding_suffixes_from_manifests(self):
+        for name, tid in (("Title__a__b", "a__b"), ("Other__b", "b")):
+            meta = self.root / name / "_meta"
+            meta.mkdir(parents=True)
+            task = {"id": tid, "status": "SUCCESS", "audioMeta": {"title": "Shared course"},
+                    "markdown": [{"ver_id": "v", "content": "## Shared lesson"}]}
+            (meta / "manifest.json").write_text(json.dumps({"task": task}), encoding="utf-8")
+            (meta / "learning_state.json").write_text(json.dumps({"quiz_attempts": {
+                "s": {"selected_key": "B", "correct_key": "A", "is_correct": False, "ever_wrong": True}}}),
+                encoding="utf-8")
+        for tid in ("a__b", "b"):
+            self.assertEqual(storage.get_task(tid)["id"], tid)
+        rows, scans, parses = self.count_work(storage.list_tasks)
+        self.assertEqual(({x["id"] for x in rows}, scans, parses), ({"a__b", "b"}, 1, 2))
+        self.assertEqual(
+            {k: v.resolve() for k, v in storage.library_folders()},
+            {"a__b": (self.root / "Title__a__b").resolve(), "b": (self.root / "Other__b").resolve()},
+        )
+        self.assertEqual({x["task_id"] for x in learning_state.query_review_bank(status="all")["wrong_quizzes"]},
+                         {"a__b", "b"})
+        with patch.object(related_notes.note_library, "list_entries", return_value={"entries": {}}):
+            self.assertEqual([x["task_id"] for x in related_notes.find_related_notes("a__b")], ["b"])
+        (self.root / "_tombstones").mkdir()
+        (self.root / "_tombstones" / "b.json").write_text("{}", encoding="utf-8")
+        self.assertEqual([tid for tid, _ in storage.library_folders()], ["a__b"])
+        self.assertEqual([x["id"] for x in storage.list_tasks()], ["a__b"])
+
     def test_temporary_sharing_violation_does_not_hide_a_note(self):
         storage.save_task(self.task("busy"))
         real, failures = Path.read_text, [PermissionError(13, "in use"), PermissionError(13, "in use")]
