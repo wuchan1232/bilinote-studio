@@ -63,10 +63,10 @@ def _remove_file_quietly(path: str) -> None:
 
 
 @router.get("/system/backup")
-def download_library_backup(background_tasks: BackgroundTasks, include_secrets: bool = False):
+def download_library_backup(background_tasks: BackgroundTasks, include_secrets: bool = False, include_uploads: bool = True):
     from app.services import system_maintenance
 
-    zip_path = system_maintenance.create_library_backup_zip(include_secrets=include_secrets)
+    zip_path = system_maintenance.create_library_backup_zip(include_secrets=include_secrets, include_uploads=include_uploads)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     filename = f"bilinote-studio-backup-{stamp}.zip"
     background_tasks.add_task(_remove_file_quietly, str(zip_path))

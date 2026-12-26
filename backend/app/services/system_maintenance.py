@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import sqlite3
+import sys
 import tempfile
 import threading
 import time
@@ -39,6 +40,9 @@ SECRET_CONFIG_NAMES = frozenset({
     "downloader.json",  # 各平台登录 Cookie
 })
 
+SESSIONS_ENTRY = "data/organizer_sessions.json"
+PLANS_ENTRY = "data/organizer_plans"
+
 DEFAULT_PLAYBACK_CACHE_POLICY: dict[str, Any] = {
     "enabled": False,
     "retention_days": 7,
@@ -58,6 +62,14 @@ def _note_results_dir() -> Path:
 
 def _screenshots_dir() -> Path:
     return Path(os.getenv("STATIC_DIR", "static")) / "screenshots"
+
+
+def _covers_dir() -> Path:
+    return Path(os.getenv("STATIC_DIR", "static")) / "cover"
+
+
+def _uploads_dir() -> Path:
+    return Path(os.getenv("UPLOAD_DIR", "uploads"))
 
 
 def _vector_db_dir() -> Path:
@@ -238,6 +250,7 @@ def get_storage_summary() -> dict[str, Any]:
 
     notes_bytes, notes_files = _dir_stats(_note_results_dir())
     shot_bytes, shot_files = _dir_stats(_screenshots_dir())
+    upload_bytes, upload_files = _dir_stats(_uploads_dir())
     vec_bytes, vec_files = _dir_stats(_vector_db_dir())
 
     db_path = _db_file()
@@ -256,6 +269,7 @@ def get_storage_summary() -> dict[str, Any]:
         {"id": "temp_media", "label": "临时音视频缓存", "bytes": temp_bytes, "files": len(temp_files), "clearable": True},
         {"id": "note_results", "label": "笔记正文与学习记录", "bytes": notes_bytes, "files": notes_files, "clearable": False},
         {"id": "screenshots", "label": "截图与本地化配图", "bytes": shot_bytes, "files": shot_files, "clearable": False},
+        {"id": "uploads", "label": "上传的原始文件", "bytes": upload_bytes, "files": upload_files, "clearable": False},
         {"id": "vector_db", "label": "语义检索索引", "bytes": vec_bytes, "files": vec_files, "clearable": False},
         {"id": "database", "label": "本地数据库", "bytes": db_bytes, "files": db_files, "clearable": False},
     ]
@@ -306,6 +320,9 @@ def _snapshot_sqlite(src_db: Path, dst_db: Path, *, strip_secrets: bool) -> None
 
 def _ensure_no_active_jobs_for_restore() -> None:
     """恢复整库前拒绝存在运行中/排队中的后台任务，避免并发写入覆盖。"""
+    sessions = sys.modules.get("app.services.organizer_sessions")
+    if sessions is not None and (sessions.ACTIVE or sessions.COMPACTING):
+        raise ValueError("知识助手正在处理请求，请等待完成或停止后再恢复备份")
     try:
         from app.jobs import manager as jobs_manager
     except Exception:
@@ -323,6 +340,15 @@ def _dispose_db_engine_safely() -> None:
         get_engine().dispose()
     except Exception:
         pass
+
+
+def _organizer_sessions():
+    """知识助手的会话模块；未安装其依赖的环境没有会话可备份。"""
+    try:
+        from app.services import organizer_sessions
+    except ImportError:
+        return None
+    return organizer_sessions
 
 
 def _is_secret_config(rel_name: str) -> bool:
@@ -369,12 +395,15 @@ def _add_dir_to_zip(zf: zipfile.ZipFile, src_dir: Path, arc_prefix: str, *, skip
                 continue
             zf.writestr(arc_name, snapshot)
         else:
-            zf.write(item, arc_name)
+            # 音视频已压缩过，再压只会拖慢导出。
+            stored = item.suffix.lower() in TEMP_MEDIA_SUFFIXES
+            zf.write(item, arc_name, compress_type=zipfile.ZIP_STORED if stored else None)
         added += 1
     return added
 
 
-def create_library_backup_zip(*, include_secrets: bool = False, dest_path: Path | None = None) -> Path:
+def create_library_backup_zip(*, include_secrets: bool = False, include_uploads: bool = True,
+                              dest_path: Path | None = None) -> Path:
     """导出一致性整库 .zip 备份，默认排除明文 API Key 与 Cookie 凭据。"""
     parent = dest_path.parent if dest_path is not None else Path(tempfile.gettempdir())
     parent.mkdir(parents=True, exist_ok=True)
@@ -384,12 +413,12 @@ def create_library_backup_zip(*, include_secrets: bool = False, dest_path: Path 
         staged_zip = stage / "archive.tmp"
         if dest_path is None:
             staged_zip.touch(mode=0o600)  # 落在公共临时目录，不能让其他用户读取
-        _write_library_backup_zip(staged_zip, include_secrets=include_secrets)
+        _write_library_backup_zip(staged_zip, include_secrets=include_secrets, include_uploads=include_uploads)
         os.replace(staged_zip, zip_path)
     return zip_path
 
 
-def _write_library_backup_zip(zip_path: Path, *, include_secrets: bool) -> None:
+def _write_library_backup_zip(zip_path: Path, *, include_secrets: bool, include_uploads: bool) -> None:
 
     counts: dict[str, int] = {}
     with tempfile.TemporaryDirectory(prefix="bilinote-db-snap-") as snap_dir:
@@ -403,6 +432,9 @@ def _write_library_backup_zip(zip_path: Path, *, include_secrets: bool) -> None:
 
             counts["note_results"] = _add_dir_to_zip(zf, _note_results_dir(), "note_results")
             counts["screenshots"] = _add_dir_to_zip(zf, _screenshots_dir(), "static/screenshots")
+            counts["covers"] = _add_dir_to_zip(zf, _covers_dir(), "static/cover")
+            if include_uploads:
+                counts["uploads"] = _add_dir_to_zip(zf, _uploads_dir(), "uploads")
             counts["config"] = _add_dir_to_zip(zf, _config_dir(), "config", skip_secret_config=(not include_secrets))
 
             meta_added = 0
@@ -413,12 +445,20 @@ def _write_library_backup_zip(zip_path: Path, *, include_secrets: bool) -> None:
                     meta_added += 1
             counts["metadata"] = meta_added
 
+            sessions = _organizer_sessions()
+            exported = sessions.export_backup() if sessions else None
+            if exported:
+                zf.writestr(SESSIONS_ENTRY, json.dumps(exported, ensure_ascii=False))
+                _add_dir_to_zip(zf, sessions.service.JOURNAL_ROOT, PLANS_ENTRY)
+                counts["sessions"] = len(exported["sessions"])
+
             manifest = {
                 "schema_version": 1,
                 "app": "BiliNote Studio",
                 "app_version": APP_VERSION,
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "include_secrets": bool(include_secrets),
+                "include_uploads": bool(include_uploads),
                 "counts": counts,
             }
             zf.writestr("backup_manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
@@ -527,6 +567,24 @@ def _copy_tree(source: Path, target: Path, *, rename: dict[str, str | None] | No
     return copied
 
 
+def _restore_uploads(source: Path, target: Path) -> int:
+    """上传文件名随机、内容不变，只补缺少的；写完才改名，避免中断后留下半个文件。"""
+    copied = 0
+    for item in source.rglob("*"):
+        dest = target / item.relative_to(source)
+        if not item.is_file() or dest.exists():
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        part = dest.with_name(dest.name + ".part")
+        try:
+            shutil.move(item, part)
+            os.replace(part, dest)
+        finally:
+            part.unlink(missing_ok=True)
+        copied += 1
+    return copied
+
+
 def _restore_database(source: Path, *, keep_local_keys: bool) -> None:
     target_db = _db_file()
     preserved_keys: dict[str, str] = {}
@@ -587,13 +645,18 @@ def restore_library_backup_zip(source: bytes | BinaryIO) -> dict[str, Any]:
         src_db = tmp_root / "bili_note.db"
         if src_db.is_file():
             _check_backup_database(src_db)
+        sessions = _organizer_sessions()
+        src_sessions = tmp_root / SESSIONS_ENTRY
+        session_data = sessions.load_backup(src_sessions) if sessions and src_sessions.is_file() else None
 
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
         pre_backup = _backups_dir() / f"pre-restore-{stamp}.zip"
-        create_library_backup_zip(include_secrets=True, dest_path=pre_backup)
+        # 恢复不会覆盖已上传的文件，预备份不必重复保存它们
+        create_library_backup_zip(include_secrets=True, include_uploads=False, dest_path=pre_backup)
 
         include_secrets = bool(manifest.get("include_secrets"))
-        restored_files = 0
+        # 上传文件可能很大：先补齐，磁盘不足时其余数据还没有改动
+        restored_files = _restore_uploads(tmp_root / "uploads", _uploads_dir())
         _ensure_no_active_jobs_for_restore()  # 解压和预备份可能很久，期间可能有新任务
         with note_storage.LOCK:
             if src_db.is_file():
@@ -607,6 +670,7 @@ def restore_library_backup_zip(source: bytes | BinaryIO) -> dict[str, Any]:
                 note_storage.write_status(task_id, "FAILED", "备份时仍在生成，请重新生成")
             note_storage.clear_restored_tombstones()
             restored_files += _copy_tree(tmp_root / "static" / "screenshots", _screenshots_dir())
+            restored_files += _copy_tree(tmp_root / "static" / "cover", _covers_dir())
             restored_files += _copy_tree(tmp_root / "config", _config_dir(), protect_secrets=not include_secrets)
             for meta_name in ("note_folders.json", "note_library.json"):
                 src_meta = tmp_root / "data" / meta_name
@@ -615,6 +679,8 @@ def restore_library_backup_zip(source: bytes | BinaryIO) -> dict[str, Any]:
                     dst_meta.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(src_meta, dst_meta)
                     restored_files += 1
+        if session_data:  # 会话锁在笔记锁之外获取，与知识助手的加锁顺序一致
+            restored_files += sessions.import_backup(session_data, tmp_root / PLANS_ENTRY)
 
         return {
             "restored_files": restored_files,
