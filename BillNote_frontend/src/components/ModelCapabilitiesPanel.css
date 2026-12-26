@@ -33,10 +33,10 @@
 .capability-candidates { display:block; margin:3px 0 0 24px; font-size:11px; }
 .capability-status.is-none { color:var(--muted-foreground); opacity:.7; }
 .capability-status.is-unsupported { color:var(--destructive); }
-.capability-status.is-inconclusive { color:#c58a1a; }
+.capability-status.is-inconclusive { color:var(--runtime-warning,#925200); }
 .capability-actions { align-items:center; }
 .capability-link { padding:4px 6px; font-size:12px; color:var(--muted-foreground); text-decoration:underline; text-underline-offset:3px; }
 .capability-link:hover:not(:disabled) { color:var(--foreground); }
 .capability-estimate { margin-left:auto; cursor:help; font-size:12px; }
-.capability-stale { margin:10px 0 0; font-size:12px; color:#c58a1a; }
+.capability-stale { margin:10px 0 0; font-size:12px; color:var(--runtime-warning,#925200); }
 .capability-transport { margin-top:4px; font-size:13px; }

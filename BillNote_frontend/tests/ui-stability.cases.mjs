@@ -486,4 +486,25 @@ export const cases = [
       assert.equal(await page.evaluate(() => document.querySelectorAll('.reading-outline-bookmark-dot').length), 1, '目录标重消失')
     },
   },
+  {
+    id: 'warm-theme',
+    title: '护眼模式只在设置里提供，选中后主界面配色跟随，可从侧栏切回',
+    async run(page, assert) {
+      const surface = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--surface-page').trim())
+      const pressed = () => page.evaluate(() => document.querySelectorAll('.workspace-theme-btn[aria-pressed=true]').length)
+      await page.waitFor('.workspace-theme-pill')
+      assert.equal(await page.evaluate(() => document.querySelectorAll('.workspace-theme-btn').length), 3, '侧栏不应出现护眼选项')
+      await page.evaluate(() => { location.hash = '#/settings/appearance' })
+      await page.waitFor('.appearance-mini--warm')
+      await page.click('.appearance-modes button[aria-label="护眼"]')
+      await page.sleep(300)
+      assert.equal(await surface(), '#faf8f1')
+      assert.equal(await pressed(), 0, '护眼模式下侧栏三项都不应选中')
+      await page.evaluate(() => document.querySelector('.workspace-theme-btn[aria-label="深色模式"]').click())
+      await page.sleep(900)
+      assert.equal(await page.evaluate(() => document.documentElement.classList.contains('warm')), false, '切到深色后仍有护眼样式')
+      assert.equal(await surface(), '#191a1d')
+      assert.equal(await pressed(), 1)
+    },
+  },
 ]

@@ -173,6 +173,31 @@ code,
   }
 }
 
+/* github-markdown-css 自带一套固定的浅色，统一换成当前主题的颜色；.clean-table 有自己的分隔线 */
+html .markdown-body {
+  color: var(--foreground);
+  background-color: transparent;
+}
+
+html .markdown-body :is(table tr, table tr:nth-child(2n)) {
+  background-color: transparent;
+  border-color: var(--border);
+}
+
+html .markdown-body :is(h2, th, td):where(:not(.clean-table *)) {
+  border-color: var(--border);
+}
+
+html .markdown-body blockquote {
+  color: var(--muted-foreground);
+  border-color: var(--surface-border-strong);
+}
+
+html .markdown-body :is(code, pre) {
+  color: var(--foreground);
+  background-color: var(--muted);
+}
+
 /* github-markdown-css only ships a light stylesheet; scope dark overrides to note content. */
 .dark .markdown-body {
   color: var(--foreground);

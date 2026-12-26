@@ -251,6 +251,7 @@ html.dark .workspace-theme-thumb {
   background: color-mix(in srgb, var(--surface-raised) 92%, #ffffff 8%);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
+.workspace-theme-pill[data-active-index="none"] .workspace-theme-thumb { opacity: 0; }
 .workspace-theme-pill[data-active-index="0"] .workspace-theme-thumb { transform: translate3d(0, 0, 0); }
 .workspace-theme-pill[data-active-index="1"] .workspace-theme-thumb { transform: translate3d(0, 26px, 0); }
 .workspace-theme-pill[data-active-index="2"] .workspace-theme-thumb { transform: translate3d(0, 52px, 0); }

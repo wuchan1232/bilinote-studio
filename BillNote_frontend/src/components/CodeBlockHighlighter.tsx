@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { PrismLight as SyntaxHighlighter } from 'react-syntax-highlighter'
-import { atomDark as codeStyle } from 'react-syntax-highlighter/dist/esm/styles/prism'
+import './code-block.css'
 
 const loadedLanguages = new Set<string>()
 
@@ -75,16 +75,10 @@ export default function CodeBlockHighlighter({ language, code }: CodeBlockHighli
 
   return (
     <SyntaxHighlighter
-      style={codeStyle}
+      useInlineStyles={false}
       language={normalized}
       PreTag="div"
-      className="!bg-muted !m-0 !p-0"
-      customStyle={{
-        margin: 0,
-        padding: '1rem',
-        background: 'transparent',
-        fontSize: '0.9rem',
-      }}
+      className="code-highlight"
     >
       {code}
     </SyntaxHighlighter>

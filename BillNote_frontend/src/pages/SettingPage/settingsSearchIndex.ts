@@ -140,11 +140,11 @@ const ALL_SETTING_ITEMS: SettingSearchItem[] = [
   // 外观
   {
     id: 'appearance-theme',
-    title: '浅色 / 深色模式',
+    title: '浅色 / 深色 / 护眼模式',
     section: '外观',
     path: '/settings/appearance',
     targetId: 'appearance-theme',
-    keywords: '外观 主题 深色 浅色 暗黑 夜间 跟随系统 theme dark light',
+    keywords: '外观 主题 深色 浅色 暗黑 夜间 护眼 暖色 跟随系统 theme dark light warm',
   },
   {
     id: 'appearance-accent',

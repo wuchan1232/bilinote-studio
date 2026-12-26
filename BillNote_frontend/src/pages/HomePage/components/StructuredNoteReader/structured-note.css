@@ -30,6 +30,15 @@
   --ui-err-soft: rgba(255, 69, 58, 0.18);
 }
 
+.warm .structured-note-shell {
+  --ui-bg: #fdfbf4;
+  --ui-dim: #ece7da;
+  --ui-ink: #332f23;
+  --ui-muted: #655f4f;
+  --ui-ok: #2f6b3a;
+  --ui-err: #b3261e;
+}
+
 .structured-note-shell :is(button, [role='button']):focus-visible {
   outline: 2px solid var(--app-accent);
   outline-offset: 2px;
@@ -308,6 +317,11 @@
     0 2px 6px -1px rgba(15, 23, 42, 0.05);
 }
 
+.warm .structured-note-shell .glass-surface {
+  background: linear-gradient(145deg, rgba(255, 253, 247, 0.62) 0%, rgba(248, 244, 233, 0.52) 100%);
+  border-color: rgba(74, 60, 34, 0.15);
+}
+
 .dark .structured-note-shell .glass-surface {
   background: rgba(38, 41, 48, 0.46);
   backdrop-filter: blur(16px) saturate(190%);
@@ -379,6 +393,10 @@
   background: linear-gradient(155deg, rgba(255, 255, 255, 0.88) 0%, rgba(247, 249, 252, 0.82) 100%);
   backdrop-filter: blur(18px) saturate(195%);
   -webkit-backdrop-filter: blur(18px) saturate(195%);
+}
+
+.warm .structured-note-shell :is(.apple-popover.is-open, .morph-quiz.is-expanded) {
+  background: linear-gradient(155deg, rgba(255, 253, 247, 0.92) 0%, rgba(248, 244, 233, 0.88) 100%);
 }
 
 .dark .structured-note-shell .apple-popover.is-open {
@@ -852,14 +870,15 @@
 }
 
 .structured-note-shell .quiz-opt.is-answer-right {
-  background: color-mix(in oklab, var(--app-accent) 14%, transparent);
-  border-color: var(--app-accent-mid);
+  background: color-mix(in oklab, var(--ui-ok) 13%, transparent);
+  border-color: color-mix(in oklab, var(--ui-ok) 38%, transparent);
 }
 
 .structured-note-shell .quiz-opt.is-answer-right .opt-key {
-  background: var(--app-accent-spot);
+  background: var(--ui-ok);
   color: #ffffff;
 }
+.dark .structured-note-shell .quiz-opt.is-answer-right .opt-key { color: #0d2412; }
 
 .structured-note-shell .quiz-opt.is-answer-right .opt-text {
   color: var(--ui-ink);
@@ -884,7 +903,7 @@
 .structured-note-shell .quiz-opt.is-crossed-out {
   background: transparent;
   border-color: transparent;
-  opacity: 0.38;
+  opacity: 0.6;
 }
 
 .structured-note-shell .quiz-opt.is-crossed-out .opt-text {

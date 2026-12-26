@@ -132,9 +132,47 @@ html.dark[data-accent] {
   --glass-highlight:inset 0 1px 0 rgba(255,255,255,0.22),inset 0 -0.5px 0 rgba(0,0,0,0.32);
   --glass-shadow:0 20px 50px -12px rgba(0,0,0,0.58),0 6px 18px rgba(0,0,0,0.28);
 }
+/* 护眼模式：偏暖的纸面配色，只在设置的外观里提供。未覆盖的变量沿用浅色。 */
+html.warm[data-accent] {
+  --surface-page:#faf8f1;
+  --surface-shell:#efece2;
+  --surface-panel:#f5f2e9;
+  --surface-raised:#fffdf7;
+  --surface-input:#eeeade;
+  --surface-hover:#e8e3d5;
+  --surface-selected:color-mix(in srgb,var(--primary) 10%,#fffdf7);
+  --surface-border:rgba(74,60,34,0.13);
+  --surface-border-strong:rgba(74,60,34,0.24);
+  --surface-hairline:rgba(74,60,34,0.08);
+  --surface-text:#3a3629;
+  --surface-description:#655f4f;
+  --surface-subtle:#6b6555;
+  --surface-user-message:color-mix(in srgb,var(--primary) 7%,#f1ede1);
+  --surface-user-border:rgba(74,60,34,0.10);
+  --text-emphasis:#29261b;
+  --control-off:#b7ae98;
+  --segment-thumb:#fffdf7;
+  --segment-thumb-shadow:inset 0 0 0 1px rgba(74,60,34,0.20),0 1px 3px rgba(74,60,34,0.14);
+  --destructive:#b3261e;
+  --surface-shadow:0 8px 28px rgba(74,60,34,0.08);
+  --canvas-shadow:0 1px 3px rgba(74,60,34,0.05),0 12px 32px -12px rgba(74,60,34,0.09);
+  --surface-canvas-shadow:inset 0 1px 0 rgba(255,253,247,0.85),inset 0 0 0 1px color-mix(in srgb,var(--surface-border) 62%,transparent),0 1px 3px rgba(74,60,34,0.05),0 12px 32px -12px rgba(74,60,34,0.09);
+  --dialog-surface:linear-gradient(155deg,rgba(255,253,247,0.82),rgba(248,244,233,0.72));
+  --glass-bg:linear-gradient(155deg,rgba(255,253,247,0.70),rgba(248,244,233,0.58));
+  --glass-bg-strong:linear-gradient(155deg,rgba(255,253,247,0.78),rgba(248,244,233,0.66));
+  --glass-border:0.75px solid rgba(74,60,34,0.16);
+  --glass-highlight:inset 0 1px 0 rgba(255,253,247,0.78),inset 0 -0.5px 0 rgba(74,60,34,0.05);
+  --glass-shadow:0 16px 42px -12px rgba(74,60,34,0.18),0 4px 12px -2px rgba(74,60,34,0.07);
+}
+html.warm[data-accent="slate"] {
+  --accent-light-value:#9c4a27;
+  --reading-accent-light:#9c4a27;
+  --reading-spot-light:#ae5630;
+}
 /* Codex uses a distinct active-control color, even in a monochrome theme. */
 html[data-accent="slate"] { --control-active:#0066dc; --control-active-foreground:#fff; --control-thumb:#fff; --focus-ring:#0066dc; --action-primary-bg:#1f2328; --action-primary-fg:#fff; }
 html.dark[data-accent="slate"] { --primary-light:#2a2a2a; --control-active:#388bfd; --control-thumb:#fff; --focus-ring:#58a6ff; --action-primary-bg:#dedede; --action-primary-fg:#181818; }
+html.warm[data-accent="slate"] { --control-active:#ae5630; --focus-ring:#ae5630; --action-primary-bg:#ae5630; }
 
 /* Apply the same semantic palette to routes and portals. */
 html[data-accent], html[data-accent] :is(.workspace,.settings-shell) {

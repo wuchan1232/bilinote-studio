@@ -73,9 +73,10 @@ export default function WorkspaceRail({
   const [pendingMode, setPendingMode] = useState<ThemeModeId | null>(null)
   const transitionSeqRef = useRef(0)
   const slideTimerRef = useRef<number | null>(null)
-  const committedMode: ThemeModeId = theme === 'light' || theme === 'dark' ? theme : 'system'
-  const activeMode: ThemeModeId = pendingMode ?? committedMode
-  const activeThemeIndex = activeMode === 'light' ? 0 : activeMode === 'dark' ? 1 : 2
+  // 护眼模式只在设置中提供，启用时这里三项都不选中
+  const committedMode: ThemeModeId | null = theme === 'warm' ? null : theme === 'light' || theme === 'dark' ? theme : 'system'
+  const activeMode: ThemeModeId | null = pendingMode ?? committedMode
+  const activeThemeIndex = activeMode === null ? 'none' : activeMode === 'light' ? 0 : activeMode === 'dark' ? 1 : 2
   const hasSidebarToggle = hasSidebarToggleProp ?? (typeof libraryExpanded === 'boolean')
   const libraryTitle = hasSidebarToggle
     ? `${libraryExpanded ? '收起笔记库' : '展开笔记库'}（Ctrl+B）`
@@ -315,7 +316,7 @@ export default function WorkspaceRail({
       root.dataset.themeTransition = targetIsDark ? 'to-dark' : 'to-light'
 
       const transition = doc.startViewTransition!(() => {
-        root.classList.remove(targetIsDark ? 'light' : 'dark')
+        root.classList.remove(targetIsDark ? 'light' : 'dark', 'warm')
         root.classList.add(targetIsDark ? 'dark' : 'light')
         root.style.colorScheme = targetIsDark ? 'dark' : 'light'
         flushSync(() => {

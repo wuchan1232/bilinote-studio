@@ -8,7 +8,7 @@
   font-family: var(--ui-font);
   font-size: var(--ui-font-size);
   --settings-control-width: 240px;
-  --settings-copy-muted: color-mix(in oklab, var(--foreground) 66%, transparent);
+  --settings-copy-muted: var(--muted-foreground);
   --settings-heading-muted: color-mix(in oklab, var(--foreground) 74%, transparent);
   --runtime-ok: #247245;
   --runtime-warning: #925200;
@@ -16,7 +16,7 @@
   --runtime-info: #42699c;
 }
 .dark .settings-shell {
-  --settings-copy-muted: color-mix(in oklab, var(--foreground) 70%, transparent);
+  --settings-copy-muted: var(--muted-foreground);
   --settings-heading-muted: color-mix(in oklab, var(--foreground) 78%, transparent);
   --runtime-ok: #8ecea2;
   --runtime-warning: #f3bd69;

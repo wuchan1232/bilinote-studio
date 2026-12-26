@@ -8,6 +8,7 @@
 .appearance-mini b { width:24px; height:3px; background:#8a8a8a; border-radius:2px; }.appearance-mini b:first-child { background:var(--primary); width:19px; }
 .appearance-mini em { width:30px; height:9px; border:1px solid #363636; border-radius:4px; }
 .appearance-mini--light { background:#fafafa; }.appearance-mini--light > i { background:#f2f2f2; border-color:#dedede; }.appearance-mini--light b { background:#bbbbbb; }
+.appearance-mini--warm { background:#faf8f1; }.appearance-mini--warm > i { background:#efece2; border-color:#ddd7c7; }.appearance-mini--warm b { background:#b8ae98; }.appearance-mini--warm b:first-child { background:#c96442; }
 .appearance-mini--system { background:linear-gradient(90deg,#fafafa 50%,#181818 50%); }
 .appearance-modes button[aria-pressed=true] { color:var(--text-emphasis); font-weight:500; }.appearance-modes button[aria-pressed=true] .appearance-mini { outline:2px solid var(--primary); outline-offset:2px; border-color:transparent; }
 .appearance-colors { display:grid; grid-template-columns:repeat(4,minmax(52px,1fr)); gap:8px; max-width:320px; }
