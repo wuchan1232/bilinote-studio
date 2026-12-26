@@ -108,12 +108,26 @@ class UniversalGPT(GPT):
         self._http_attempt_count = self._logical_request_count = 0
         timeout_seconds = self._resolve_sdk_timeout_seconds(enable_503_retry_default=enable_503_retry_default)
         # One explicit retry layer owns billing/attempt accounting.
-        if callable(getattr(self.client, 'with_options', None)):
-            self.client = self.client.with_options(max_retries=0, timeout=timeout_seconds)
-        elif hasattr(self.client, 'max_retries'):
-            self.client.max_retries = 0
-            if hasattr(self.client, 'timeout'):
-                self.client.timeout = timeout_seconds
+        # The Responses, Anthropic and Gemini adapters keep the real client in .client.
+        adapted = getattr(self.client, 'protocol', None) in ('openai-responses', 'anthropic', 'gemini')
+        client = self.client.client if adapted else self.client
+        if callable(getattr(client, 'with_options', None)):
+            client = client.with_options(max_retries=0, timeout=timeout_seconds)
+        elif adapted:
+            client.timeout = timeout_seconds
+        elif hasattr(client, 'max_retries'):
+            client.max_retries = 0
+            if hasattr(client, 'timeout'):
+                client.timeout = timeout_seconds
+        if adapted:
+            self.client.client = client
+        else:
+            self.client = client
+        # Longer answers need the longer note timeout; other callers keep the protocol default.
+        self._auto_output_tokens = None
+        if enable_503_retry_default and getattr(self.client, 'protocol', None) == 'anthropic':
+            from app.services.protocol_clients import anthropic_note_output_tokens
+            self._auto_output_tokens = anthropic_note_output_tokens(self.model)
         if recorder:
             recorder.set_effective(dict(temperature=options.temperature,
                 reasoning_effort=None if options.reasoning_effort == 'auto' else options.reasoning_effort,
@@ -407,12 +421,15 @@ class UniversalGPT(GPT):
     def _is_temperature_unsupported_error(exc: Exception) -> bool:
         """OpenAI o1/o3/gpt-5 系列等新模型不接受自定义 temperature，
         只允许默认值 1，传 0.7 会报 `'temperature' does not support 0.7 ...`。"""
-        raw = str(exc).lower()
-        return "temperature" in raw and (
-            "does not support" in raw
-            or "unsupported_value" in raw
-            or "only the default" in raw
-        )
+        response = getattr(exc, 'response', None)
+        raw = ' '.join(str(part) for part in (exc, getattr(exc, 'body', None),
+                                              getattr(response, 'text', None)) if part).lower()
+        if "temperature" not in raw:
+            return False
+        # httpx only reports the status line; the adapters' reason is in the body.
+        status = getattr(exc, 'status_code', None) or getattr(response, 'status_code', None)
+        return status in (400, 422) or any(reason in raw for reason in (
+            "does not support", "unsupported_value", "only the default"))
 
     def _intermediate_reasoning_effort(self):
         """中间机械步骤（抽卡片、卡片压缩、格式修复）在思考自动时对已知推理模型降到 low。"""
@@ -456,6 +473,8 @@ class UniversalGPT(GPT):
                 parameters['reasoning_effort'] = auto_effort
         if options and options.max_output_tokens is not None:
             parameters[self._output_token_parameter()] = options.max_output_tokens
+        elif getattr(self, '_auto_output_tokens', None):
+            parameters['max_tokens'] = self._auto_output_tokens
         recorder = getattr(self, '_generation_recorder', None)
         settings = {key: parameters.get(key) for key in ('temperature', 'reasoning_effort', 'max_completion_tokens', 'max_tokens')}
         audit_id = None
