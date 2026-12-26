@@ -9,7 +9,7 @@ from app.exceptions.note import NoteError
 from app.exceptions.provider import ProviderError
 from app.utils.logger import get_logger
 from app.utils.response import ResponseWrapper as R
-import traceback
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = get_logger(__name__)
 
@@ -27,7 +27,32 @@ def register_exception_handlers(app: FastAPI):
         logger.error(f"供应商模块错误: {exc.code} - {exc.message}")
         return R.error(code=exc.code, msg=str(exc.message))
 
-    @app.exception_handler(Exception)
-    async def general_exception_handler(request: Request, exc: Exception):
-        logger.error(f"系统异常: {str(exc)}\n{traceback.format_exc()}")
-        return R.error(code=500000, msg="系统异常")
+    # Register after auth/gzip, before StudioCORS (last added wraps first).
+    app.add_middleware(UnhandledHTTPErrorMiddleware)
+
+
+class UnhandledHTTPErrorMiddleware:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        started = False
+
+        async def track_start(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, track_start)
+        except Exception:
+            logger.exception("系统异常")
+            if started:
+                # Streaming or background failure: headers are committed.
+                raise
+            await R.error(code=500000, msg="系统异常")(scope, receive, send)

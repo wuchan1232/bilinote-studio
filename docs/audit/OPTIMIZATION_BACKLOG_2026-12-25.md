@@ -56,7 +56,6 @@
 | 25 | 桌面壳崩溃后后端残留并占用端口，下次无法启动 | `src-tauri/src/lib.rs`，建议 Windows Job Object | M |
 | 27 | 必剪转写请求无超时且持有全局锁 | `transcriber/bcut.py` | S |
 | 28 | 重启中断批量任务后，合集总览不再生成 | `jobs/recovery.py:86` | S |
-| 29 | 未处理异常缺少 CORS 头，界面误报网络问题 | `exceptions/exception_handlers.py:31` | S |
 | 30 | Docker 镜像缺少 `requirements-agent.txt`，知识助手不可用；刷新设置页白屏；nginx 60 秒超时 | 各 Dockerfile、`nginx/` | S |
 
 ## 四、性能
