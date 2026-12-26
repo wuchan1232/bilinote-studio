@@ -18,9 +18,9 @@ ENV HF_ENDPOINT=https://hf-mirror.com
 
 WORKDIR /app
 
-# 先复制 requirements.txt 利用层缓存
-COPY ./backend/requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -i ${PIP_INDEX} -r requirements.txt && \
+# 先复制依赖清单利用层缓存
+COPY ./backend/requirements.txt ./backend/requirements-agent.txt /app/
+RUN pip install --no-cache-dir -i ${PIP_INDEX} -r requirements.txt -r requirements-agent.txt && \
     pip install --no-cache-dir -i ${PIP_INDEX} 'transformers[torch]>=4.23'
 
 # 再复制应用代码
