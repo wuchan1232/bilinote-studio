@@ -179,7 +179,13 @@ jobs:
             throw
           }
 
-      - name: Verify installer outputs and generate checksums
+      - name: Package browser extension
+        shell: pwsh
+        run: |
+          python tools/package_extension.py --output .BiliNote-dev/ci-installer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify release files and generate checksums
         shell: pwsh
         env:
           BUILD_VERSION: ${{ steps.meta.outputs.version }}
@@ -189,10 +195,12 @@ jobs:
           $exeName = "BiliNote-Studio-$version-windows-x64-setup.exe"
           $exePath = Join-Path $outDir $exeName
           $shaPath = "$exePath.sha256"
+          $extName = "BiliNote-Studio-Browser-Extension-$version.zip"
+          $extPath = Join-Path $outDir $extName
           $sumsPath = Join-Path $outDir "SHA256SUMS.txt"
           $resultPath = Join-Path $outDir "build-result.json"
 
-          foreach ($required in @($exePath, $shaPath, $resultPath)) {
+          foreach ($required in @($exePath, $shaPath, $extPath, $resultPath)) {
             if (-not (Test-Path -Path $required -PathType Leaf)) {
               Write-Error "Expected build artifact missing: $required"
               exit 1
@@ -207,9 +215,11 @@ jobs:
             exit 1
           }
 
-          "$computedHash  $exeName`n" | Set-Content -Path $sumsPath -NoNewline -Encoding ascii
+          $extHash = (Get-FileHash -Path $extPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$computedHash  $exeName`n$extHash  $extName`n" | Set-Content -Path $sumsPath -NoNewline -Encoding ascii
           $bytes = (Get-Item -Path $exePath).Length
           $sizeMiB = [math]::Round($bytes / 1MB, 2)
+          $extBytes = (Get-Item -Path $extPath).Length
 
           @(
             "### Windows x64 Installer Build"
@@ -217,6 +227,7 @@ jobs:
             "| Artifact | Size | SHA-256 |"
             "| :--- | :--- | :--- |"
             "| ``$exeName`` | $bytes bytes ($sizeMiB MiB) | ``$computedHash`` |"
+            "| ``$extName`` | $extBytes bytes | ``$extHash`` |"
           ) | Add-Content -Path $env:GITHUB_STEP_SUMMARY
 
       - name: Upload installer artifacts
@@ -226,6 +237,7 @@ jobs:
           path: |
             .BiliNote-dev/ci-installer/BiliNote-Studio-${{ steps.meta.outputs.version }}-windows-x64-setup.exe
             .BiliNote-dev/ci-installer/BiliNote-Studio-${{ steps.meta.outputs.version }}-windows-x64-setup.exe.sha256
+            .BiliNote-dev/ci-installer/BiliNote-Studio-Browser-Extension-${{ steps.meta.outputs.version }}.zip
             .BiliNote-dev/ci-installer/SHA256SUMS.txt
             .BiliNote-dev/ci-installer/build-result.json
           retention-days: 14
@@ -266,6 +278,7 @@ jobs:
           $outDir = ".BiliNote-dev/ci-installer"
           $exePath = "$outDir/BiliNote-Studio-$version-windows-x64-setup.exe"
           $shaPath = "$exePath.sha256"
+          $extPath = "$outDir/BiliNote-Studio-Browser-Extension-$version.zip"
           $sumsPath = "$outDir/SHA256SUMS.txt"
 
           $prevPref = $ErrorActionPreference
@@ -285,12 +298,12 @@ jobs:
               & gh release edit $tag --target $env:GITHUB_SHA
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
-            & gh release upload $tag $exePath $shaPath $sumsPath --clobber
+            & gh release upload $tag $exePath $shaPath $extPath $sumsPath --clobber
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } elseif (($releaseJson | Out-String) -match 'release not found|HTTP 404') {
             $ghArgs = @(
               "release", "create", $tag,
-              $exePath, $shaPath, $sumsPath,
+              $exePath, $shaPath, $extPath, $sumsPath,
               "--draft",
               "--title", "BiliNote Studio $tag",
               "--target", $env:GITHUB_SHA
