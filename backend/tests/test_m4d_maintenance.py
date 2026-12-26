@@ -332,6 +332,95 @@ class Milestone4DMaintenanceTests(unittest.TestCase):
         self.assertEqual(integrity, "ok")
         self.assertEqual(restored_provider_name, "DeepSeek")
 
+    def _restore(self, data):
+        return self.client.post("/api/system/restore", files={"file": ("backup.zip", data, "application/zip")}).json()
+
+    def _note(self, task_id, title, status, markdown=""):
+        note_storage.save_task({"id": task_id, "status": status, "markdown": markdown,
+                                "audioMeta": {"title": title, "platform": "bilibili"}})
+        note_storage.write_status(task_id, status)
+
+    def test_backup_taken_while_generating_does_not_split_or_roll_back_the_note(self):
+        for task_id in ("finished-later", "failed-later"):
+            self._note(task_id, "正在解析视频标题", "SUMMARIZING")
+        zip_bytes = self.client.get("/api/system/backup").content
+        self._note("finished-later", "课程一", "SUCCESS", [{"ver_id": "v1", "content": "已生成的正文"}])
+        self._note("failed-later", "课程二", "FAILED")
+        self.assertTrue((self.notes_dir / "课程一__finished-later").is_dir())
+
+        self.assertEqual(self._restore(zip_bytes)["code"], 0)
+
+        self.assertEqual([p.name for p in self.notes_dir.glob("*__finished-later")], ["课程一__finished-later"])
+        self.assertEqual(note_storage.get_task("finished-later")["markdown"][0]["content"], "已生成的正文")
+        self.assertEqual([p.name for p in self.notes_dir.glob("*__failed-later")], ["课程二__failed-later"])
+        self.assertEqual(note_storage.get_task("failed-later")["status"], "FAILED")
+
+    def test_note_restored_after_permanent_deletion_can_be_generated_again(self):
+        self._note("gone", "课程", "SUCCESS", [{"ver_id": "v1", "content": "正文"}])
+        zip_bytes = self.client.get("/api/system/backup").content
+        note_storage.set_archived("gone", True)
+        with patch("app.services.vector_store.VectorStoreManager"), patch("app.db.video_task_dao.delete_task_by_id"):
+            note_storage.delete_task("gone")
+        with self.assertRaises(ValueError):
+            self._note("gone", "课程", "PENDING")
+
+        self.assertEqual(self._restore(zip_bytes)["code"], 0)
+
+        self.assertFalse((self.notes_dir / "_tombstones" / "gone.json").exists())
+        note_storage.create_draft("gone", {"platform": "bilibili"})
+        self.assertEqual(note_storage.get_task("gone")["markdown"][0]["content"], "正文")
+
+    def test_unusable_backup_content_leaves_current_data_untouched(self):
+        self._note("one", "课程", "SUCCESS", [{"ver_id": "v1", "content": "备份中的正文"}])
+        packed = self.client.get("/api/system/backup").content
+        with zipfile.ZipFile(io.BytesIO(packed)) as zf:
+            files = {name: zf.read(name) for name in zf.namelist()}
+        note_storage.save_task({"id": "one", "markdown": [{"ver_id": "v2", "content": "当前正文"}]})
+        before = {p: p.read_bytes() for p in self.notes_dir.rglob("*") if p.is_file()}
+        db_before = self.db_path.read_bytes()
+
+        for damaged in (files["bili_note.db"][:100] + b"\0" * 4000, b"not a database", b""):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w") as zf:
+                for name, content in {**files, "bili_note.db": damaged}.items():
+                    zf.writestr(name, content)
+            result = self._restore(out.getvalue())
+            self.assertEqual(result["code"], 400, result)
+            self.assertIn("数据库已损坏", result["msg"])
+        flipped = bytearray(packed)
+        with zipfile.ZipFile(io.BytesIO(packed)) as zf:
+            info = max(zf.infolist(), key=lambda item: item.compress_size)
+        flipped[info.header_offset + 60 + len(info.filename.encode())] ^= 0xFF
+        self.assertEqual(self._restore(bytes(flipped))["code"], 400)
+
+        self.assertEqual(before, {p: p.read_bytes() for p in self.notes_dir.rglob("*") if p.is_file()})
+        self.assertEqual(db_before, self.db_path.read_bytes())
+        self.assertEqual(list(self.backups_dir.iterdir()), [])
+
+    def test_restore_reads_large_backups_from_disk_and_checks_free_space(self):
+        from app.services import system_maintenance
+
+        big = self.shots_dir / "big.bin"
+        big.write_bytes(os.urandom(3 * 1024 * 1024))
+        path = system_maintenance.create_library_backup_zip()
+        self.addCleanup(path.unlink)
+
+        class Counted(io.FileIO):
+            largest = 0
+
+            def read(self, size=-1):
+                data = super().read(size)
+                Counted.largest = max(Counted.largest, len(data))
+                return data
+
+        with Counted(path) as stream:
+            system_maintenance.restore_library_backup_zip(stream)
+        self.assertLess(Counted.largest, 2 * 1024 * 1024)
+
+        with path.open("rb") as stream, patch.object(system_maintenance.shutil, "disk_usage", return_value=MagicMock(free=1024)):
+            with self.assertRaisesRegex(ValueError, "磁盘空间不足"):
+                system_maintenance.restore_library_backup_zip(stream)
+
 
 class LibraryBackupPackagingTests(unittest.TestCase):
     def setUp(self):

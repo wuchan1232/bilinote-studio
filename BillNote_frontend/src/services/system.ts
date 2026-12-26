@@ -106,7 +106,7 @@ export const downloadLibraryBackup = async (
   const response = (await request.get('/system/backup', {
     params: { include_secrets: includeSecrets },
     responseType: 'blob',
-    timeout: 180000,
+    timeout: 1800000,
     suppressToast: true,
   })) as unknown as AxiosResponse<Blob>
   const disposition = String(response.headers?.['content-disposition'] || '')
@@ -128,7 +128,7 @@ export const restoreLibraryBackup = async (file: File): Promise<RestoreBackupRes
   form.append('file', file)
   return await request.post('/system/restore', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
-    timeout: 180000,
+    timeout: 1800000,
     suppressToast: true,
   })
 }

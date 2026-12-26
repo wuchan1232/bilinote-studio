@@ -78,12 +78,11 @@ def download_library_backup(background_tasks: BackgroundTasks, include_secrets: 
 
 
 @router.post("/system/restore")
-async def restore_library_backup(file: UploadFile = File(...)):
+def restore_library_backup(file: UploadFile = File(...)):
     from app.services import system_maintenance
 
     try:
-        raw = await file.read()
-        result = system_maintenance.restore_library_backup_zip(raw)
+        result = system_maintenance.restore_library_backup_zip(file.file)
         return R.success(result, msg="整库备份已恢复，恢复前已自动生成安全预备份")
     except ValueError as exc:
         return R.error(str(exc), code=400)
