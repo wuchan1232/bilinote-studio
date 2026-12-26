@@ -1,2 +1,4 @@
 # Supplemental license manifests record hashes of LF text bytes.
 licenses/Extra/** text eol=lf
+# Keep the extension package identical whether it is built on Windows or Linux.
+browser_extension/** text=auto eol=lf
