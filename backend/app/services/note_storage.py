@@ -468,6 +468,13 @@ def get_task(task_id):
         return _loaded(task_id, *_locate(task_id))
 
 
+def get_task_state(task_id):
+    """The saved task for status checks: like get_task, but without probing its image files."""
+    with LOCK:
+        folder, manifest = _locate(task_id)
+        return _with_saved_state(manifest["task"], folder) if manifest else None
+
+
 def poll_task(task_id):
     """轮询一次所需的 (status_path, status, result_path, task)：一次扫描、一次清单解析。
 

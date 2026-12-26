@@ -60,7 +60,8 @@ class JobEventBus:
         """向客户端输出 SSE 流：首包永远发送全量 snapshot，不重放历史完成事件。"""
         sub_id, q = self.subscribe()
         try:
-            yield format_sse("snapshot", snapshot_provider())
+            # 快照要读笔记文件，不能放在事件循环上
+            yield format_sse("snapshot", await asyncio.to_thread(snapshot_provider))
             if once:
                 return
             while True:
