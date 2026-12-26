@@ -182,7 +182,10 @@ async function nativeApiFromAlarm(kind, hasTracked) {
   const sess = await getNativeSession()
   if (sess) {
     try {
-      return {data:await studio(sess, kind), base:sess.base}
+      const data = await studio(sess, kind)
+      const retry = await getNativeRetry()
+      if (retry.failures > 0 || retry.at > 0) await setNativeRetry(null)
+      return {data, base:sess.base}
     } catch (err) {
       if (!(err instanceof StudioError) || (err.code !== 'UNAUTHORIZED' && err.code !== 'NETWORK')) throw err
     }
@@ -201,9 +204,14 @@ async function nativeApiFromAlarm(kind, hasTracked) {
     throw err
   }
 }
-async function schedule() {
+async function schedule(nativePaired = false) {
   const hasManual = !!(await config())
-  const hasNative = hasManual ? false : !!(await getNativeSession())
+  let hasNative = false
+  if (!hasManual) {
+    const enabled = (await local.get('nativeEnabled')).nativeEnabled === true
+    hasNative = enabled || nativePaired || !!(await getNativeSession())
+    if (hasNative && !enabled) await local.set({nativeEnabled:true})
+  }
   if ((hasManual || hasNative) && !await chrome.alarms.get(alarm)) {
     await chrome.alarms.create(alarm,{periodInMinutes:1})
   }
@@ -278,7 +286,7 @@ async function dispatch(msg) {
     const status = summarizeStatus(statusRaw, mode, revision)
     await chrome.action.setBadgeText({text:status.count ? String(status.count) : ''})
     if (useNative) await setNativeRetry(null)
-    await schedule()
+    await schedule(useNative)
     await setUiCache({paired:true, mode, base, ...status, updatedAt:Date.now()})
 
     const page = await pagePromise
@@ -322,6 +330,7 @@ async function dispatch(msg) {
   }
   if (msg.op === 'clear') {
     await local.remove('config')
+    await local.remove('nativeEnabled')
     await clearNativeSession()
     await clearUiCache()
     await chrome.alarms.clear(alarm)
@@ -334,6 +343,7 @@ async function dispatch(msg) {
     const statusRaw = await studio(next,'status')
     if (!statusRaw.paired) throw new StudioError('UNAUTHORIZED', '桌面端未确认配对状态，请重试')
     await local.set({config:next})
+    await local.remove('nativeEnabled')
     await clearNativeSession()
     const status = summarizeStatus(statusRaw, 'manual', next.revision)
     await setUiCache({paired:true, mode:'manual', base:next.base, ...status, updatedAt:Date.now()})
