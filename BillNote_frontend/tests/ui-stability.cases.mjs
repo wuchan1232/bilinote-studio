@@ -151,6 +151,32 @@ export const cases = [
     },
   },
   {
+    id: 'concept-panel',
+    title: '展开的关联选项不被题目盖住',
+    async run(page, assert) {
+      await page.waitFor('.reader-concept-chips button')
+      // 只留第一节，模拟“笔记末尾就是自测题”
+      await page.evaluate(() => {
+        [...document.querySelectorAll('.note-section')].slice(1).forEach(item => { item.style.display = 'none' })
+        const viewport = document.querySelector('.reader-viewport')
+        viewport.scrollTop = viewport.scrollHeight
+      })
+      await page.sleep(400)
+      await page.click('.reader-concept-chips button')
+      await page.waitFor('.reader-concept-panel')
+      await page.sleep(400)
+      const [overlaps, covered] = await page.evaluate(() => {
+        const panel = document.querySelector('.reader-concept-panel').getBoundingClientRect()
+        const hits = [...document.querySelectorAll('.morph-quiz')].map(item => item.getBoundingClientRect())
+          .map(q => ({ left: Math.max(q.left, panel.left), right: Math.min(q.right, panel.right), top: Math.max(q.top, panel.top), bottom: Math.min(q.bottom, panel.bottom) }))
+          .filter(r => r.right - r.left > 4 && r.bottom - r.top > 4)
+        return [hits.length, hits.filter(r => document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)?.closest('.morph-quiz')).length]
+      })
+      assert.ok(overlaps > 0, '用例应让面板与题目重叠')
+      assert.equal(covered, 0, '题目盖住了关联面板')
+    },
+  },
+  {
     id: 'delete-row',
     title: '彻底删除按钮占满菜单一行',
     async run(page, assert) {

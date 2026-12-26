@@ -851,6 +851,12 @@ export const previewAdapter: AxiosAdapter = async config => {
       }
     }
     else if (url === '/ai_purposes') data = previewDefaultModels
+    else if (/^\/learning\/notes\/[^/]+\/concepts$/.test(url) && method === 'get') {
+      const taskId = decodeURIComponent(url.split('/')[3])
+      const mentions = state.tasks.filter(task => task.id !== taskId && !task.archived_at).slice(0, 4)
+        .map(task => ({ task_id: task.id, title: task.audioMeta.title, section_title: '示例章节', snippet: '与当前笔记共同提到这一概念的示例摘要。' }))
+      data = { task_id: taskId, concepts: ['连接池', '慢查询', '排队延迟'].map((term, index) => ({ term_key: `concept-${index}`, term, mentions })) }
+    }
     else if (url === '/learning/review-bank' && method === 'get') {
       const reqKind = String(config.params?.kind || 'all')
       const reqStatus = String(config.params?.status || 'pending')
