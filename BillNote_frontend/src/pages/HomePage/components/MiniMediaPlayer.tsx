@@ -8,6 +8,7 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type SyntheticEvent,
 } from 'react'
 import {
   ChevronLeft,
@@ -583,8 +584,11 @@ export default function MiniMediaPlayer({
     }
   }, [duration, durationHint])
 
+  const lastAppliedSeekNonceRef = useRef<number | null>(null)
+  const closedSeekNonceRef = useRef<number | null>(null)
   useEffect(() => {
     if (!open) {
+      closedSeekNonceRef.current = lastAppliedSeekNonceRef.current
       cancelPendingMoveFrame()
       resetPhysicsStyle()
       setPlaying(false)
@@ -628,10 +632,9 @@ export default function MiniMediaPlayer({
     if (currentTime >= maxSec) setPlaying(false)
   }, [open, synthetic, isEmbedMode, playing, currentTime, duration, durationHint])
 
-  const lastAppliedSeekNonceRef = useRef<number | null>(null)
-  // 响应外部 seek 命令
+  // 响应外部 seek 命令；关闭前已执行过的不在重新打开时再跳一次
   useEffect(() => {
-    if (!open || !seekCommand) return
+    if (!open || !seekCommand || closedSeekNonceRef.current === seekCommand.nonce) return
     lastAppliedSeekNonceRef.current = seekCommand.nonce
     const target = Math.max(0, seekCommand.seconds)
     setCurrentTime(target)
@@ -694,6 +697,15 @@ export default function MiniMediaPlayer({
     if (buildExternalUrl) return buildExternalUrl(effectiveExternalSeconds)
     return externalUrl ?? null
   }, [buildExternalUrl, effectiveExternalSeconds, externalUrl])
+
+  // 关闭播放器会卸载媒体元素，重新打开后按界面显示的状态恢复
+  const handleLoadedMetadata = (event: SyntheticEvent<HTMLMediaElement>) => {
+    const media = event.currentTarget
+    if (Number.isFinite(media.duration) && media.duration > 0) setDuration(media.duration)
+    media.playbackRate = playbackRate
+    media.muted = muted
+    if (currentTime > 0 && media.currentTime === 0) media.currentTime = currentTime
+  }
 
   const seekTo = useCallback((seconds: number) => {
     const maxSec = duration > 0 ? duration : Math.max(seconds, 0)
@@ -1510,10 +1522,7 @@ export default function MiniMediaPlayer({
               ref={audioRef}
               src={src}
               preload="metadata"
-              onLoadedMetadata={(event) => {
-                const d = event.currentTarget.duration
-                if (Number.isFinite(d) && d > 0) setDuration(d)
-              }}
+              onLoadedMetadata={handleLoadedMetadata}
               onTimeUpdate={(event) => {
                 const t = event.currentTarget.currentTime
                 setCurrentTime(t)
@@ -1621,10 +1630,7 @@ export default function MiniMediaPlayer({
                     preload="metadata"
                     className={`apple-pip-media ${isCollapsedAudioBar ? 'is-hidden-visual' : ''}`}
                     onClick={togglePlay}
-                    onLoadedMetadata={(event) => {
-                      const d = event.currentTarget.duration
-                      if (Number.isFinite(d) && d > 0) setDuration(d)
-                    }}
+                    onLoadedMetadata={handleLoadedMetadata}
                     onTimeUpdate={(event) => {
                       const t = event.currentTarget.currentTime
                       setCurrentTime(t)
