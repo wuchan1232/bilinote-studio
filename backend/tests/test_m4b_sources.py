@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import sys
 import zlib
@@ -303,13 +304,21 @@ def test_parse_pdf_and_encrypted_rejection(tmp_path, monkeypatch, with_pypdf):
     from app.domains.ingestion.document_parser import parse_document_file
 
     encrypted = tmp_path / "encrypted.pdf"
-    pypdf = pytest.importorskip("pypdf")
-    writer = pypdf.PdfWriter()
-    writer.add_blank_page(200, 200)
-    writer.encrypt("secret", algorithm="RC4-128")
-    writer.write(str(encrypted))
-    if not with_pypdf:
-        monkeypatch.setitem(sys.modules, "pypdf", None)  # import fails: built-in text extractor
+    # A static, password-protected blank page; reading the fixture needs no PDF library.
+    encrypted.write_bytes(zlib.decompress(base64.b64decode(
+        b"eJytUk2P0zAQvftXzKVH1t+TWIp6YHcrIUBbdRcuaA92PC5FVbJKU2mXP8mBfwB/hGmAJaIciRzL"
+        b"fvPe83jGi/XV6oW+sGLx7fuXr0KDgj59Ek0j5Hro87GlARryhrQjW1dLsVwK6vKJY2bcu6cHArmO"
+        b"WzoIedkfuxG0kK93+QAfwDFxA/czqT2TXsYx7vut+OkBJ+/NTOD+eZaQGzr0x6FlBUeYLt9S3sWX"
+        b"/SMfqy7U9Gs8jfuT9UCc2N/efub9HgybghXyDXXb8SNoU7MQnAkuYGUCh1e7/chVkbdj7HIcspA3"
+        b"0KTSVjmgJVSqIh2Vqwt6F1W2npJWJjoqKRIZU7KhVGNUOrU51hjalohTfweNMioVm4hc8B6dzt76"
+        b"EEOLRbmWUjB1Ko48Oap8HZ1GpxTvsZTCdqqet+dxoCIUoFDPH6BnQyjwjGm+/BTp/mA+nGFa1+cY"
+        b"VmeYmWvHIe72NEx1vd19Jk5Fbvp+BDs1QL7qSg/61/qKG9ZYixoRnXXobeC1ttoa5B0a66yyTODZ"
+        b"MMoxtMziKk2Kyio0y/9hwQ/lumuHp4cR/O+XchjjME4FdZUTi8X1zUr8ACOtzME="
+    )))
+    if with_pypdf:
+        pytest.importorskip("pypdf")
+    else:
+        monkeypatch.setitem(sys.modules, "pypdf", None)  # exercise the built-in extractor
 
     pdf_path = tmp_path / "sample.pdf"
     pdf_path.write_bytes(_build_minimal_pdf("Hello BiliNote Studio PDF Pipeline 0.4.0"))

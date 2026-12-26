@@ -43,9 +43,9 @@ class NoteStatusAndGridTests(unittest.TestCase):
                                  font_path="", unit_width=100, unit_height=60)
 
             def create_frames():
-                for index in range(2):
+                for index, color in enumerate(((220, 20, 20), (20, 20, 220))):
                     path = Path(reader.frame_dir) / f"frame_00_0{index}_000.jpg"
-                    Image.new("RGB", (100, 60), (220, 20, 20)).save(path)
+                    Image.new("RGB", (100, 60), color).save(path)
                     reader.evidence.append({"time": index, "path": str(path)})
 
             reader.extract_frames = create_frames
@@ -53,8 +53,10 @@ class NoteStatusAndGridTests(unittest.TestCase):
             self.assertEqual(len(urls), 1)
             with Image.open(Path(reader.grid_dir) / "grid_1.jpg") as grid:
                 self.assertEqual(grid.size, (200, 60))  # unused rows are not padded
-                self.assertGreater(grid.getpixel((50, 20))[0], 150)
-                self.assertGreater(grid.getpixel((150, 20))[0], 150)
+                lr, lg, lb = grid.getpixel((50, 20))[:3]
+                rr, rg, rb = grid.getpixel((150, 20))[:3]
+                self.assertGreater(lr, max(150, lg + 70, lb + 70))
+                self.assertGreater(rb, max(150, rr + 70, rg + 70))
             self.assertEqual(reader.grouped_ranges, [{"start": 0, "end": 1}])
 
 
