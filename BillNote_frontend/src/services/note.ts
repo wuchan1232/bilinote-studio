@@ -24,9 +24,10 @@ export interface TaskStatusResponse {
 export const listNotes = () => request.get('/notes') as unknown as Promise<Task[]>
 export const getNote = (id: string, options: NoteRequestOptions = {}) => request.get(`/notes/${encodeURIComponent(id)}`, options) as unknown as Promise<Task>
 export const importNotes = (tasks: Task[]) => request.post('/notes/import', { tasks }) as unknown as Promise<Task[]>
-export const archiveNote = (id: string) => request.post(`/notes/${encodeURIComponent(id)}/archive`) as unknown as Promise<Task>
-export const restoreNote = (id: string) => request.post(`/notes/${encodeURIComponent(id)}/restore`) as unknown as Promise<Task>
-export const deleteNote = (id: string) => request.delete(`/notes/${encodeURIComponent(id)}`)
+// 这三项由笔记库统一提示结果，批量操作时不逐篇弹出
+export const archiveNote = (id: string) => request.post(`/notes/${encodeURIComponent(id)}/archive`, undefined, { suppressToast: true }) as unknown as Promise<Task>
+export const restoreNote = (id: string) => request.post(`/notes/${encodeURIComponent(id)}/restore`, undefined, { suppressToast: true }) as unknown as Promise<Task>
+export const deleteNote = (id: string) => request.delete(`/notes/${encodeURIComponent(id)}`, { suppressToast: true })
 export const renameNote = (id: string, name: string) =>
   request.put(`/notes/${encodeURIComponent(id)}/name`, { name }) as unknown as Promise<Task>
 export const resetNoteName = (id: string) =>

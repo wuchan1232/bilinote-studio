@@ -13,16 +13,18 @@ export interface NoteAction {
   destructive?: boolean
 }
 
-export default function NoteActionsPopover({ title, open, onOpenChange, actions, deleteAction }: { title: string; open: boolean; onOpenChange: (open: boolean) => void; actions: NoteAction[]; deleteAction?: NoteAction }) {
+export default function NoteActionsPopover({ title, open, point, onOpenChange, actions, deleteAction }: { title: string; open: boolean; point?: { x: number; y: number }; onOpenChange: (open: boolean) => void; actions: NoteAction[]; deleteAction?: NoteAction }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const menuId = useId()
   const [position, setPosition] = useState({ left: 0, top: 0 })
   useLayoutEffect(() => {
     if (!open || !trigger.current || !panel.current) return
-    setPosition(noteMenuPosition(trigger.current.getBoundingClientRect(), panel.current.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }))
+    const size = panel.current.getBoundingClientRect()
+    const anchor = point ? { left: point.x, right: point.x + size.width, top: point.y + 4, bottom: point.y - 4 } : trigger.current.getBoundingClientRect()
+    setPosition(noteMenuPosition(anchor, size, { width: window.innerWidth, height: window.innerHeight }))
     panel.current.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
-  }, [open])
+  }, [open, point])
   useEffect(() => {
     if (!open) return
     const dismiss = (event: PointerEvent) => {
@@ -49,7 +51,7 @@ export default function NoteActionsPopover({ title, open, onOpenChange, actions,
   const actionButton = (action: NoteAction, index: number, wide = false) => <button key={index} type="button" role={action.pressed == null ? 'menuitem' : 'menuitemcheckbox'} aria-checked={action.pressed} disabled={action.disabled} title={action.description} className={`flex h-8 min-w-0 items-center gap-1.5 rounded-[8px] px-2.5 text-left text-[11px] outline-none transition-colors duration-150 hover:bg-[var(--surface-hover)] focus-visible:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-45 ${wide ? 'w-full ' : ''}${action.destructive ? 'text-destructive' : action.pressed ? 'bg-[var(--surface-selected)] font-medium text-[var(--text-emphasis)]' : 'text-foreground'}`} onClick={() => { onOpenChange(false); trigger.current?.focus(); action.onSelect() }}><span className="shrink-0 [&_svg]:h-3.5 [&_svg]:w-3.5">{action.icon}</span><span className="truncate">{action.label}</span></button>
   return <>
     <button ref={trigger} type="button" aria-label={`笔记操作：${title}`} title="笔记操作" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} className="absolute right-1 top-1 z-[1] flex h-7 w-7 items-center justify-center rounded-[8px] text-muted-foreground opacity-75 transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--primary)]" onClick={() => onOpenChange(!open)}><MoreHorizontal className="h-3.5 w-3.5" /></button>
-    {open && createPortal(<div ref={panel} id={menuId} role="menu" aria-label={`笔记操作：${title}`} className="fixed z-[70] w-[252px] max-w-[calc(100vw-16px)] rounded-2xl p-1.5 text-foreground" style={{ ...position, maxHeight: 'calc(100vh - 16px)', overflowY: 'auto', border: 'var(--glass-border)', background: 'var(--glass-bg-strong)', backdropFilter: 'var(--glass-blur)', WebkitBackdropFilter: 'var(--glass-blur)', boxShadow: 'var(--glass-shadow), var(--glass-highlight)' }} onKeyDown={event => {
+    {open && createPortal(<div ref={panel} id={menuId} role="menu" aria-label={`笔记操作：${title}`} className="fixed z-[70] w-[252px] max-w-[calc(100vw-16px)] rounded-2xl p-1.5 text-foreground" style={{ ...position, maxHeight: 'calc(100vh - 16px)', overflowY: 'auto', border: 'var(--glass-border)', background: 'var(--glass-bg-strong)', backdropFilter: 'var(--glass-blur)', WebkitBackdropFilter: 'var(--glass-blur)', boxShadow: 'var(--glass-shadow), var(--glass-highlight)' }} onContextMenu={event => { event.preventDefault(); event.stopPropagation() }} onKeyDown={event => {
       const buttons = Array.from(panel.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') || [])
       const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
       const delta = event.key === 'ArrowDown' ? 2 : event.key === 'ArrowUp' ? -2 : event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0

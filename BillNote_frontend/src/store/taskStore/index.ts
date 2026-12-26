@@ -109,11 +109,10 @@ interface TaskStore {
   currentTaskId: string | null
   addPendingTask: (taskId: string, platform: string, formData: TaskSubmissionPayload) => void
   updateTaskContent: (id: string, data: Partial<Omit<Task, 'id' | 'createdAt'>>) => void
-  archiveTask: (id: string) => Promise<void>
-  restoreTask: (id: string) => Promise<void>
+  setTasksArchived: (ids: string[], archived: boolean, onProgress?: (done: number) => void) => Promise<BatchResult>
   renameTask: (id: string, name: string) => Promise<void>
   resetTaskName: (id: string) => Promise<void>
-  removeTask: (id: string) => Promise<void>
+  removeTasks: (ids: string[], onProgress?: (done: number) => void) => Promise<BatchResult>
   syncNotes: () => Promise<void>
   loadTask: (id: string) => Promise<void>
   clearTasks: () => void
@@ -126,6 +125,24 @@ interface TaskStore {
 const taskStorage = createTaskStorage<TaskStore>()
 const submittingTasks = new Set<string>()
 let syncNotesInFlight: Promise<void> | null = null
+
+export interface BatchResult { failed: string[]; reason: string }
+async function runEach(ids: string[], action: (id: string) => Promise<void>, onProgress?: (done: number) => void): Promise<BatchResult> {
+  const result: BatchResult = { failed: [], reason: '' }
+  for (const [index, id] of ids.entries()) {
+    try { await action(id) } catch (error) {
+      console.error('笔记操作失败', id, error)
+      result.failed.push(id)
+      result.reason ||= (error as { msg?: string })?.msg || ''
+    }
+    onProgress?.(index + 1)
+  }
+  return result
+}
+const mergeUpdatedTasks = (tasks: Task[], updated: Map<string, Task>) => tasks.map(task => {
+  const next = updated.get(task.id)
+  return next ? mergeTaskSnapshot(task, next) : task
+})
 
 export const useTaskStore = create<TaskStore>()(
   persist(
@@ -377,17 +394,14 @@ export const useTaskStore = create<TaskStore>()(
           console.error('加载笔记失败', error)
         }
       },
-      archiveTask: async id => {
-        const task = get().tasks.find(t => t.id === id)
-        if (!task || !['SUCCESS', 'FAILED'].includes(task.status)) return
-        const updated = await archiveNote(id)
-        set(state => ({
-          tasks: state.tasks.map(t => t.id === id ? mergeTaskSnapshot(t, updated) : t),
-        }))
-      },
-      restoreTask: async id => {
-        const updated = await restoreNote(id)
-        set(state => ({ tasks: state.tasks.map(t => t.id === id ? mergeTaskSnapshot(t, updated) : t) }))
+      // 逐篇请求，最后一次性更新列表，否则阅读区会跟着逐篇跳转
+      setTasksArchived: async (ids, archived, onProgress) => {
+        const updated = new Map<string, Task>()
+        const result = await runEach(ids, async id => {
+          updated.set(id, await (archived ? archiveNote(id) : restoreNote(id)))
+        }, onProgress)
+        set(state => ({ tasks: mergeUpdatedTasks(state.tasks, updated) }))
+        return result
       },
       renameTask: async (id, name) => {
         const updated = await renameNote(id, name)
@@ -397,14 +411,24 @@ export const useTaskStore = create<TaskStore>()(
         const updated = await resetNoteName(id)
         set(state => ({ tasks: state.tasks.map(t => t.id === id ? mergeTaskSnapshot(t, updated) : t) }))
       },
-      removeTask: async id => {
-        await deleteNote(id)
-        clearEditHistory(id)
-        set(state => ({ tasks: state.tasks.filter(t => t.id !== id),
-          currentTaskId: state.currentTaskId === id ? null : state.currentTaskId }))
-        useChatStore.getState().clearChat(id)
-        useReadingAssistantStore.getState().remove(permanentSessionKey(id))
-        useReadingAssistantStore.getState().remove(temporarySessionKey(id))
+      removeTasks: async (ids, onProgress) => {
+        const removed = new Set<string>()
+        const updated = new Map<string, Task>()
+        const result = await runEach(ids, async id => {
+          // 后端只删除已归档的笔记；归档后删除失败的会留在归档区
+          if (!get().tasks.find(t => t.id === id)?.archived_at) updated.set(id, await archiveNote(id))
+          await deleteNote(id)
+          clearEditHistory(id)
+          removed.add(id)
+        }, onProgress)
+        set(state => ({ tasks: mergeUpdatedTasks(state.tasks.filter(t => !removed.has(t.id)), updated),
+          currentTaskId: state.currentTaskId && removed.has(state.currentTaskId) ? null : state.currentTaskId }))
+        removed.forEach(id => {
+          useChatStore.getState().clearChat(id)
+          useReadingAssistantStore.getState().remove(permanentSessionKey(id))
+          useReadingAssistantStore.getState().remove(temporarySessionKey(id))
+        })
+        return result
       },
 
       clearTasks: () => set({ tasks: [], currentTaskId: null }),

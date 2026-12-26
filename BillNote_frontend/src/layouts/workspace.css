@@ -110,6 +110,26 @@
   76% { transform: translate3d(0.35px, -0.85px, 0) rotate(2.5deg); }
   100% { transform: translate3d(-1.05px, 0.15px, 0) rotate(0deg); }
 }
+.note-batch-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 8px 2px 2px;
+  border-top: 1px solid var(--surface-hairline);
+}
+.workspace .note-batch-bar > [data-slot=button],
+.note-batch-bar > [data-slot=select-trigger].choice-trigger.choice-compact {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  min-height: 28px;
+  padding-inline: 4px;
+  justify-content: center;
+  font-size: 11.5px;
+}
+.workspace .note-batch-bar > .is-destructive { color: var(--destructive); }
+.note-batch-hint { grid-column: 1 / -1; font-size: 11px; color: var(--muted-foreground); }
 /* 书架已有成品笔记在后台重生成或升级时的极轻动态指示微点 */
 .note-row-distilling-dot {
   display: inline-block;

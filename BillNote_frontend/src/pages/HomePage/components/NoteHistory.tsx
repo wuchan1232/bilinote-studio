@@ -20,7 +20,6 @@ import { useModelStore } from '@/store/modelStore'
 import { usePurposeModelStore } from '@/store/purposeModelStore'
 import { modelDisplayName } from '@/utils/modelDisplay'
 import { defaultOverviewTitle, overviewSelectionProblem, overviewSourceNotes } from '@/utils/collectionOverview'
-import { BookOpenCheck } from 'lucide-react'
 import NoteActionsPopover from './NoteActionsPopover'
 import LibrarySearch from './LibrarySearch'
 import { useLibrarySearchStore } from '@/store/librarySearchStore'
@@ -35,13 +34,15 @@ const NoteExportDialog = lazy(() => import('./NoteExportDialog'))
 const GenerationDetailsDialog = lazy(() => import('./GenerationDetailsDialog'))
 const RenameNoteDialog = lazy(() => import('./RenameNoteDialog'))
 
+// 生成中的笔记不能归档或删除
+const isSettled = (task: { status: string }) => ['SUCCESS', 'FAILED'].includes(task.status)
+
 interface NoteHistoryProps { onSelect: (taskId: string) => void; selectedId: string | null; archived: boolean; foldersReady: boolean }
 
 const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, foldersReady }) => {
   const tasks = useTaskStore(state => state.tasks)
-  const removeTask = useTaskStore(state => state.removeTask)
-  const archiveTask = useTaskStore(state => state.archiveTask)
-  const restoreTask = useTaskStore(state => state.restoreTask)
+  const removeTasks = useTaskStore(state => state.removeTasks)
+  const setTasksArchived = useTaskStore(state => state.setTasksArchived)
   const renameTask = useTaskStore(state => state.renameTask)
   const resetTaskName = useTaskStore(state => state.resetTaskName)
   const folders = useFolderStore(state => state.folders)
@@ -54,8 +55,8 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
   const libraryMutating = useLibraryStore(state => state.isMutating)
   const loadLibrary = useLibraryStore(state => state.loadLibrary)
   const updateEntries = useLibraryStore(state => state.updateEntries)
-  const [confirmId, setConfirmId] = useState<string | null>(null)
-  const [busyId, setBusyId] = useState<string | null>(null)
+  const [confirmIds, setConfirmIds] = useState<string[]>([])
+  const [progress, setProgress] = useState<{ action: 'archive' | 'delete'; done: number; total: number } | null>(null)
   const [filters, setFilters] = useState<LibraryFilters>(defaultLibraryFilters)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
@@ -66,6 +67,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
   const [renameId, setRenameId] = useState<string | null>(null)
   const [renameBusy, setRenameBusy] = useState(false)
   const [actionId, setActionId] = useState<string | null>(null)
+  const [actionPoint, setActionPoint] = useState<{ x: number; y: number }>()
   const [detailsId, setDetailsId] = useState<string | null>(null)
   const [exportId, setExportId] = useState<string | null>(null)
   const [openingFolderId, setOpeningFolderId] = useState<string | null>(null)
@@ -123,6 +125,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
       })
       .map(task => task.id)
   }, [filteredTasks, selectedIds])
+  const settledSelectedIds = useMemo(() => filteredTasks.filter(task => selectedIdSet.has(task.id) && isSettled(task)).map(task => task.id), [filteredTasks, selectedIdSet])
   const overviewSources = useMemo(() => overviewSourceNotes(filteredTasks, selectedIds), [filteredTasks, selectedIds])
   const overviewProblem = overviewSelectionProblem(overviewSources.length)
   const overviewFolderId = overviewSources[0] ? (assignments[overviewSources[0].id] || DEFAULT_FOLDER_ID) : DEFAULT_FOLDER_ID
@@ -195,10 +198,20 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
   useEffect(() => { setSelectedIds(current => current.filter(id => filteredIds.has(id))) }, [filteredIds])
   useEffect(() => { if (actionId && !filteredIds.has(actionId)) setActionId(null) }, [actionId, filteredIds])
 
-  const perform = async (id: string, action: () => Promise<void>, success: string) => {
-    if (busyId) return
-    setBusyId(id)
-    try { await action(); toast.success(success) } catch (error) { console.error('笔记操作失败', error); toast.error('操作失败，请稍后重试') } finally { setBusyId(null) }
+  const batch = async (action: 'archive' | 'delete', ids: string[]) => {
+    if (progress || !ids.length) return
+    const onProgress = (done: number) => setProgress({ action, done, total: ids.length })
+    onProgress(0)
+    const { failed, reason } = await (action === 'delete' ? removeTasks(ids, onProgress) : setTasksArchived(ids, !archived, onProgress))
+    setProgress(null)
+    setConfirmIds([])
+    const verb = action === 'delete' ? '彻底删除' : archived ? '恢复' : '归档'
+    const done = ids.length - failed.length
+    if (done) toast.success(ids.length > 1 ? `已${verb} ${done} 篇笔记` : `笔记已${verb}`)
+    if (failed.length) {
+      const moved = action === 'delete' && !archived && useTaskStore.getState().tasks.some(task => failed.includes(task.id) && task.archived_at)
+      toast.error(`${failed.length} 篇未${verb}${moved ? '，已移入归档区' : ''}：${reason || '请稍后重试'}`)
+    }
   }
   const updateMetadata = async (taskIds: string[], changes: Parameters<typeof updateEntries>[1], success: string) => {
     try { await updateEntries(taskIds, changes); toast.success(success) } catch (error) { console.error('更新笔记库信息失败', error); toast.error('保存失败，请稍后重试') }
@@ -219,6 +232,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
     setOpeningFolderId(id)
     try { await invoke('open_note_folder', { taskId: id }) } catch (error) { toast.error(`无法打开教程文件夹：${String(error)}`) } finally { setOpeningFolderId(null) }
   }
+  const settledTitle = settledSelectedIds.length < selectedIds.length ? `${selectedIds.length - settledSelectedIds.length} 篇正在生成，不会处理` : undefined
   const hasActiveFilters = Boolean(filters.search || filters.favoriteOnly || filters.learningStatus !== 'all' || filters.taskStatus !== 'all')
   const libraryReady = libraryLoadState === 'ready' && !libraryMutating
 
@@ -261,29 +275,6 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
       <span className="mr-auto">{filteredTasks.length} 篇{selectedIds.length > 0 && ` · 已选 ${selectedIds.length}`}</span>
       {libraryLoadState === 'error' && <span className="flex w-full items-center gap-1 text-destructive">{libraryError}<Button size="sm" className="h-6 px-2 text-xs" variant="outline" disabled={libraryMutating} onClick={() => void loadLibrary().catch(() => undefined)}>重试</Button></span>}
       {filteredTasks.length > 0 && <Button type="button" size="sm" className="h-7 px-2 text-[11px]" variant="ghost" onClick={selectedIds.length === filteredTasks.length ? () => setSelectedIds([]) : () => setSelectedIds(filteredTasks.map(task => task.id))}>{selectedIds.length === filteredTasks.length ? '取消全选' : '全选'}</Button>}
-      {selectedIds.length > 0 && <>
-        <Button type="button" size="sm" className="h-6 px-2 text-xs" variant="outline" disabled={!foldersReady} onClick={() => setMoveOpen(true)}><FolderInput className="h-3 w-3" />移动</Button>
-        {!archived && (
-          <Button
-            type="button"
-            size="sm"
-            className="h-6 px-2 text-xs"
-            variant="outline"
-            disabled={!selectedUpgradeableIds.length}
-            title={selectedUpgradeableIds.length ? `批量升级 ${selectedUpgradeableIds.length} 篇旧笔记为结构化版本` : '所选笔记已是结构化版本或暂无可用正文'}
-            onClick={() => setUpgradeDialogOpen(true)}
-          >
-            <Sparkles className="h-3 w-3" />升级结构化
-          </Button>
-        )}
-        {!archived && (
-          <Button type="button" size="sm" className="h-6 px-2 text-xs" variant="outline" disabled={Boolean(overviewProblem)} title={overviewProblem || `用 ${overviewSources.length} 篇笔记生成一篇课程总览`} onClick={() => setOverviewOpen(true)}>
-            <BookOpenCheck className="h-3 w-3" />课程总览
-          </Button>
-        )}
-        <ChoiceSelect label="批量阅读状态" className="choice-compact" menuClassName="choice-menu-compact" title={selectedReadableIds.length ? '仅更新选中且有正文的笔记' : '选中的任务暂无正文，不能设置阅读状态'} disabled={!libraryReady || !selectedReadableIds.length} value="" displayValue="阅读状态" onChange={value => { if (value && selectedReadableIds.length) void updateMetadata(selectedReadableIds, { learning_status: value as LearningStatus }, '阅读状态已更新') }} options={[{ value: 'unread', label: readingLabels.unread }, { value: 'learning', label: readingLabels.learning }, { value: 'done', label: readingLabels.done }]} />
-        {selectedReadableIds.length !== selectedIds.length && <span className="w-full">{selectedReadableIds.length ? `阅读状态仅应用于 ${selectedReadableIds.length} 篇有正文笔记` : '选中的任务暂无正文，不能设置阅读状态'}</span>}
-      </>}
     </div>
     <div ref={listScrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
     {filteredTasks.length === 0 ? <div className="py-6 text-center"><p className="text-xs text-muted-foreground">{hasActiveFilters ? '没有匹配的笔记' : archived ? '归档区暂无笔记' : '此文件夹暂无笔记'}</p></div> : (
@@ -302,7 +293,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
               className="absolute left-0 top-0 w-full"
               style={{ transform: `translateY(${virtualRow.start}px)` }}
             >
-              <div data-note-current={selectedId === task.id} className={cn('group relative rounded-[10px] px-2 py-1.5 transition-[background-color,box-shadow] duration-150 hover:bg-[var(--surface-hover)]', selectedId === task.id && 'note-row-current')}>
+              <div data-note-current={selectedId === task.id} onContextMenu={event => { event.preventDefault(); setActionPoint({ x: event.clientX, y: event.clientY }); setActionId(task.id) }} className={cn('group relative rounded-[10px] px-2 py-1.5 transition-[background-color,box-shadow] duration-150 hover:bg-[var(--surface-hover)]', selectedId === task.id && 'note-row-current')}>
                 <div className="flex min-w-0 items-center gap-1.5">
                   <button type="button" aria-label={`${isSelected ? '取消选择' : '选择'}：${title}`} aria-pressed={isSelected} className="relative z-[1] shrink-0 rounded p-0.5 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[selected=true]:opacity-100" data-selected={isSelected} onClick={() => toggleSelected(task.id)}>{isSelected ? <CheckSquare className="h-3.5 w-3.5 text-primary" /> : <Square className="h-3.5 w-3.5" />}</button>
                   <button type="button" data-note-select title={title} aria-current={selectedId === task.id ? 'true' : undefined} onClick={() => onSelect(task.id)} className="min-w-0 flex-1 rounded py-0.5 pr-7 text-left after:absolute after:inset-0 after:rounded-[10px] after:content-[''] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
@@ -320,7 +311,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
                     </span>
                   </button>
                 </div>
-                <NoteActionsPopover title={title} open={actionId === task.id} onOpenChange={open => setActionId(open ? task.id : null)} actions={[
+                <NoteActionsPopover title={title} open={actionId === task.id} point={actionPoint} onOpenChange={open => { setActionPoint(undefined); setActionId(open ? task.id : null) }} actions={[
                   { label: entry.favorite ? '取消收藏' : '收藏', icon: <Star />, pressed: entry.favorite, disabled: !libraryReady, onSelect: () => void updateMetadata([task.id], { favorite: !entry.favorite }, entry.favorite ? '已取消收藏' : '已收藏') },
                   { label: entry.pinned ? '取消置顶' : '置顶', icon: <Pin />, pressed: entry.pinned, disabled: !libraryReady, onSelect: () => void updateMetadata([task.id], { pinned: !entry.pinned }, entry.pinned ? '已取消置顶' : '已置顶') },
                   { label: '重命名', icon: <Type />, disabled: task.status !== 'SUCCESS', onSelect: () => setRenameId(task.id) },
@@ -329,8 +320,8 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
                   { label: '打开文件夹', icon: <FolderOpen />, disabled: !isTauri() || Boolean(openingFolderId), description: !isTauri() ? '仅桌面版可打开本地教程文件夹' : '在文件资源管理器中打开该笔记的教程目录', onSelect: () => void openFolder(task.id) },
                   { label: '导出', icon: <Download />, disabled: !hasReadableContent(task), description: !hasReadableContent(task) ? '暂无可导出的正文' : '选择该笔记的版本并导出 Markdown', onSelect: () => setExportId(task.id) },
                   { label: ['FAILED', 'SUBMISSION_UNKNOWN'].includes(task.status) ? '诊断与恢复' : '生成详情', icon: <Info />, onSelect: () => setDetailsId(task.id) },
-                  { label: archived ? '恢复' : '归档', icon: archived ? <RotateCcw /> : <Archive />, disabled: Boolean(busyId) || !['SUCCESS', 'FAILED'].includes(task.status), onSelect: () => { if (archived) void perform(task.id, () => restoreTask(task.id), '笔记已恢复'); else void perform(task.id, () => archiveTask(task.id), '笔记已归档') } },
-                ]} deleteAction={archived ? { label: '彻底删除', icon: <Trash2 />, destructive: true, disabled: Boolean(busyId) || !['SUCCESS', 'FAILED'].includes(task.status), onSelect: () => setConfirmId(task.id) } : undefined} />
+                  { label: archived ? '恢复' : '归档', icon: archived ? <RotateCcw /> : <Archive />, disabled: Boolean(progress) || !isSettled(task), onSelect: () => void batch('archive', [task.id]) },
+                ]} deleteAction={{ label: '彻底删除', icon: <Trash2 />, destructive: true, disabled: Boolean(progress) || !isSettled(task), onSelect: () => setConfirmIds([task.id]) }} />
               </div>
             </div>
           )
@@ -338,6 +329,20 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
       </div>
     )}
     </div>
+    {selectedIds.length > 0 && (
+      // 放在列表下方：勾选第一篇时，上面的行不会跟着下移
+      <div role="group" aria-label="批量操作" className="note-batch-bar">
+        <Button type="button" size="sm" variant="outline" disabled={!foldersReady} onClick={() => setMoveOpen(true)}>移动</Button>
+        <Button type="button" size="sm" variant="outline" disabled={Boolean(progress) || !settledSelectedIds.length} title={settledTitle} onClick={() => void batch('archive', settledSelectedIds)}>{progress?.action === 'archive' ? `${progress.done}/${progress.total}` : archived ? '恢复' : '归档'}</Button>
+        <Button type="button" size="sm" variant="outline" className="is-destructive" disabled={Boolean(progress) || !settledSelectedIds.length} title={settledTitle} onClick={() => setConfirmIds(settledSelectedIds)}>彻底删除</Button>
+        <ChoiceSelect label="批量阅读状态" className="choice-compact" menuClassName="choice-menu-compact" title={selectedReadableIds.length ? '仅更新选中且有正文的笔记' : '选中的任务暂无正文，不能设置阅读状态'} disabled={!libraryReady || !selectedReadableIds.length} value="" displayValue="阅读状态" onChange={value => { if (value && selectedReadableIds.length) void updateMetadata(selectedReadableIds, { learning_status: value as LearningStatus }, '阅读状态已更新') }} options={[{ value: 'unread', label: readingLabels.unread }, { value: 'learning', label: readingLabels.learning }, { value: 'done', label: readingLabels.done }]} />
+        {!archived && <>
+          <Button type="button" size="sm" variant="outline" disabled={!selectedUpgradeableIds.length} title={selectedUpgradeableIds.length ? `批量升级 ${selectedUpgradeableIds.length} 篇旧笔记为结构化版本` : '所选笔记已是结构化版本或暂无可用正文'} onClick={() => setUpgradeDialogOpen(true)}>升级结构化</Button>
+          <Button type="button" size="sm" variant="outline" disabled={Boolean(overviewProblem)} title={overviewProblem || `用 ${overviewSources.length} 篇笔记生成一篇课程总览`} onClick={() => setOverviewOpen(true)}>课程总览</Button>
+        </>}
+        {selectedReadableIds.length !== selectedIds.length && <span className="note-batch-hint">{selectedReadableIds.length ? `阅读状态仅应用于 ${selectedReadableIds.length} 篇有正文笔记` : '选中的任务暂无正文，不能设置阅读状态'}</span>}
+      </div>
+    )}
     </>}
     {moveOpen && (
       <Suspense fallback={null}>
@@ -459,7 +464,18 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
         </div>
       </div>
     </dialog>
-    <Dialog open={Boolean(confirmId)} onOpenChange={open => { if (!open && !busyId) setConfirmId(null) }}><DialogContent onEscapeKeyDown={event => { if (busyId) event.preventDefault() }} onPointerDownOutside={event => { if (busyId) event.preventDefault() }}><DialogHeader><DialogTitle>彻底删除笔记？</DialogTitle><DialogDescription>将永久删除《{noteTitle(tasks.find(task => task.id === confirmId))}》的笔记、历史版本、配图及关联记录，无法通过归档区恢复。不会删除原始视频和共享音视频缓存。</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" disabled={Boolean(busyId)} onClick={() => setConfirmId(null)}>取消</Button><Button variant="destructive" disabled={Boolean(busyId)} onClick={() => { if (!confirmId) return; const id = confirmId; setBusyId(id); void removeTask(id).then(() => { toast.success('笔记已彻底删除'); setConfirmId(null) }).catch(error => { console.error('删除失败', error); toast.error('删除失败，请稍后重试') }).finally(() => setBusyId(null)) }}>{busyId ? '删除中…' : '彻底删除'}</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={confirmIds.length > 0} onOpenChange={open => { if (!open && !progress) setConfirmIds([]) }}>
+      <DialogContent onEscapeKeyDown={event => { if (progress) event.preventDefault() }} onPointerDownOutside={event => { if (progress) event.preventDefault() }}>
+        <DialogHeader>
+          <DialogTitle>彻底删除{confirmIds.length > 1 ? ` ${confirmIds.length} 篇` : ''}笔记？</DialogTitle>
+          <DialogDescription>将永久删除{confirmIds.slice(0, 3).map(id => `《${noteTitle(tasks.find(task => task.id === id))}》`).join('')}{confirmIds.length > 3 ? `等 ${confirmIds.length} 篇` : ''}的笔记、历史版本、配图及关联记录，不可恢复。不会删除原始视频和共享音视频缓存。</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" disabled={Boolean(progress)} onClick={() => setConfirmIds([])}>取消</Button>
+          <Button variant="destructive" disabled={Boolean(progress)} onClick={() => void batch('delete', confirmIds)}>{progress ? `删除中${progress.total > 1 ? ` ${progress.done}/${progress.total}` : ''}…` : '彻底删除'}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>
 }
 

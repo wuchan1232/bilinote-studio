@@ -236,7 +236,7 @@ Object.defineProperty(globalThis.window, 'localStorage', { configurable: true, w
 
 const readSource = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 const taskSource = readSource('../src/store/taskStore/index.ts')
-assert.match(taskSource, /removeTask:\s*async id => \{\s*await deleteNote\(id\)\s+clearEditHistory\(id\)/)
+assert.match(taskSource, /await deleteNote\(id\)\s+clearEditHistory\(id\)/)
 const mainSource = readSource('../src/main.tsx')
 assert.match(mainSource, /function mountApp\(\) \{\s*pruneSingleEntryEditHistories\(\)\s+createRoot/)
 assert.match(mainSource, /<RootErrorBoundary>\s*<RootLayout>\s*<App\s*\/>/)

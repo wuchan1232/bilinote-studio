@@ -223,4 +223,78 @@ export const cases = [
       assert.deepEqual(await opened(), [])
     },
   },
+  {
+    id: 'batch-notes',
+    title: '批量归档、恢复和彻底删除',
+    async run(page, assert) {
+      const rows = () => page.evaluate(() => [...document.querySelectorAll('[data-note-select]')].map(item => item.title))
+      const press = (scope, text) => page.evaluate((selector, label) => {
+        const button = [...document.querySelectorAll(`${selector} button`)].find(item => item.textContent.trim() === label)
+        if (!button || button.disabled) throw new Error(`按钮不可用：${label}`)
+        button.click()
+      }, scope, text)
+      const pick = async count => {
+        for (let i = 0; i < count; i += 1) await page.click('[aria-label^="选择："]')
+      }
+      const before = await rows()
+      await pick(2)
+      await press('.workspace-library', '归档')
+      await page.sleep(700)
+      assert.deepEqual(await rows(), before.slice(2), '归档后应离开正常列表')
+      await press('.workspace-library', '归档区')
+      await page.sleep(400)
+      const archived = await rows()
+      assert.ok(before.slice(0, 2).every(title => archived.includes(title)), `归档区：${archived}`)
+      await press('.workspace-library', '全选')
+      await press('.workspace-library', '恢复')
+      await page.sleep(700)
+      assert.deepEqual(await rows(), [], '恢复后归档区应为空')
+      await press('.workspace-library', '正常笔记')
+      await page.sleep(400)
+      assert.ok(before.every(title => title), before.join())
+      const restored = await rows()
+      // 正在阅读的笔记也在删除之列：阅读区只应切换一次
+      await page.click('[data-note-select]')
+      await page.sleep(500)
+      await pick(2)
+      await press('.workspace-library', '彻底删除')
+      await page.waitFor('[role=dialog]')
+      const text = await page.evaluate(() => document.querySelector('[role=dialog]').textContent)
+      assert.match(text, /2 篇/)
+      assert.match(text, /不可恢复/)
+      const titles = await page.record(() => document.querySelector('.workspace-tab-label.is-active')?.textContent ?? null, () => press('[role=dialog]', '彻底删除'), 1200)
+      assert.deepEqual(await rows(), restored.slice(2))
+      assert.ok(titles.length <= 2, `阅读区依次显示：${titles}`)
+      assert.equal(await page.evaluate(() => document.querySelectorAll('[role=dialog]').length), 0, '完成后应关闭确认框')
+    },
+  },
+  {
+    id: 'row-menu',
+    title: '右键笔记在指针处打开操作菜单',
+    async run(page, assert) {
+      const target = index => page.evaluate(i => {
+        const r = document.querySelectorAll('[data-note-current]')[i].getBoundingClientRect()
+        return [r.left + 60, r.top + r.height / 2]
+      }, index)
+      // 菜单向下展开，第二次点它上方的行
+      for (const index of [3, 1]) {
+        const [x, y] = await target(index)
+        await page.clickAt(x, y, 'right')
+        await page.waitFor('[role=menu]', 2000)
+        const [count, left, top, label, title, items] = await page.evaluate(i => {
+          const menu = document.querySelector('[role=menu]')
+          const r = menu.getBoundingClientRect()
+          return [document.querySelectorAll('[role=menu]').length, r.left, r.top, menu.getAttribute('aria-label'), document.querySelectorAll('[data-note-select]')[i].title, menu.textContent]
+        }, index)
+        assert.equal(count, 1)
+        assert.ok(label.endsWith(title), `${label} / ${title}`)
+        assert.ok(Math.abs(left - x) <= 4 && Math.abs(top - y) <= 4, `菜单在 ${left},${top}，指针在 ${x},${y}`)
+        assert.match(items, /归档/)
+        assert.match(items, /彻底删除/)
+      }
+      await page.key('Escape')
+      await page.sleep(200)
+      assert.equal(await page.evaluate(() => document.querySelectorAll('[role=menu]').length), 0)
+    },
+  },
 ]
