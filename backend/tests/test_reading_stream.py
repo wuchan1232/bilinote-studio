@@ -3,9 +3,10 @@ import json
 import asyncio
 import socket
 import threading
+import time
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 from openai import OpenAI
@@ -357,6 +358,101 @@ class ReadingStreamTest(unittest.TestCase):
                 _, (response, _) = self.ask(self.sdk(events), tools=TOOLS)
                 self.assertEqual([(c.function.name, c.function.arguments, c.id)
                                   for c in response.choices[0].message.tool_calls], expected)
+
+
+class StreamTailTest(unittest.TestCase):
+    @staticmethod
+    def chat(deltas):
+        class Stream:
+            response = httpx.Response(200, headers={'content-type': 'text/event-stream'})
+
+            def __iter__(self):
+                return iter({'choices': [{'index': 0, **choice}]} for choice in deltas)
+
+            def close(self):
+                self.response.close()
+
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: Stream())))
+        return drain(reading_stream._chat(client, 'test', [], {}, None))[1]
+
+    @staticmethod
+    def fragment(name, args, index, identifier):
+        fn = {'arguments': args}
+        if name:
+            fn['name'] = name
+        call = {'function': fn}
+        if index is not None:
+            call['index'] = index
+        if identifier:
+            call['id'] = identifier
+        return {'delta': {'tool_calls': [call]}}
+
+    def test_interleaved_stable_ids_take_precedence_over_index(self):
+        for index in (None, 0):
+            with self.subTest(index=index):
+                response = self.chat([
+                    self.fragment('first', '{', index, 'a'), self.fragment('second', '{', index, 'b'),
+                    self.fragment(None, '"a":1}', index, 'a'), self.fragment(None, '"b":2}', index, 'b'),
+                    {'delta': {}, 'finish_reason': 'tool_calls'}])
+                calls = response.choices[0].message.tool_calls
+                self.assertEqual([(c.id, c.function.name, c.function.arguments) for c in calls],
+                                 [('a', 'first', '{"a":1}'), ('b', 'second', '{"b":2}')])
+
+    def test_ambiguous_tool_fragment_is_rejected(self):
+        for index in (None, 0):
+            with self.subTest(index=index), self.assertRaisesRegex(ValueError, '归属'):
+                self.chat([self.fragment('first', '{', index, 'a'), self.fragment('second', '{', index, 'b'),
+                           self.fragment(None, '}', index, None), {'delta': {}, 'finish_reason': 'tool_calls'}])
+
+    def test_tool_id_alias_keeps_single_slot_compatible(self):
+        response = self.chat([self.fragment('first', '{', None, 'a'), self.fragment(None, '"x":1', None, 'b'),
+                              self.fragment(None, '}', None, 'c'), {'delta': {}, 'finish_reason': 'tool_calls'}])
+        calls = response.choices[0].message.tool_calls
+        self.assertEqual([(c.id, c.function.name, c.function.arguments) for c in calls],
+                         [('c', 'first', '{"x":1}')])
+
+    def test_chat_clean_eof_after_resumed_content_is_not_completion(self):
+        for later in ({'content': 'more'}, {'reasoning_content': 'late'},
+                      {'tool_calls': [{'id': 't', 'function': {'name': 'f', 'arguments': '{}'}}]}):
+            with self.subTest(delta=later), self.assertRaisesRegex(ValueError, '完成标记'):
+                self.chat([{'delta': {'content': 'first'}, 'finish_reason': 'stop'}, {'delta': later}])
+
+    def test_grace_ends_blocked_response_without_touching_shared_connection(self):
+        for version in (None, b'HTTP/2'):
+            with self.subTest(version=version):
+                entered, close, exited = threading.Event(), threading.Event(), threading.Event()
+                class Body(httpx.SyncByteStream):
+                    def __iter__(self):
+                        yield b'first'
+                        entered.set()
+                        close.wait(2)
+                        exited.set()
+
+                    def close(self):
+                        close.set()
+
+                extensions = {}
+                if version:
+                    transport = Mock()
+                    extensions = {'http_version': version, 'network_stream': transport}
+                response = httpx.Response(200, stream=Body(), extensions=extensions)
+                with patch.object(reading_stream, 'END_GRACE_SECONDS', .15):
+                    reader = reading_stream._Upstream(response)
+                    events = reader.read(response.iter_bytes())
+                    try:
+                        self.assertEqual(next(events), b'first')
+                        reader.finish()
+                        started = time.monotonic()
+                        self.assertEqual(list(events), [])
+                        if version:
+                            transport.get_extra_info.assert_not_called()
+                        self.assertLess(time.monotonic() - started, 1)
+                        self.assertTrue(entered.is_set())
+                        self.assertTrue(close.is_set())
+                        self.assertTrue(exited.wait(1))
+                    finally:
+                        response.close()
+                        events.close()
 
 
 class StreamEndTest(unittest.TestCase):

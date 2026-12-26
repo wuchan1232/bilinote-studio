@@ -1,5 +1,6 @@
 """True upstream deltas, normalized to the existing reading response shape."""
 import json
+import queue
 import re
 import socket
 import threading
@@ -40,54 +41,104 @@ def _track(upstream, cancellation):
             raise ValueError('流式请求已取消')
 
 
-def _shutdown(stream):
-    """Wake a read blocked in another thread; closing the socket alone does not on Linux."""
-    try:
-        # Bypass SSLSocket.shutdown, which drops the TLS state the reader is still using.
-        socket.socket.shutdown(stream.get_extra_info('socket'), socket.SHUT_RDWR)
-    except (AttributeError, OSError, TypeError):
-        pass
-
-
 class _Upstream:
-    """After the completion marker the rest of the stream is optional, so neither a broken
-    connection nor a server that never closes may discard the finished answer."""
+    """Drain optional trailing metadata after a credible terminal marker."""
     def __init__(self, upstream):
-        self.stream = getattr(getattr(upstream, 'response', upstream), 'extensions', {}).get('network_stream')
-        self.finished = self.reliable = self.expired = False
+        self.response = getattr(upstream, 'response', upstream)
+        self.ever_finished = self.finished = self.reliable = False
+        self.deadline = None
 
     def content(self):
-        # Some gateways put a marker on every chunk; then it proves nothing.
-        self.reliable = self.reliable and not self.finished
+        self.finished = False
+        self.deadline = None
+        if self.ever_finished:
+            # A relay that marked a partial chunk cannot turn a broken read into success.
+            self.reliable = False
 
     def finish(self):
-        self.reliable = self.reliable or not self.finished
-        self.finished = True
+        if not self.finished:
+            self.deadline = time.monotonic() + END_GRACE_SECONDS
+        if not self.ever_finished:
+            self.reliable = True
+        self.ever_finished = self.finished = True
 
-    def _expire(self):
-        self.expired = True
-        _shutdown(self.stream)
+    def _close_tail(self):
+        response = self.response
+        ext = getattr(response, 'extensions', {})
+        retired = sock = None
+        try:
+            # An active HTTP/1.1 response is not multiplexed, but its connection
+            # may already have returned to the pool. Only wake a retired socket.
+            if isinstance(response, httpx.Response) and ext.get('http_version') == b'HTTP/1.1':
+                stream = ext.get('network_stream')
+                try:
+                    sock = stream.get_extra_info('socket')
+                    if isinstance(sock, socket.socket):
+                        retired = socket.socket(sock.family, sock.type, sock.proto,
+                                                fileno=socket.dup(sock.fileno()))
+                except (AttributeError, OSError, ValueError):
+                    pass
+            close = getattr(response, 'close', None)
+            if callable(close):
+                close()
+        finally:
+            if retired is not None:
+                try:
+                    if sock.fileno() == -1:
+                        retired.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                finally:
+                    retired.close()
 
     def read(self, source):
         iterator = iter(source)
-        while True:
-            timer = None
-            if self.reliable:
-                timer = threading.Timer(END_GRACE_SECONDS, self._expire)
-                timer.daemon = True
-                timer.start()
-            try:
-                item = next(iterator)
-            except StopIteration:
-                return
-            except Exception as exc:
-                if self.reliable and (self.expired or isinstance(exc, httpx.TransportError)):
+        demand, result = queue.SimpleQueue(), queue.SimpleQueue()
+        worker = None
+
+        def pull():
+            while demand.get():
+                try:
+                    item = next(iterator)
+                except BaseException as exc:
+                    result.put((False, exc))
                     return
-                raise
-            finally:
-                if timer:
-                    timer.cancel()
-            yield item
+                result.put((True, item))
+
+        try:
+            while True:
+                try:
+                    if worker is None and not self.finished:
+                        item = next(iterator)
+                    else:
+                        # Start just once and only pull on demand: closing a generator
+                        # between visible deltas must not consume the next upstream event.
+                        if worker is None:
+                            worker = threading.Thread(target=pull, daemon=True)
+                            worker.start()
+                        try:
+                            remaining = None if self.deadline is None else self.deadline - time.monotonic()
+                            if remaining is not None and remaining <= 0:
+                                raise queue.Empty
+                            demand.put(True)
+                            ok, item = result.get(timeout=remaining)
+                        except queue.Empty:
+                            self._close_tail()
+                            if not self.reliable:
+                                raise ValueError('流式连接未可靠终止') from None
+                            return
+                        if not ok:
+                            raise item
+                except StopIteration:
+                    return
+                except httpx.TransportError:
+                    if self.reliable:
+                        return
+                    raise
+                yield item
+        finally:
+            if worker is not None:
+                demand.put(False)
 
 
 def _sse_events(response):
@@ -113,15 +164,39 @@ def _sse_events(response):
 
 
 def _tool_slot(calls, call):
-    """Find the call a delta belongs to. Some relays omit index or reuse index 0 for
-    every call; others send a new id with each fragment, so an id alone starts nothing."""
+    """Prefer a known identity, then a unique wire index, never arrival order."""
     index, identifier = call.get('index'), call.get('id')
-    current = next((c for c in reversed(calls) if index is None or c['index'] == index), None)
     named = bool((call.get('function') or {}).get('name'))
-    if current is None or (named and identifier and current['id'] and current['id'] != identifier):
-        current = {'index': len(calls) if index is None else index, 'id': '', 'name': '', 'arguments': ''}
-        calls.append(current)
-    return current
+    if identifier:
+        for slot in calls:
+            if identifier in slot['ids']:
+                return slot
+    candidates = [s for s in calls if index is None or s['wire_index'] == index]
+    if not candidates and not named and identifier and len(calls) == 1:
+        candidates = calls
+    if named and identifier:
+        candidates = [s for s in candidates if not s['ids']]
+    if len(candidates) > 1:
+        if not named:
+            # A completed JSON object needs no more argument bytes. Preserve
+            # sequential, unindexed relays only when one call remains unfinished.
+            def complete(slot):
+                args = slot['arguments'].rstrip()
+                if not args.endswith('}'):
+                    return False
+                try:
+                    return isinstance(json.loads(args), dict)
+                except ValueError:
+                    return False
+            candidates = [s for s in candidates if not complete(s)]
+        if len(candidates) != 1:
+            raise ValueError('工具调用参数分片归属不明确')
+    if candidates:
+        return candidates[0]
+    slot = {'wire_index': index, 'index': len(calls) if index is None else index,
+            'ids': set(), 'id': '', 'name': '', 'arguments': ''}
+    calls.append(slot)
+    return slot
 
 
 def _chat(client, model, messages, options, cancellation):
@@ -149,8 +224,9 @@ def _chat(client, model, messages, options, cancellation):
                 if choice.get('index', 0) != 0:
                     continue
                 delta = choice.get('delta') or {}
-                if delta.get('content') or delta.get('tool_calls'):
+                if delta.get('content') or delta.get('tool_calls') or delta.get('reasoning_content'):
                     reader.content()
+                    reason = None
                 if choice.get('finish_reason'):
                     reason = choice['finish_reason']
                     reader.finish()
@@ -165,6 +241,7 @@ def _chat(client, model, messages, options, cancellation):
                 for call in delta.get('tool_calls') or []:
                     acc = _tool_slot(calls, call)
                     if call.get('id'):
+                        acc['ids'].add(call['id'])
                         acc['id'] = call['id']
                     function = call.get('function') or {}
                     acc['name'] += function.get('name') or ''

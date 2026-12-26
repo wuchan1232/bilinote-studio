@@ -144,6 +144,19 @@ class GeminiClientTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             drain(gemini_stream(client, 'gemini-3.8-flash', [], {}, {'cancelled': True}))
 
+    def test_clean_eof_after_resumed_parts_requires_a_new_finish(self):
+        chunks = [answer([{'text': 'first'}]), answer([{'text': 'second'}], finish=None)]
+        def handler(request):
+            return httpx.Response(200, headers={'content-type': 'text/event-stream'},
+                                  content=''.join('data: ' + json.dumps(c) + '\n\n' for c in chunks))
+        client = self.client(handler)
+        with self.assertRaisesRegex(ValueError, '完成标记'):
+            drain(gemini_stream(client, 'gemini-3.8-flash', [], {}))
+        chunks.append({'candidates': [{'index': 0, 'finishReason': 'MAX_TOKENS'}]})
+        _, response = drain(gemini_stream(client, 'gemini-3.8-flash', [], {}))
+        self.assertEqual(response.choices[0].message.content, 'firstsecond')
+        self.assertEqual(response.choices[0].finish_reason, 'length')
+
     def test_stream_unicode_line_separator_stays_inside_event(self):
         text = '一\u2028二\u0085三'
         client = self.client(lambda request: httpx.Response(

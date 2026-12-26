@@ -272,6 +272,7 @@ def gemini_stream(client, model, messages, options, cancellation=None):
                     continue
                 if candidate.get('content', {}).get('parts'):
                     reader.content()
+                    target.pop('finishReason', None)
                 if candidate.get('finishReason'):
                     target['finishReason'] = candidate['finishReason']
                     if target['finishReason'] != 'FINISH_REASON_UNSPECIFIED':
@@ -285,4 +286,6 @@ def gemini_stream(client, model, messages, options, cancellation=None):
                         yield {'type': 'delta', 'text': part['text']}
             if not visible:
                 yield None
+        if not reader.finished:
+            raise ValueError('Gemini 流式连接提前结束，未收到完成标记')
         return gemini_response(aggregate, request_id)
