@@ -10,6 +10,9 @@
 .organizer-current-target { display:flex;justify-content:space-between;gap:12px;padding:8px 22px;font-size:11px;color:var(--surface-description);border-bottom:1px solid var(--surface-hairline);flex-shrink:0; }
 .organizer-current-target > span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .organizer-pending-summary { display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 22px;border-bottom:1px solid var(--surface-hairline);background:var(--surface-panel);flex-shrink:0; }
+/* 浮在对话上方，出现和消失都不推动内容 */
+.organizer-pending-overlay { position:relative;z-index:3;height:0;flex-shrink:0; }
+.organizer-pending-overlay > .organizer-pending-summary { position:absolute;inset:0 0 auto;box-shadow:0 6px 18px rgba(15,23,42,.08); }
 .organizer-pending-summary > div { display:flex;gap:6px;align-items:center;min-width:0; }
 .organizer-pending-summary > div:first-child { flex-direction:column;align-items:flex-start; }
 .organizer-pending-summary strong { font-size:12px;font-weight:500; }
@@ -149,8 +152,9 @@ body:has(.backend-status-trigger) .organizer-compose-area { padding-bottom:58px;
 .organizer-page--empty .organizer-thread-inner > div:last-child { height:0; }
 .organizer-composer textarea { transition:height 150ms ease; }
 @keyframes organizer-soft-enter { from { opacity:0;transform:translateY(4px); } to { opacity:1;transform:translateY(0); } }
-.organizer-message:last-of-type,.organizer-scope-panel { animation:organizer-soft-enter 160ms ease both; }
-@media(prefers-reduced-motion:reduce) { .organizer-composer textarea { transition:none; }.organizer-message:last-of-type,.organizer-scope-panel { animation:none; } }
+/* 只给新发出的提问和正在生成的回复入场；回复完成或执行计划后不再重播 */
+.organizer-message--user:last-of-type,.organizer-message[data-active],.organizer-scope-panel { animation:organizer-soft-enter 160ms ease both; }
+@media(prefers-reduced-motion:reduce) { .organizer-composer textarea { transition:none; }.organizer-message,.organizer-scope-panel { animation:none; } }
 /* Scope picker (composer) and clarification choices. */
 .organizer-scope-trigger { max-width:180px; border:1px solid transparent; height:28px; line-height:1; padding:4px 8px; border-radius:8px; }
 .organizer-scope-trigger:hover:not(:disabled) { background:var(--surface-hover); color:var(--foreground); }
@@ -197,7 +201,7 @@ body:has(.backend-status-trigger) .organizer-compose-area { padding-bottom:58px;
 .assistant-table-wrap th { font-weight: 600; background: var(--surface-panel); white-space: nowrap; }
 .assistant-table-wrap tr:last-child td { border-bottom: 0; }
 html[data-reduced-motion="true"] .organizer-spin,
-html[data-reduced-motion="true"] .organizer-message:last-of-type { animation: none; }
+html[data-reduced-motion="true"] .organizer-message { animation: none; }
 html[data-reduced-motion="true"] .organizer-composer textarea { transition: none; }
 
 /* Message footer actions (Save as note) */

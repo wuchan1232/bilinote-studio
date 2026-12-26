@@ -543,8 +543,8 @@ const retentionEndpoint = (url: string, method: string, body: PreviewBody) => {
   evictSessions(preview); retentionState.limit = body.limit
   const result = retentionInfo(); saveRetentionReceipt(body, signature, result); return result
 }
-const sessionHistory = (session: PreviewSession, role: string, content: string) => {
-  const message = { id: crypto.randomUUID(), role, content, created_at: Date.now() / 1000 }
+const sessionHistory = (session: PreviewSession, role: string, content: string, planId?: string) => {
+  const message = { id: crypto.randomUUID(), role, content, created_at: Date.now() / 1000, ...(planId ? { plan_id: planId } : {}) }
   session.history.push(message)
   session.messages = session.history.map(item => ({ id: item.id, role: item.role, text: item.content }))
 }
@@ -619,7 +619,7 @@ const sessionEndpoint = (url: string, method: string, body: PreviewBody): unknow
       session.pending_plan_id = plan.operations.length ? plan.plan_id : null
       answer = plan.explanation
     }
-    sessionHistory(session, 'assistant', answer)
+    sessionHistory(session, 'assistant', answer, session.plan?.plan_id)
   } else if (action === 'approve') {
     const journal = record.journal
     if (session.status !== 'awaiting_approval' || !journal || body.plan_id !== session.pending_plan_id) throw new Error('确认对应的计划已失效，请审阅当前计划。')

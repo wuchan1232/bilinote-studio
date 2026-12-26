@@ -117,7 +117,7 @@ const OrganizerMessageItem = memo(function OrganizerMessageItem({
   )
 
   return (
-    <article className={`organizer-message organizer-message--${message.role}`}>
+    <article className={`organizer-message organizer-message--${message.role}`} data-active={message.active || undefined}>
       {message.role === 'user' && <p className="organizer-message-text">{message.text}</p>}
       {message.role === 'assistant' && (
         <WorkProgress
@@ -329,6 +329,16 @@ export default function OrganizerPage() {
   const busy = Boolean(busyState) || session?.status === 'executing' || session?.status === 'undoing'
   const pendingMessage = useMemo(() => messages.find(message => message.phase === 'pending'), [messages])
   const pending = Boolean(pendingMessage)
+  const pendingId = pendingMessage?.id
+  const [planVisible, setPlanVisible] = useState(true)
+  useEffect(() => {
+    setPlanVisible(true)
+    const card = pendingId && document.getElementById(`organizer-plan-${pendingId}`)
+    if (!card) return
+    const observer = new IntersectionObserver(entries => setPlanVisible(entries[entries.length - 1].isIntersecting), { threshold: 0.05 })
+    observer.observe(card)
+    return () => observer.disconnect()
+  }, [pendingId])
   const detachedPlanning = !busyState && session?.status === 'planning'
 
   const loadCatalog = useCallback(async () => {
@@ -353,9 +363,19 @@ export default function OrganizerPage() {
     return () => window.removeEventListener('focus', initialize)
   }, [])
 
+  // 只在内容真的变长时跟随到底；执行、撤销只改原计划卡片，滚动会让它从眼前跳走
+  const last = messages[messages.length - 1]
+  const contentMark = [session?.session_id, messages.length, last?.id, last?.text.length, last?.work_log?.length, last?.video_candidates?.length, busyState === 'planning', busyState === 'compacting', error].join('|')
+  const followedMark = useRef('')
+  const changingPlan = useRef(false)
   useEffect(() => {
-    bottom.current?.scrollIntoView({ block: 'end', behavior: scrollMotion() })
-  }, [messages, busyState, error])
+    const changed = followedMark.current !== contentMark
+    followedMark.current = contentMark
+    const acting = busyState === 'executing' || busyState === 'undoing'
+    const settled = changingPlan.current
+    changingPlan.current = acting
+    if (changed && !acting && !settled) bottom.current?.scrollIntoView({ block: 'end', behavior: scrollMotion() })
+  }, [contentMark, busyState])
 
   const refreshAfterChange = useCallback(async () => {
     setCatalogLoading(true)
@@ -493,15 +513,17 @@ export default function OrganizerPage() {
             <button disabled={busy} onClick={() => void useOrganizerStore.getState().recover()}><RotateCcw size={13} aria-hidden="true" />恢复对话</button>
           </aside>
         )}
-        {pendingMessage && (
-          <aside className="organizer-pending-summary" aria-label="待确认计划">
-            <div><strong title="核对计划后执行；输入新要求可修改计划">待确认 · {pendingMessage.plan!.operations.length} 项操作</strong></div>
-            <div>
-              <button onClick={() => document.getElementById(`organizer-plan-${pendingMessage.id}`)?.scrollIntoView({ block: 'start', behavior: scrollMotion() })}>详情</button>
-              <button disabled={busy} onClick={() => void useOrganizerStore.getState().cancel(pendingMessage.id)}>取消</button>
-              <button className="organizer-primary" disabled={busy} onClick={() => void perform(pendingMessage)}><Check size={13} aria-hidden="true" />确认执行</button>
-            </div>
-          </aside>
+        {pendingMessage && !planVisible && (
+          <div className="organizer-pending-overlay">
+            <aside className="organizer-pending-summary" aria-label="待确认计划">
+              <div><strong title="核对计划后执行；输入新要求可修改计划">待确认 · {pendingMessage.plan!.operations.length} 项操作</strong></div>
+              <div>
+                <button onClick={() => document.getElementById(`organizer-plan-${pendingMessage.id}`)?.scrollIntoView({ block: 'start', behavior: scrollMotion() })}>详情</button>
+                <button disabled={busy} onClick={() => void useOrganizerStore.getState().cancel(pendingMessage.id)}>取消</button>
+                <button className="organizer-primary" disabled={busy} onClick={() => void perform(pendingMessage)}><Check size={13} aria-hidden="true" />确认执行</button>
+              </div>
+            </aside>
+          </div>
         )}
 
         <section className="organizer-thread" aria-label="知识助手对话">

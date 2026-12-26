@@ -138,19 +138,18 @@ const snapshotMessages = (session: OrganizerSession): OrganizerMessage[] => {
         ? item.phase as OrganizerMessage['phase']
         : undefined),
     }))
-  let lastAssistant = -1
-  messages.forEach((item, index) => { if (item.role === 'assistant') lastAssistant = index })
-  if (session.status === 'awaiting_approval') {
-    const proposalIds = new Set(
-      session.history
-        .filter(item => item.role === 'assistant' && ((item.phase as string) === 'awaiting_approval' || item.plan_id === session.plan?.plan_id))
-        .map(item => item.id),
-    )
-    messages.forEach((item, index) => { if (proposalIds.has(item.id)) lastAssistant = index })
+  // 计划始终挂在提出它的那条回复下；执行、撤销会再追加回复，跟着最后一条走会让卡片跳位。
+  // 旧会话的历史没有 plan_id，按待确认阶段回退。
+  const findAssistant = (match: (item: OrganizerSession['history'][number]) => boolean) => {
+    const id = [...session.history].reverse().find(item => item.role === 'assistant' && match(item))?.id
+    return id === undefined ? -1 : messages.findIndex(item => item.id === id)
   }
-  if (session.plan && lastAssistant >= 0) {
-    messages[lastAssistant] = {
-      ...messages[lastAssistant],
+  let owner = session.plan?.plan_id ? findAssistant(item => item.plan_id === session.plan!.plan_id) : -1
+  if (owner < 0 && (session.status === 'awaiting_approval' || session.result)) owner = findAssistant(item => (item.phase as string) === 'awaiting_approval')
+  if (owner < 0) owner = findAssistant(() => true)
+  if (session.plan && owner >= 0) {
+    messages[owner] = {
+      ...messages[owner],
       plan: session.plan,
       result: session.result || undefined,
       phase: session.status === 'awaiting_approval'
