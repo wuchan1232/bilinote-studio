@@ -4,6 +4,7 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -16,7 +17,8 @@ class PackageExtensionTest(unittest.TestCase):
     def test_every_referenced_file_is_shipped(self):
         with tempfile.TemporaryDirectory() as folder:
             archive = package_extension.package(folder)
-            again = package_extension.package(Path(folder) / "again")
+            with mock.patch("sys.platform", "win32"):  # zipfile 会按系统写入不同的头部
+                again = package_extension.package(Path(folder) / "again")
             self.assertEqual(archive.read_bytes(), again.read_bytes())
             with zipfile.ZipFile(archive) as bundle:
                 names = set(bundle.namelist())

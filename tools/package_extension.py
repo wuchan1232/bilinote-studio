@@ -14,12 +14,14 @@ def package(output, source=SOURCE, version=VERSION):
     output.mkdir(parents=True, exist_ok=True)
     archive = output / f"BiliNote-Studio-Browser-Extension-{version}.zip"
     # 按目录收集而不是列文件名：手工打包曾漏掉由 background.js 动态注入的 content.js。
-    files = sorted(path for path in source.rglob("*")
-                   if path.is_file() and path.relative_to(source).parts[0] != "test")
+    files = sorted((path for path in source.rglob("*")
+                    if path.is_file() and path.relative_to(source).parts[0] != "test"),
+                   key=lambda path: path.relative_to(source).as_posix())
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
         for path in files:
-            # 固定时间，相同内容得到相同的校验值。
+            # 固定时间、顺序和系统标记，相同内容在 Windows 与 Linux 上得到相同的校验值。
             entry = zipfile.ZipInfo(path.relative_to(source).as_posix(), (2026, 1, 1, 0, 0, 0))
+            entry.create_system = 3
             entry.compress_type = zipfile.ZIP_DEFLATED
             entry.external_attr = 0o644 << 16
             bundle.writestr(entry, path.read_bytes())
