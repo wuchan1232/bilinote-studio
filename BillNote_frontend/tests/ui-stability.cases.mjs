@@ -125,4 +125,44 @@ export const cases = [
       }
     },
   },
+  {
+    id: 'note-row',
+    title: '笔记行高亮区域内都能打开笔记',
+    async run(page, assert) {
+      const misses = await page.evaluate(() => {
+        const row = document.querySelector('[data-note-current=false]')
+        const r = row.getBoundingClientRect()
+        const missed = []
+        for (let x = r.left + 2; x < r.right; x += 6) for (let y = r.top + 2; y < r.bottom; y += 4) {
+          const hit = document.elementFromPoint(x, y)
+          if (row.contains(hit) && !hit.closest('button')) missed.push([Math.round(x - r.left), Math.round(y - r.top)])
+        }
+        return missed
+      })
+      assert.deepEqual(misses.slice(0, 5), [], `${misses.length} 个采样点点击无效`)
+      const [x, y, title] = await page.evaluate(() => {
+        const row = document.querySelector('[data-note-current=false]')
+        const r = row.getBoundingClientRect()
+        return [r.left + r.width / 2, r.bottom - 3, row.querySelector('[data-note-select]').title]
+      })
+      await page.clickAt(x, y)
+      await page.sleep(500)
+      assert.equal(await page.evaluate(() => document.querySelector('[data-note-select][aria-current=true]')?.title), title)
+    },
+  },
+  {
+    id: 'delete-row',
+    title: '彻底删除按钮占满菜单一行',
+    async run(page, assert) {
+      await page.evaluate(() => [...document.querySelectorAll('.workspace-library button')].find(item => item.textContent.trim() === '归档区').click())
+      await page.sleep(400)
+      await page.click('[aria-label^="笔记操作"]')
+      await page.waitFor('[role=menu]')
+      const [button, line] = await page.evaluate(() => {
+        const item = [...document.querySelectorAll('[role=menu] button')].find(element => element.textContent.includes('彻底删除'))
+        return [item.getBoundingClientRect().width, item.parentElement.getBoundingClientRect().width]
+      })
+      assert.ok(Math.abs(button - line) <= 1, `按钮宽 ${button}，整行宽 ${line}`)
+    },
+  },
 ]
