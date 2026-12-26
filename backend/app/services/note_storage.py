@@ -1150,6 +1150,7 @@ def complete_save_recovery(task_id):
                 (folder / '_meta' / 'save-recovery.json').unlink(missing_ok=True)
             except OSError:
                 pass
+        _discard_finished_result(task_id)
 
 
 def retry_saved_result(task_id):
@@ -1367,11 +1368,21 @@ def _delete_task_checkpoints(task_id):
     return removed
 
 
+def _discard_finished_result(task_id):
+    """正文已保存，留待失败重试用的模型结果不再需要；留着会让下次重新生成拿到旧内容。"""
+    try:
+        _delete_task_checkpoints(task_id)
+    except (OSError, ValueError):
+        logger.warning("生成检查点清理失败 task_id=%s", task_id)
+
+
 def create_draft(task_id, form_data):
     existing = get_task(task_id)
     if existing:
         if existing.get("archived_at"):
             raise ValueError("Archived notes must be restored before regeneration")
+        if existing.get("status") == "SUCCESS":
+            _discard_finished_result(task_id)
         set_status(task_id, "PENDING")
         return
     source = str(form_data.get("video_url") or "").replace("\\", "/")

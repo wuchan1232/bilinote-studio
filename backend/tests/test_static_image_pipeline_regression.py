@@ -215,7 +215,8 @@ class StaticImagePipelineRegressionTests(unittest.TestCase):
         pass2_text, pass2_images = _extract_images_and_text(pass2_call)
         self.assertEqual(pass2_images, [])
         self.assertNotIn("以下范围的 start/end 单位为秒", pass2_text)
-        self.assertFalse(gpt._checkpoint_path("task-143-6").exists())
+        finished = json.loads(gpt._checkpoint_path("task-143-6").read_text(encoding="utf-8"))
+        self.assertEqual((finished["phase"], finished["partials"]), ("done", []))
 
     def test_small_budget_overflow_oversized_image_413_and_length_truncation_behavior(self):
         # 1) 小预算下静态图溢出到后续纯图块
@@ -329,7 +330,8 @@ class StaticImagePipelineRegressionTests(unittest.TestCase):
         first_resume_text, _ = _extract_images_and_text(calls2[0])
         self.assertNotIn("A" * 60, first_resume_text)
         self.assertIn("B" * 60, first_resume_text)
-        self.assertFalse(gpt2._checkpoint_path("resume-static").exists())
+        finished = json.loads(gpt2._checkpoint_path("resume-static").read_text(encoding="utf-8"))
+        self.assertEqual((finished["phase"], finished["result"]), ("done", merged))
 
         # 换图导致签名变化，旧断点失效不串用
         sig_orig = gpt2._build_source_signature(src)

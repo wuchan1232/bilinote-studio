@@ -38,10 +38,6 @@ def has_translated_segments(segments: Sequence[Any]) -> bool:
     return any(bool(_seg_translated(seg)) for seg in (segments or ()))
 
 
-def count_untranslated_segments(segments: Sequence[Any]) -> int:
-    return sum(1 for seg in (segments or ()) if _seg_text(seg) and not _seg_translated(seg))
-
-
 def is_fully_translated(segments: Sequence[Any]) -> bool:
     non_empty = [seg for seg in (segments or ()) if _seg_text(seg)]
     if not non_empty:
@@ -190,6 +186,17 @@ def translate_segments_with_gpt(
     force: bool = False,
 ) -> list[dict[str, Any]]:
     """对转写分段列表批量翻译并回填 translated_text，返回规范 dict 列表。"""
+    return _translate_segments(segments, gpt, target_lang=target_lang, force=force)[0]
+
+
+def _translate_segments(
+    segments: Sequence[Any],
+    gpt: Any,
+    *,
+    target_lang: str,
+    force: bool,
+) -> tuple[list[dict[str, Any]], int]:
+    """返回翻译后的段落，以及本次应译而未译成的句数。"""
     normalized: list[dict[str, Any]] = []
     pending: list[tuple[int, str]] = []
 
@@ -205,8 +212,6 @@ def translate_segments_with_gpt(
             existing_tr = getattr(seg, "translated_text", None)
             if existing_tr:
                 item["translated_text"] = existing_tr
-        if force:
-            item.pop("translated_text", None)
         normalized.append(item)
 
         src_text = str(item.get("text") or "").strip()
@@ -216,16 +221,27 @@ def translate_segments_with_gpt(
             continue
         pending.append((idx, src_text))
 
-    if not pending:
-        return normalized
-
+    done: set[int] = set()
+    failures = 0
     for offset in range(0, len(pending), _BATCH_SIZE):
         batch = pending[offset : offset + _BATCH_SIZE]
-        translated_map = _translate_batch_with_retry(gpt, batch, target_lang=target_lang)
+        try:
+            translated_map = _translate_batch_with_retry(gpt, batch, target_lang=target_lang)
+        except Exception as exc:
+            # 已付费的批次必须留下；连续失败多半是额度或网络问题，不再逐批尝试。
+            failures += 1
+            logger.warning("一批字幕翻译失败：%s", type(exc).__name__)
+            if failures >= 2 or offset + _BATCH_SIZE >= len(pending):
+                if not done:
+                    raise
+                break
+            continue
+        failures = 0
         for idx, zh_text in translated_map.items():
             if 0 <= idx < len(normalized) and zh_text:
                 normalized[idx]["translated_text"] = zh_text
-    return normalized
+                done.add(idx)
+    return normalized, len(pending) - len(done)
 
 
 def _build_gpt_from_selection(provider_id: Optional[str], model_name: Optional[str]) -> Optional[tuple[Any, str, str]]:
@@ -417,12 +433,10 @@ def translate_note_captions(
         provider_id=provider_id,
         model_name=model_name,
     )
-    updated_segments = translate_segments_with_gpt(segments, gpt, target_lang=target_lang, force=force)
-    translated_count = sum(1 for s in updated_segments if str(s.get("translated_text") or "").strip())
+    updated_segments, missing_count = _translate_segments(segments, gpt, target_lang=target_lang, force=force)
+    translated_count = total_count - missing_count
     if translated_count == 0:
         raise RuntimeError("模型未返回有效字幕译文，请稍后重试或切换可用模型")
-
-    missing_count = count_untranslated_segments(updated_segments)
     updated_transcript = {
         **transcript,
         "segments": updated_segments,
