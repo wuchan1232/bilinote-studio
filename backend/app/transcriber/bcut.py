@@ -30,6 +30,17 @@ API_QUERY_RESULT = API_BASE_URL + "/task/result"
 
 logger = get_logger(__name__)
 
+# (连接, 读取) 秒。转写整段持有实例锁，没有超时时一次卡死会让后面的转写全部排队等待。
+REQUEST_TIMEOUT = (10, 120)
+MAX_QUERY_FAILURES = 5
+
+
+class _Session(requests.Session):
+    def request(self, *args, **kwargs):
+        kwargs.setdefault("timeout", REQUEST_TIMEOUT)
+        return super().request(*args, **kwargs)
+
+
 class BcutTranscriber(Transcriber):
     """必剪 语音识别接口"""
     headers = {
@@ -38,7 +49,7 @@ class BcutTranscriber(Transcriber):
     }
 
     def __init__(self):
-        self.session = requests.Session()
+        self.session = _Session()
         self.task_id = None
         self.__etags = []
         # 实例被 transcriber_provider 缓存复用，并发任务会交错读写上传会话状态
@@ -202,9 +213,19 @@ class BcutTranscriber(Transcriber):
             logger.info("等待转录结果...")
             task_resp = None
             max_retries = 500
+            query_failures = 0
             for i in range(max_retries):
-                task_resp = self._query_result()
-                
+                try:
+                    task_resp = self._query_result()
+                    query_failures = 0
+                except (requests.ConnectionError, requests.Timeout):
+                    # 音频已上传，查询偶尔断网时继续等，不必整段重来
+                    query_failures += 1
+                    if query_failures >= MAX_QUERY_FAILURES:
+                        raise
+                    time.sleep(1)
+                    continue
+
                 if task_resp["state"] == 4:  # 完成状态
                     break
                 elif task_resp["state"] == 3:  # 失败状态
