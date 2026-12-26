@@ -78,6 +78,60 @@ class LocalDownloadTests(unittest.TestCase):
         self.assertEqual(list(self.source.parent.iterdir()), [self.source])
         self.assertEqual(len(self.commands), 3)
 
+    def test_audio_only_skips_cover_and_keeps_audio(self):
+        audio = {'codec_type': 'audio'}
+        artwork = {'codec_type': 'video', 'disposition': {'attached_pic': 1}}
+        cases = [(ext, None) for ext in ('mp3', 'M4A', 'wav', 'flac', 'aac', 'ogg', 'opus', 'wma')]
+        cases.extend([('mp4', [audio]), ('mkv', [artwork, audio])])
+        for i, (ext, streams) in enumerate(cases):
+            with self.subTest(ext=ext):
+                source = self.source.with_name(f'audio-{i}.{ext}')
+                source.write_bytes(b'unchanged')
+                output = self.root / f'output-{i}'
+                self.commands.clear()
+
+                def run(command, **kwargs):
+                    if command[0] == 'ffprobe' and streams is not None:
+                        self.commands.append(command)
+                        self.assertIn('codec_type', command[command.index('-show_entries') + 1])
+                        self.assertIn('attached_pic', command[command.index('-show_entries') + 1])
+                        data = {'format': {'duration': '6256.4'}, 'streams': streams}
+                        return subprocess.CompletedProcess(command, 0, json.dumps(data), '')
+                    return self.run_media(command, **kwargs)
+
+                with patch.object(LOCAL.subprocess, 'run', side_effect=run), patch.object(LOCAL, 'save_cover_to_static') as save:
+                    result = LOCAL.LocalDownloader().download(str(source), str(output), need_video=True)
+                save.assert_not_called()
+                self.assertEqual(result.cover_url, '')
+                self.assertIsNone(result.video_path)
+                self.assertEqual(result.raw_info['cover_path'], '')
+                self.assertEqual(result.duration, 6256.4)
+                self.assertEqual(Path(result.file_path).read_bytes(), b'generated mock artifact')
+                self.assertEqual([p.resolve() for p in output.iterdir()], [Path(result.file_path).resolve()])
+                self.assertEqual(source.read_bytes(), b'unchanged')
+                self.assertEqual([c[0] for c in self.commands], ['ffprobe', 'ffmpeg'])
+                self.assertIn('-vn', self.commands[1])
+
+    def test_real_video_stream_overrides_audio_suffix_and_attached_picture(self):
+        source = self.source.with_suffix('.ogg')
+        source.write_bytes(b'mixed container')
+        streams = [{'codec_type': 'audio'}, {'codec_type': 'video', 'disposition': {'attached_pic': 1}},
+                   {'codec_type': 'video', 'disposition': {'attached_pic': 0}}]
+
+        def run(command, **kwargs):
+            if command[0] == 'ffprobe':
+                self.commands.append(command)
+                return subprocess.CompletedProcess(command, 0, json.dumps({'streams': streams,
+                                                  'format': {'duration': '3'}}), '')
+            return self.run_media(command, **kwargs)
+
+        with patch.object(LOCAL.subprocess, 'run', side_effect=run):
+            result = LOCAL.LocalDownloader().download(str(source), str(self.root / 'mixed'))
+        self.assertEqual(result.video_path, str(source.resolve()))
+        self.assertTrue(Path(result.raw_info['cover_path']).is_file())
+        self.assertTrue(result.cover_url.startswith('/static/cover/'))
+        self.assertEqual([c[0] for c in self.commands], ['ffprobe', 'ffmpeg', 'ffmpeg'])
+
     def test_default_output_and_direct_helpers_use_note_output_root(self):
         output = self.root / 'owned_notes'
         with patch.dict(os.environ, {'NOTE_OUTPUT_DIR': str(output)}), patch.object(LOCAL.subprocess, 'run', side_effect=self.run_media):

@@ -46,7 +46,6 @@
 
 | # | 问题 | 位置 | 量 |
 | --- | --- | --- | --- |
-| 17 | 本地 mp3/m4a/wav 导入报“提取封面失败” | `downloaders/local_downloader.py:185` | S |
 | 18 | B 站已有字幕仍下载并转码整段音频（修复后新笔记会显示 B 站内嵌播放器） | `downloaders/bilibili_downloader.py:50` | S |
 | 19 | B 站多集课程链接不带 `?p=` 时逐集请求 | `downloaders/bilibili_downloader.py:189` | S |
 | 20 | 正文每次保存都会重建阅读页并跳回顶部，打断播放和回答 | `MarkdownViewer.tsx:433,995,1036` | M |

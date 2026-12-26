@@ -52,12 +52,24 @@ class LocalDownloader(Downloader):
             raise RuntimeError(f"{operation}超时，请检查本地媒体文件是否可读取") from exc
 
     def _duration(self, source: Path) -> float:
+        return self._probe_media(source)[0]
+
+    def _probe_media(self, source: Path) -> tuple[float, Optional[bool]]:
         result = self._run([
             find_ffmpeg_binary('ffprobe'), '-v', 'error', '-show_entries',
-            'format=duration:stream=duration', '-of', 'json', str(source),
+            'format=duration:stream=codec_type,duration:stream_disposition=attached_pic', '-of', 'json', str(source),
         ], '读取媒体时长', timeout=60)
         try:
             info = json.loads(result.stdout)
+            streams = info.get('streams', [])
+            # Missing stream metadata (e.g. a duration-only probe) is not proof of audio-only.
+            has_video = None
+            if any(stream.get('codec_type') == 'video' and
+                   stream.get('disposition', {}).get('attached_pic') not in (1, '1')
+                   for stream in streams):
+                has_video = True
+            elif streams and all(stream.get('codec_type') for stream in streams):
+                has_video = False
             candidates = [info.get('format', {}).get('duration')]
             candidates.extend(stream.get('duration') for stream in info.get('streams', []))
             for candidate in candidates:
@@ -66,7 +78,7 @@ class LocalDownloader(Downloader):
                 except (TypeError, ValueError):
                     continue
                 if math.isfinite(duration) and duration > 0:
-                    return duration
+                    return duration, has_video
         except (TypeError, ValueError, AttributeError) as exc:
             raise RuntimeError('ffprobe 返回了无效媒体信息，无法读取时长') from exc
         raise RuntimeError('无法读取有效媒体时长，请确认本地文件不是损坏或未完成下载的视频')
@@ -183,14 +195,19 @@ class LocalDownloader(Downloader):
                 video_path=None,
             )
         directory = self._output_directory(source, output_dir)
-        duration = self._duration(source)
+        duration, has_video = self._probe_media(source)
+        if has_video is None:
+            audio_suffixes = {'.mp3', '.m4a', '.wav', '.flac', '.aac', '.ogg', '.opus', '.wma'}
+            has_video = Path(original_name).suffix.lower() not in audio_suffixes and source.suffix.lower() not in audio_suffixes
         file_path = self.convert_to_mp3(str(source), str(directory / f'{source.stem}.mp3'))
-        cover_path = self.extract_cover(str(source), str(directory), duration=duration)
-        cover_url = save_cover_to_static(cover_path)
+        cover_path = cover_url = ''
+        if has_video:
+            cover_path = self.extract_cover(str(source), str(directory), duration=duration)
+            cover_url = save_cover_to_static(cover_path)
         return AudioDownloadResult(
             file_path=file_path, title=title, duration=duration, cover_url=cover_url,
             platform='local', video_id=source.stem,
             raw_info={'path': file_path, 'source_path': str(source), 'cover_path': cover_path,
-                      'cover_strategy': 'ten-percent'},
-            video_path=str(source),
+                      'cover_strategy': 'ten-percent' if has_video else 'none'},
+            video_path=str(source) if has_video else None,
         )
