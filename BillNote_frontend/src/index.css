@@ -21,6 +21,13 @@ code,
   user-select: text;
 }
 
+.transcript-viewer .reading-chat-header,
+.transcript-viewer .reading-chat-header *,
+.transcript-viewer button:not([data-transcript-start]),
+.transcript-viewer button:not([data-transcript-start]) * {
+  user-select: none;
+}
+
 /* Transparent tracks in both native WebView and standards-based scrollbars. */
 @supports not selector(::-webkit-scrollbar) { * { scrollbar-color: rgba(133, 133, 133, 0.45) transparent; scrollbar-width: thin; } }
 ::-webkit-scrollbar {

@@ -659,6 +659,14 @@
     0 6px 18px -6px rgba(0, 0, 0, 0.1);
 }
 
+/* 题目是交互控件，不参与选字；正文继承 .select-text 仍可复制 */
+.structured-note-shell .morph-quiz,
+.structured-note-shell .morph-quiz *,
+.structured-note-shell .ts-pill-btn,
+.structured-note-shell .ts-pill-btn * {
+  user-select: none;
+}
+
 .structured-note-shell .morph-quiz.is-expanded {
   border-radius: 1.2em;
   cursor: default;

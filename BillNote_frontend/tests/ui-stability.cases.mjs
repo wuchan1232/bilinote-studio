@@ -177,6 +177,20 @@ export const cases = [
     },
   },
   {
+    id: 'quiz-select',
+    title: '题目文字不可选中，正文仍可选中',
+    async run(page, assert) {
+      await page.click('.quiz-mini-layer')
+      await page.sleep(500)
+      await page.click('.quiz-opt')
+      await page.sleep(500)
+      const selectable = await page.evaluate(() => ['.mini-text', '.quiz-q', '.opt-key', '.opt-text', '.ans-explain', '.ask-pill span', '.quiz-reset']
+        .filter(selector => getComputedStyle(document.querySelector(selector)).userSelect !== 'none'))
+      assert.deepEqual(selectable, [], '仍可选中')
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.note-section p')).userSelect), 'text')
+    },
+  },
+  {
     id: 'delete-row',
     title: '彻底删除按钮占满菜单一行',
     async run(page, assert) {
