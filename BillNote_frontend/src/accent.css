@@ -148,6 +148,7 @@ html[data-accent] {
   --storage-cat-media: #2f9e44;
   --storage-cat-notes: #2563eb;
   --storage-cat-shots: #9333ea;
+  --storage-cat-uploads: #e8590c;
   --storage-cat-vector: #ca8a04;
   --storage-cat-db: #0d9488;
 }
@@ -156,6 +157,7 @@ html.dark[data-accent] {
   --storage-cat-media: #3fb950;
   --storage-cat-notes: #4d8eff;
   --storage-cat-shots: #b374e0;
+  --storage-cat-uploads: #ff922b;
   --storage-cat-vector: #d8bd4c;
   --storage-cat-db: #2dd4bf;
 }

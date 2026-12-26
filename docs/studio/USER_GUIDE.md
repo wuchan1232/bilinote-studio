@@ -1,6 +1,6 @@
 # BiliNote Studio 使用指南
 
-> 适用版本：**`v1.0.0`**（Windows x64 桌面正式版）  
+> 适用版本：**`v1.0.2`**（Windows x64 桌面正式版）  
 > 本指南面向日常学习与使用，源码开发与构建请见 [DEVELOPMENT.md](../../DEVELOPMENT.md)。
 
 ---
@@ -8,7 +8,7 @@
 ## 1. 安装与首次配置
 
 ### 下载与安装
-1. 前往 [GitHub Releases (`v1.0.0`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.0) 下载 `BiliNote-Studio-1.0.0-windows-x64-setup.exe`。
+1. 前往 [GitHub Releases (`v1.0.2`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.2) 下载 `BiliNote-Studio-1.0.2-windows-x64-setup.exe`。
 2. 首次运行时，Windows 可能提示“未知发布者”（公开安装包暂未采购商业代码签名），核对下载来源与校验和后继续安装即可。
 3. 如本机缺少 Microsoft Edge WebView2，安装器会自动引导补齐。
 
@@ -18,7 +18,7 @@
 在 PowerShell 中运行以下命令，与 Release 页 `SHA256SUMS.txt` 中的哈希比对：
 
 ```powershell
-Get-FileHash .\BiliNote-Studio-1.0.0-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\BiliNote-Studio-1.0.2-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 </details>

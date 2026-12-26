@@ -1,6 +1,8 @@
 # Studio 源码同步与发行流程
 
-2026-12-22：[`v1.0.1` 已作为正式稳定维护版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.1)（Obsidian 同步防误覆写与 OS 内核写锁、离线图文导出加固、笔记生成 HTTP 503 退避重试与 240s 默认超时、保存异常恢复与队列确认弹窗修复、本地原片重关联及转写前置校验），详见 [1.0.1 发布说明](docs/releases/1.0.1.md)。
+2026-12-26：[`v1.0.2` 已作为可靠性与性能维护版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.2)，发行源码提交为 `364960a`，附件已匿名下载核对大小与 SHA-256，详见 [1.0.2 发布说明](docs/releases/1.0.2.md)。
+
+历史记录（2026-12-22）：[`v1.0.1` 已作为正式稳定维护版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.1)（Obsidian 同步防误覆写与 OS 内核写锁、离线图文导出加固、笔记生成 HTTP 503 退避重试与 240s 默认超时、保存异常恢复与队列确认弹窗修复、本地原片重关联及转写前置校验），详见 [1.0.1 发布说明](docs/releases/1.0.1.md)。
 
 历史记录（2026-12-13）：[`v0.7.0` 已作为正式版公开](https://github.com/wuchan1232/bilinote-studio/releases/tag/v0.7.0)（中断任务恢复、Groq 免费版限流排队、Whisper VAD/语言/提示词选项、细粒度进度、笔记自动命名与改名、今日复习提醒、Obsidian/Anki 同步、混合检索、合集课程总览、运行状态页一键安装 FFmpeg、自动构建工作流及产物抽检/匿名下载核验），详见 [0.7.0 发布说明](docs/releases/0.7.0.md) 与 [0.7.0 验收记录](docs/releases/0.7.0-validation.md)。
 
@@ -49,7 +51,7 @@
 
 公开发行提供单一 Windows x64 安装版，入口为 `tools/build_studio_installer.py`。按 `--help` 提供专用依赖、工具链和 Node 路径；公共脚本不使用维护者机器的绝对路径。安装配置覆盖为 `com.bilinote.studio`、后端端口 38484，用户数据为 `%LOCALAPPDATA%\BiliNoteStudio`。普通源码默认 `.full` 身份不能代替安装配置。要让安装包带应用内自动更新，打包时加 `--updater-pubkey` 并提供签名私钥，发布时把安装包、`.sig` 和 `latest.json` 一起上传，见 [应用内自动更新](docs/studio/AUTO_UPDATE.md)。
 
-浏览器扩展包用 `python tools/package_extension.py --output <目录>` 生成，不要手工打包（`1.0.0` 与 `1.0.1` 曾因此漏掉 `content.js`）。发布工作流不含扩展包，需另行上传到同一 Release，并把它的摘要补进 `SHA256SUMS.txt`。扩展代码有改动时同步提升 `browser_extension/manifest.json` 的版本。
+浏览器扩展包用 `python tools/package_extension.py --output <目录>` 生成，不要手工打包（`1.0.0` 与 `1.0.1` 曾因此漏掉 `content.js`）。发布工作流会用它打包，并把扩展包和摘要一起放进发布草稿与 `SHA256SUMS.txt`。扩展代码有改动时同步提升 `browser_extension/manifest.json` 的版本。
 
 不分发 Quick/Full 双版本或便携版，不内置 FFmpeg、PDF 导出/PyMuPDF、本地 Whisper或抖音链接下载。构建时重新核对冻结包裁剪；前端设置 `VITE_BILINOTE_DISTRIBUTION=installer` 和 `VITE_BILINOTE_LOCAL_WHISPER=0`。本机兼容部署工具不属于公开安装流程。
 

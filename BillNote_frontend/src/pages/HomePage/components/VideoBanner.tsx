@@ -29,11 +29,12 @@ const platformLabel: Record<string, string> = {
 export default function VideoBanner({ audioMeta, videoUrl, modelName, styleLabel, createdAt }: VideoBannerProps) {
   const rawCover = audioMeta?.cover_url
   // 通过后端代理加载外链封面；已本地化的 /static 或 /uploads 路径直接访问
-  const apiBase = String(import.meta.env.VITE_API_BASE_URL || 'api').replace(/\/$/, '')
+  const apiBase = String(import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
   const apiOrigin = apiBase.replace(/\/api$/i, '')
   const rawCoverUrl = rawCover
     ? (audioMeta?.platform === 'local'
-      ? rawCover
+      // 本地封面记录了生成时的端口，恢复到另一安装后端口可能不同
+      ? rawCover.replace(/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?=\/static\/)/i, apiOrigin)
       : rawCover.startsWith('/')
         ? `${apiOrigin}${rawCover}`
         : `${apiBase}/image_proxy?url=${encodeURIComponent(rawCover)}`)

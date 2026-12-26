@@ -36,6 +36,7 @@ const CATEGORY_COLORS: Record<string, string> = {
   temp_media: 'var(--storage-cat-media)',
   note_results: 'var(--storage-cat-notes)',
   screenshots: 'var(--storage-cat-shots)',
+  uploads: 'var(--storage-cat-uploads)',
   vector_db: 'var(--storage-cat-vector)',
   database: 'var(--storage-cat-db)',
 }
@@ -50,6 +51,7 @@ export default function StoragePage() {
   const [clearing, setClearing] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
   const [includeSecrets, setIncludeSecrets] = useState(false)
+  const [includeUploads, setIncludeUploads] = useState(true)
   const [exporting, setExporting] = useState(false)
   const [restoring, setRestoring] = useState(false)
   const [pendingRestoreFile, setPendingRestoreFile] = useState<File | null>(null)
@@ -132,7 +134,7 @@ export default function StoragePage() {
     if (exporting) return
     setExporting(true)
     try {
-      const { blob, filename } = await downloadLibraryBackup(includeSecrets)
+      const { blob, filename } = await downloadLibraryBackup(includeSecrets, includeUploads)
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
@@ -167,6 +169,7 @@ export default function StoragePage() {
   }
 
   const tempCat = summary?.categories.find(c => c.id === 'temp_media')
+  const uploadBytes = summary?.categories.find(c => c.id === 'uploads')?.bytes || 0
   const totalBytes = summary?.total_bytes || 0
   const nonZeroCategories = (summary?.categories || []).filter(c => c.bytes > 0)
   const hoveredCat = hoveredCatId ? summary?.categories.find(c => c.id === hoveredCatId) || null : null
@@ -392,8 +395,18 @@ export default function StoragePage() {
         <div className="settings-row">
           <div>
             <h2>导出整库 .zip 备份</h2>
-            <p>含笔记、截图与数据库，默认不含 API Key 与 Cookie</p>
-            <label className="mt-2 inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+            <p>含笔记、截图、助手会话与数据库；不含笔记问答记录，默认不含 API Key 与 Cookie</p>
+            {uploadBytes > 0 && (
+              <label className="mt-2 flex w-fit cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={includeUploads}
+                  onChange={e => setIncludeUploads(e.target.checked)}
+                />
+                <span>包含上传的原始文件（{formatBytes(uploadBytes)}）</span>
+              </label>
+            )}
+            <label className="mt-2 flex w-fit cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
               <input
                 type="checkbox"
                 checked={includeSecrets}
