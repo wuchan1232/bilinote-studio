@@ -55,6 +55,7 @@ import { useWorkspaceTopbar } from '@/layouts/WorkspaceTopbarContext'
 import StructuredNoteReader, { type StructuredFocusAnchor } from './StructuredNoteReader/StructuredNoteReader'
 import type { QuizAnswerPayload, QuizAskPayload } from './StructuredNoteReader/MorphingQuizCapsule'
 import { noteTitle } from '@/utils/noteTitle'
+import { useUnchanged } from '@/hooks/useUnchanged'
 
 const Idle = lazy(() => import('@/components/Lottie/Idle.tsx'))
 const GenerationProgress = lazy(() => import('./GenerationProgress'))
@@ -101,7 +102,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     () => (Array.isArray(currentTask?.markdown) ? findPreferredReadableVersion(currentTask.markdown) : null),
     [currentTask?.markdown],
   )
-  const selectedVersion = useMemo(() => {
+  const syncedVersion = useMemo(() => {
     if (!currentTask || !Array.isArray(currentTask.markdown)) return null
     if (currentVerId) {
       const explicit = currentTask.markdown.find(v => v.ver_id === currentVerId)
@@ -109,6 +110,8 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     }
     return preferredReadableVersion || currentTask.markdown[0] || null
   }, [currentTask, currentVerId, preferredReadableVersion])
+  // 每次同步笔记库都会换成新对象；内容没变的版本不能让正在编辑的框重置。
+  const selectedVersion = useUnchanged(syncedVersion)
   const activeVersionId = selectedVersion?.ver_id || ''
   const selectedContent = typeof currentTask?.markdown === 'string' ? currentTask.markdown : selectedVersion?.content || ''
   const structuredNote = useMemo(
@@ -430,7 +433,10 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
       setMountedDockTabs(prev => (prev.transcript ? prev : { ...prev, transcript: true }))
     }
   }, [rightDockTab])
-  const readerIdentity = `${currentTaskId}:${activeVersionId}`
+  // 保存会产生新的版本号：沿用已挂载的阅读页，保留滚动位置、播放和正在进行的回答。
+  const savedReader = useRef({ identity: '', key: '' })
+  const readerVersion = `${currentTaskId}:${activeVersionId}`
+  const readerIdentity = savedReader.current.identity === readerVersion ? savedReader.current.key : readerVersion
 
   useEffect(() => {
     if (source?.note_id === currentTaskId && source.version_id) {
@@ -801,11 +807,14 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
 
   const applySavedTask = useCallback((updated: Awaited<ReturnType<typeof updateNoteContent>>) => {
     if (!updated?.id) return
+    if (updated.id === currentTaskId && Array.isArray(updated.markdown) && updated.markdown[0]?.ver_id) {
+      savedReader.current = { identity: `${updated.id}:${updated.markdown[0].ver_id}`, key: readerIdentity }
+    }
     useTaskStore.getState().updateTaskContent(updated.id, updated)
     if (Array.isArray(updated.markdown) && updated.markdown[0]?.ver_id) {
       setCurrentVerId(updated.markdown[0].ver_id)
     }
-  }, [setCurrentVerId])
+  }, [currentTaskId, readerIdentity, setCurrentVerId])
 
   const persistStructuredUpdate = useCallback(async (
     nextDoc: StructuredNoteDocument,
@@ -825,8 +834,9 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     } catch (error) {
       const err = error as { code?: number; msg?: string; message?: string }
       if (err?.code === 409) {
-        toast.error(err.msg || '笔记已被更新，正在刷新最新内容')
-        void useTaskStore.getState().loadTask(currentTask.id)
+        toast.error(err.msg || '笔记已被更新，请刷新后再编辑')
+        // 编辑中先不载入新内容，否则输入框会关闭，未保存的文字就丢了。
+        if (mode !== 'edit') void useTaskStore.getState().loadTask(currentTask.id)
       } else {
         toast.error(err?.msg || err?.message || (mode === 'edit' ? '保存修改失败' : '同步历史版本失败'))
       }
@@ -855,8 +865,9 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     } catch (error) {
       const err = error as { code?: number; msg?: string; message?: string }
       if (err?.code === 409) {
-        toast.error(err.msg || '笔记已被更新，正在刷新最新内容')
-        void useTaskStore.getState().loadTask(currentTask.id)
+        toast.error(err.msg || '笔记已被更新，请刷新后再编辑')
+        // 编辑中先不载入新内容，否则输入框会关闭，未保存的文字就丢了。
+        if (mode !== 'edit') void useTaskStore.getState().loadTask(currentTask.id)
       } else {
         toast.error(err?.msg || err?.message || (mode === 'edit' ? '保存失败' : '同步历史版本失败'))
       }
@@ -1033,7 +1044,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
             </div>
           ) : (
             <div className="flex flex-1 overflow-hidden bg-background">
-              <ReaderPane key={`${currentTask.id}:${activeVersionId}`} taskId={currentTask.id} versionId={activeVersionId} content={selectedContent || structuredNote?.title || ''} title={noteTitle(currentTask, '笔记')}>
+              <ReaderPane key={readerIdentity} taskId={currentTask.id} versionId={activeVersionId} content={selectedContent || structuredNote?.title || ''} title={noteTitle(currentTask, '笔记')}>
                 <div className="reader-study-entry">
                   {isLatestEditableVersion && (
                     noteEditMode ? (
@@ -1116,7 +1127,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                 <NoteImageDimensionsContext.Provider value={currentTask.image_dimensions ?? null}>
                 <NoteImageChatContext.Provider value={imageChatTarget}>
                 <ReadingSelection
-                  key={`${currentTask.id}:${activeVersionId}`}
+                  key={readerIdentity}
                   taskId={currentTask.id}
                   versionId={activeVersionId}
                   title={noteTitle(currentTask, '笔记')}

@@ -205,7 +205,7 @@ interface OrganizerComposerProps {
   onSend: (instruction: string) => void
 }
 
-function OrganizerComposer({
+const OrganizerComposer = memo(function OrganizerComposer({
   model,
   controls,
   contextBudget,
@@ -298,7 +298,7 @@ function OrganizerComposer({
       </div>
     </div>
   )
-}
+})
 
 export default function OrganizerPage() {
   const navigate = useNavigate()
@@ -572,7 +572,7 @@ export default function OrganizerPage() {
           pending={pending}
           catalogError={catalogError}
           catalogLoading={catalogLoading}
-          onReloadCatalog={() => void loadCatalog()}
+          onReloadCatalog={loadCatalog}
           onSend={send}
         />
       </div>

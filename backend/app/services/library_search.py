@@ -327,17 +327,18 @@ def _load(folder, note_id, metadata_only=False):
             'transcript': transcript}
 
 
-def _catalog(metadata_only=False):
+def _catalog(metadata_only=False, only=None):
+    """All readable notes, or just the one whose id is `only`."""
     warnings, notes, seen = [], [], set()
     root = note_storage.ROOT
     folders = note_folders.list_folders()
     entries = note_library.list_entries()['entries']
     if root.exists():
         for folder in sorted(root.iterdir(), key=lambda p: p.name):
-            if not folder.is_dir() or folder.is_symlink() or '__' not in folder.name:
-                continue
             note_id = folder.name.rsplit('__', 1)[-1]
-            if not note_storage.TASK_ID.fullmatch(note_id):
+            if '__' not in folder.name or only is not None and note_id != only:
+                continue
+            if not folder.is_dir() or folder.is_symlink() or not note_storage.TASK_ID.fullmatch(note_id):
                 continue
             if (root / '_tombstones' / (note_id + '.json')).exists():
                 continue
@@ -354,6 +355,8 @@ def _catalog(metadata_only=False):
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 warnings.append({'note_id': note_id, 'code': 'unreadable_note',
                                  'message': '此篇笔记不可读取，已跳过；原文件未修改'})
+    if only is not None:
+        return notes, folders, warnings
     # Drop deleted entries promptly, even when no subsequent new cache entry is created.
     global _CACHE_BYTES
     with _LOCK:
@@ -911,11 +914,10 @@ def search_notes(query, scope='all', folder_id=None, offset=0, limit=20):
 
 def _find_note(note_id):
     note_storage.valid_id(note_id)
-    notes, _, warnings = _catalog()
-    note = next((n for n in notes if n['id'] == note_id), None)
-    if note is None:
+    notes, _, warnings = _catalog(only=note_id)
+    if not notes:
         raise FileNotFoundError('笔记不存在或不可读取')
-    return note, warnings
+    return notes[0], warnings
 
 
 def read_note_sections(note_id, version_id=None, section_ids=None, offset=0, limit=4):

@@ -25,14 +25,14 @@ PLAN_TTL = 30 * 60
 
 
 def _snapshot():
-    # get_task loads the local manifest, but this allowlist alone enters snapshots/model messages.
+    # Manifests hold the whole note, but this allowlist alone enters snapshots/model messages.
     f = folders._read()
     l = library._read()
     catalog = []
-    for task in notes.list_tasks():
-        manifest = notes._manifest(task['id'])
+    for _, folder, manifest in notes.library_manifests():
         if manifest.get('deletion_pending'):
             continue
+        task = notes._with_saved_state(manifest['task'], folder)
         entry = l['entries'].get(task['id'], library.DEFAULT)
         catalog.append({'id': task['id'], 'title': str((task.get('audioMeta') or {}).get('title') or task['id'])[:300],
                         'folder_id': f['assignments'].get(task['id'], folders.DEFAULT_ID),
@@ -964,7 +964,11 @@ def _restore(before):
     # Failure rollback while holding all metadata locks. Content is never rewritten.
     folders._write(before['folders'])
     notes._atomic_json(library.STATE_PATH, before['library'])
+    # Only a plan's archive steps change notes; do not look up the others one by one.
+    current = {note['id']: note['archived_at'] for note in _snapshot()['notes']}
     for note in before['notes']:
+        if note['id'] in current and current[note['id']] == note['archived_at']:
+            continue
         manifest = notes._manifest(note['id'])
         if manifest and manifest['task'].get('archived_at') != note['archived_at']:
             manifest['task']['archived_at'] = note['archived_at']

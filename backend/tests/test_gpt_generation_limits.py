@@ -220,7 +220,8 @@ class GenerationLimitsTests(unittest.TestCase):
             self.assertIn('完整B', result)
             self.assertNotIn('INCOMPLETE', result)
             self.assertTrue(all(len(m[0]['content']) == 2 for m in calls))
-            self.assertFalse(gpt._checkpoint_path('offline').exists())
+            saved = json.loads(gpt._checkpoint_path('offline').read_text(encoding='utf-8'))
+            self.assertEqual(saved['phase'], 'done')
 
     def test_repeated_length_reaches_bounded_limit_without_saving_body(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -284,7 +285,8 @@ class GenerationLimitsTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             self.assertNotIn('SOURCE_MUST_NOT_BE_SENT', str(calls))
             self.assertIn('complete-A', str(calls))
-            self.assertFalse(gpt._checkpoint_path('offline').exists())
+            saved = json.loads(gpt._checkpoint_path('offline').read_text(encoding='utf-8'))
+            self.assertEqual(saved['phase'], 'done')
 
     def test_summarize_checkpoint_skips_only_completed_source_chunks(self):
         with tempfile.TemporaryDirectory() as directory:

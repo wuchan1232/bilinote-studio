@@ -328,15 +328,11 @@ export default function ChatPanel({ taskId, mode, onModeChange, temporary = fals
   const compactQuotes = session.attachments.length >= 2 && session.attachments.every(item => item.type === 'quote')
   const handleSaveReplyAnnotation = useCallback(async (message: ReadingSession['messages'][number]) => {
     if (!onSaveAssistantAnnotation || savingAnnoId || savedAnnoIds[message.id]) return
+    // 点击时再读会话：流式回答会不断写入会话，依赖它会让每条旧回答跟着重绘。
+    const history = useReadingAssistantStore.getState().sessions[sessionKey]?.messages || []
     const questionMsg = message.reply_to
-      ? messageById.get(message.reply_to)
-      : (() => {
-          const idx = session.messages.findIndex(item => item.id === message.id)
-          for (let i = idx - 1; i >= 0; i--) {
-            if (session.messages[i].role === 'user') return session.messages[i]
-          }
-          return undefined
-        })()
+      ? history.find(item => item.id === message.reply_to)
+      : history.slice(0, history.findIndex(item => item.id === message.id)).reverse().find(item => item.role === 'user')
     const quoteAttachment = questionMsg?.attachments?.find(a => a.type === 'quote' && (!a.taskId || a.taskId === taskId))
     const rawTitle = (questionMsg?.content || '').replace(/\s+/g, ' ').trim()
     const title = rawTitle ? rawTitle.slice(0, 32) : message.content.replace(/[#*`>\s]+/g, ' ').trim().slice(0, 32)
@@ -352,7 +348,7 @@ export default function ChatPanel({ taskId, mode, onModeChange, temporary = fals
     } finally {
       setSavingAnnoId(null)
     }
-  }, [messageById, onSaveAssistantAnnotation, savedAnnoIds, savingAnnoId, session.messages, taskId])
+  }, [onSaveAssistantAnnotation, savedAnnoIds, savingAnnoId, sessionKey, taskId])
 
   return <section className={`reading-chat ${temporary ? 'reading-chat--temporary' : ''}`} aria-label={temporary ? '临时聊天' : '常驻阅读对话'}>
     <header className="reading-chat-header"><strong>{temporary ? '临时聊天' : '阅读助手'}</strong><div className="flex-1" />

@@ -31,7 +31,7 @@ def _routes(namespace):
     """只抽取被测路由，不初始化真实模型、ASR 或生产运行目录。"""
     p = Path(__file__).resolve().parents[1] / "app/routers/note.py"
     defs = [n for n in ast.parse(p.read_text(encoding="utf-8-sig")).body
-            if isinstance(n, ast.FunctionDef) and n.name in {"retry_note_save", "generate_note"}]
+            if isinstance(n, ast.FunctionDef) and n.name in {"retry_note_save", "generate_note", "_queued_job"}]
     for node in defs:
         node.decorator_list = []
     exec(compile(ast.Module(body=defs, type_ignores=[]), str(p), "exec"), namespace)
@@ -50,7 +50,7 @@ class D2SaveRecoveryTests(unittest.TestCase):
         self.start(patch.object(jobs, "build_recovery", side_effect=AssertionError("不得重放模型")))
         self.ns = _routes(dict(note_storage=storage, note_diagnostics=Mock(), R=_Response,
             _diagnostics_payload=lambda _: {}, _active_tasks=set(), _active_lock=threading.RLock(),
-            _active_requests={}, VideoRequest=object, BackgroundTasks=object))
+            _active_requests={}, note_submissions=Mock(), VideoRequest=object, BackgroundTasks=object))
         self.route = types.ModuleType("app.routers.note")
         self.route.retry_note_save = self.ns["retry_note_save"]
         self.start(patch.dict(sys.modules, {"app.routers.note": self.route}))

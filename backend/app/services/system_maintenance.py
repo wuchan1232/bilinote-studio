@@ -11,16 +11,17 @@ import tempfile
 import threading
 import time
 import zipfile
+import zlib
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-APP_VERSION = os.getenv("APP_VERSION", "1.0.1")
+APP_VERSION = os.getenv("APP_VERSION", "1.0.2")
 GITHUB_RELEASES_API = "https://api.github.com/repos/wuchan1232/bilinote-studio/releases/latest"
 POLICY_LOCK = threading.RLock()
 
@@ -436,22 +437,138 @@ def _validate_zip_member(info: zipfile.ZipInfo) -> str:
     return name
 
 
-def restore_library_backup_zip(zip_bytes: bytes) -> dict[str, Any]:
-    """校验结构、强制自动预备份后再安全恢复整库 .zip 备份。"""
-    if not zip_bytes:
-        raise ValueError("备份文件为空")
-    if len(zip_bytes) > 512 * 1024 * 1024:
-        raise ValueError("备份文件超过 512 MB 上限")
-
+def _check_backup_database(path: Path) -> None:
+    """先确认备份里的数据库可用，再动现有数据。"""
     try:
-        zf = zipfile.ZipFile(io.BytesIO(zip_bytes), "r")
+        with closing(sqlite3.connect(str(path), timeout=10.0)) as conn:
+            healthy = conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+            tables = conn.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0]
+    except sqlite3.DatabaseError as exc:
+        raise ValueError("备份中的数据库已损坏，未恢复任何数据") from exc
+    if not healthy or not tables:
+        raise ValueError("备份中的数据库已损坏，未恢复任何数据")
+
+
+def _extract_backup(zf: zipfile.ZipFile, target: Path) -> None:
+    needed = sum(info.file_size for info in zf.infolist())
+    if needed > shutil.disk_usage(target).free:
+        raise ValueError(f"磁盘空间不足，恢复需要约 {needed / 1024 ** 3:.1f} GB 临时空间")
+    root = target.resolve()
+    for info in zf.infolist():
+        safe_name = _validate_zip_member(info)
+        if info.is_dir() or safe_name == "backup_manifest.json":
+            continue
+        dest = (target / safe_name).resolve()
+        if not dest.is_relative_to(root):
+            raise ValueError(f"非法解压目标：{safe_name}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with zf.open(info, "r") as src, open(dest, "wb") as out:
+                shutil.copyfileobj(src, out)
+        except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+            raise ValueError("备份文件已损坏，未恢复任何数据") from exc
+
+
+def _plan_note_folders(source: Path) -> tuple[dict[str, str | None], list[str]]:
+    """决定备份中的笔记目录放到哪里：(目录名 -> 目标目录名，None 表示保留现有笔记)，以及备份时仍在生成的笔记。"""
+    from app.services import note_storage
+
+    records: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for folder in source.iterdir():
+        if not folder.is_dir() or "__" not in folder.name:
+            continue
+        try:
+            task = json.loads((folder / "_meta" / "manifest.json").read_text(encoding="utf-8"))["task"]
+            task_id = note_storage.valid_id(task["id"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if folder.name.endswith("__" + task_id):
+            records.setdefault(task_id, []).append((folder.name, task))
+
+    plan: dict[str, str | None] = {}
+    unfinished: list[str] = []
+    for task_id, found in records.items():
+        if len(found) != 1:
+            continue
+        name, task = found[0]
+        generating = task.get("status") not in (None, "SUCCESS", "FAILED")
+        try:
+            current, manifest = note_storage._locate(task_id)
+        except note_storage.NOTE_READ_ERRORS:
+            continue  # 现有目录需人工检查，不替用户合并
+        if current is not None:
+            if generating and manifest and manifest["task"].get("markdown"):
+                plan[name] = None
+                continue
+            # 生成完成后目录会按视频标题改名；沿用现有目录，否则同一篇笔记会出现两份。
+            plan[name] = current.name
+        if generating:
+            unfinished.append(task_id)
+    return plan, unfinished
+
+
+def _copy_tree(source: Path, target: Path, *, rename: dict[str, str | None] | None = None,
+               protect_secrets: bool = False) -> int:
+    if not source.exists():
+        return 0
+    target.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    for item in source.rglob("*"):
+        if not item.is_file() or (protect_secrets and _is_secret_config(item.name)):
+            continue
+        rel = item.relative_to(source)
+        top = (rename or {}).get(rel.parts[0], rel.parts[0])
+        if top is None:
+            continue
+        dest = target.joinpath(top, *rel.parts[1:])
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(item, dest)
+        copied += 1
+    return copied
+
+
+def _restore_database(source: Path, *, keep_local_keys: bool) -> None:
+    target_db = _db_file()
+    preserved_keys: dict[str, str] = {}
+    if keep_local_keys and target_db.is_file():
+        try:
+            with closing(sqlite3.connect(str(target_db))) as conn:
+                preserved_keys = {str(row[0]): str(row[1])
+                                  for row in conn.execute("SELECT id, api_key FROM providers") if row[0] and row[1]}
+        except sqlite3.Error:
+            preserved_keys = {}
+
+    target_db.parent.mkdir(parents=True, exist_ok=True)
+    _dispose_db_engine_safely()
+    _snapshot_sqlite(source, target_db, strip_secrets=False)
+    if not preserved_keys:
+        return
+    try:
+        with closing(sqlite3.connect(str(target_db), timeout=10.0)) as conn:
+            conn.executemany(
+                "UPDATE providers SET api_key = ? WHERE id = ? AND (api_key IS NULL OR api_key = '')",
+                [(key, provider_id) for provider_id, key in preserved_keys.items()],
+            )
+            conn.commit()
+    except sqlite3.Error:
+        pass
+
+
+def restore_library_backup_zip(source: bytes | BinaryIO) -> dict[str, Any]:
+    """校验结构、强制自动预备份后再安全恢复整库 .zip 备份。"""
+    from app.services import note_storage
+
+    stream = io.BytesIO(source) if isinstance(source, bytes) else source
+    if not stream.seek(0, io.SEEK_END):
+        raise ValueError("备份文件为空")
+    stream.seek(0)
+    try:
+        zf = zipfile.ZipFile(stream, "r")
     except zipfile.BadZipFile as exc:
         raise ValueError("无效的 .zip 备份文件") from exc
 
-    with zf:
-        names: list[str] = []
-        for info in zf.infolist():
-            names.append(_validate_zip_member(info))
+    with zf, tempfile.TemporaryDirectory(prefix="bilinote-restore-") as tmp_dir:
+        names = [_validate_zip_member(info) for info in zf.infolist()]
         if "backup_manifest.json" not in names:
             raise ValueError("缺少 backup_manifest.json，不是有效的 BiliNote Studio 备份包")
         try:
@@ -460,58 +577,37 @@ def restore_library_backup_zip(zip_bytes: bytes) -> dict[str, Any]:
             raise ValueError("backup_manifest.json 格式损坏") from exc
         if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
             raise ValueError("不支持的备份包版本")
-
-        has_payload = any(
-            n == "bili_note.db" or n.startswith("note_results/") or n.startswith("data/") or n.startswith("config/")
-            for n in names
-        )
-        if not has_payload:
+        if not any(n == "bili_note.db" or n.startswith(("note_results/", "data/", "config/")) for n in names):
             raise ValueError("备份包中没有可恢复的数据内容")
-
         _ensure_no_active_jobs_for_restore()
 
-        # 恢复前强制自动预备份当前库
+        # 全部内容解压并验证通过后，才改动现有数据
+        tmp_root = Path(tmp_dir)
+        _extract_backup(zf, tmp_root)
+        src_db = tmp_root / "bili_note.db"
+        if src_db.is_file():
+            _check_backup_database(src_db)
+
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
         pre_backup = _backups_dir() / f"pre-restore-{stamp}.zip"
         create_library_backup_zip(include_secrets=True, dest_path=pre_backup)
 
+        include_secrets = bool(manifest.get("include_secrets"))
         restored_files = 0
-        with tempfile.TemporaryDirectory(prefix="bilinote-restore-") as tmp_dir:
-            tmp_root = Path(tmp_dir)
-            for info in zf.infolist():
-                if info.is_dir():
-                    continue
-                safe_name = _validate_zip_member(info)
-                if safe_name == "backup_manifest.json":
-                    continue
-                dest = (tmp_root / safe_name).resolve()
-                if not dest.is_relative_to(tmp_root.resolve()):
-                    raise ValueError(f"非法解压目标：{safe_name}")
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                with zf.open(info, "r") as src, open(dest, "wb") as out:
-                    shutil.copyfileobj(src, out)
-
-            # 1. 恢复 note_results / screenshots / data 元数据 / config
-            mapping = [
-                (tmp_root / "note_results", _note_results_dir(), False),
-                (tmp_root / "static" / "screenshots", _screenshots_dir(), False),
-                (tmp_root / "config", _config_dir(), not bool(manifest.get("include_secrets"))),
-            ]
-            for src_dir, target_dir, protect_secrets in mapping:
-                if not src_dir.exists():
-                    continue
-                target_dir.mkdir(parents=True, exist_ok=True)
-                for src_file in src_dir.rglob("*"):
-                    if not src_file.is_file():
-                        continue
-                    if protect_secrets and _is_secret_config(src_file.name):
-                        continue
-                    rel = src_file.relative_to(src_dir)
-                    dst_file = target_dir / rel
-                    dst_file.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(src_file, dst_file)
-                    restored_files += 1
-
+        _ensure_no_active_jobs_for_restore()  # 解压和预备份可能很久，期间可能有新任务
+        with note_storage.LOCK:
+            if src_db.is_file():
+                # 备份不含凭据时，尽量保留本地已有同 id 服务商的 api_key
+                _restore_database(src_db, keep_local_keys=not include_secrets)
+                restored_files += 1
+            notes = tmp_root / "note_results"
+            plan, unfinished = _plan_note_folders(notes) if notes.is_dir() else ({}, [])
+            restored_files += _copy_tree(notes, _note_results_dir(), rename=plan)
+            for task_id in unfinished:
+                note_storage.write_status(task_id, "FAILED", "备份时仍在生成，请重新生成")
+            note_storage.clear_restored_tombstones()
+            restored_files += _copy_tree(tmp_root / "static" / "screenshots", _screenshots_dir())
+            restored_files += _copy_tree(tmp_root / "config", _config_dir(), protect_secrets=not include_secrets)
             for meta_name in ("note_folders.json", "note_library.json"):
                 src_meta = tmp_root / "data" / meta_name
                 if src_meta.is_file():
@@ -520,47 +616,11 @@ def restore_library_backup_zip(zip_bytes: bytes) -> dict[str, Any]:
                     shutil.copy2(src_meta, dst_meta)
                     restored_files += 1
 
-            # 2. 恢复 SQLite 数据库（如备份不含凭据，尽量保留本地已有同 id 服务商的 api_key）
-            src_db = tmp_root / "bili_note.db"
-            if src_db.is_file():
-                target_db = _db_file()
-                preserved_keys: dict[str, str] = {}
-                if not manifest.get("include_secrets") and target_db.is_file():
-                    try:
-                        conn = sqlite3.connect(str(target_db))
-                        try:
-                            for row in conn.execute("SELECT id, api_key FROM providers"):
-                                if row[0] and row[1]:
-                                    preserved_keys[str(row[0])] = str(row[1])
-                        finally:
-                            conn.close()
-                    except sqlite3.Error:
-                        preserved_keys = {}
-
-                target_db.parent.mkdir(parents=True, exist_ok=True)
-                _dispose_db_engine_safely()
-                _snapshot_sqlite(src_db, target_db, strip_secrets=False)
-                if preserved_keys:
-                    try:
-                        conn = sqlite3.connect(str(target_db), timeout=10.0)
-                        try:
-                            for pid, key_val in preserved_keys.items():
-                                conn.execute(
-                                    "UPDATE providers SET api_key = ? WHERE id = ? AND (api_key IS NULL OR api_key = '')",
-                                    (key_val, pid),
-                                )
-                            conn.commit()
-                        finally:
-                            conn.close()
-                    except sqlite3.Error:
-                        pass
-                restored_files += 1
-
         return {
             "restored_files": restored_files,
             "pre_backup_path": str(pre_backup),
             "backup_created_at": manifest.get("created_at"),
-            "include_secrets": bool(manifest.get("include_secrets")),
+            "include_secrets": include_secrets,
         }
 
 
@@ -595,7 +655,7 @@ def check_latest_release(*, current_version: str | None = None, timeout: float =
     import httpx
     from app.services.proxy_config_manager import ProxyConfigManager
 
-    curr = (current_version or APP_VERSION).strip() or "1.0.1"
+    curr = (current_version or APP_VERSION).strip() or "1.0.2"
     proxy = ProxyConfigManager().get_proxy_url()
     client_kwargs: dict[str, Any] = {
         "timeout": timeout,

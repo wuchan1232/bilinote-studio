@@ -26,6 +26,7 @@ import {
   type NotificationTrackerState,
 } from '@/utils/distillNotifications'
 import { useTaskStore } from '@/store/taskStore'
+import { useFolderStore } from '@/store/folderStore'
 
 const MAX_RECENT_JOBS = 50
 const MAX_VISIBLE_TOASTS = 3
@@ -108,6 +109,8 @@ function scheduleNoteSync(taskId?: string): void {
     const taskStore = useTaskStore.getState()
     void taskStore.syncNotes().catch(() => undefined)
     taskIds.forEach(id => { void taskStore.loadTask(id).catch(() => undefined) })
+    // 课程总览等笔记由后端直接归入文件夹。
+    if (useFolderStore.getState().loadState === 'ready') void useFolderStore.getState().refreshFolders().catch(() => undefined)
   }, 180)
 }
 

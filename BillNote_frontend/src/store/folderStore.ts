@@ -20,6 +20,7 @@ interface FolderStore extends NoteFolderState {
   errorMessage: string | null
   selectedFolderId: string
   loadFolders: () => Promise<void>
+  refreshFolders: () => Promise<void>
   selectFolder: (id: string) => void
   createFolder: (name: string) => Promise<void>
   renameFolder: (id: string, name: string) => Promise<void>
@@ -69,6 +70,14 @@ export const useFolderStore = create<FolderStore>((set, get) => ({
       })
       .finally(() => { pendingLoad = null })
     return pendingLoad
+  },
+  refreshFolders: async () => {
+    // 先等进行中的首次读取结束，避免它带着旧数据最后落地。
+    await pendingLoad?.catch(() => undefined)
+    await enqueueMutation(async () => {
+      const data = await getNoteFolders({ suppressToast: true })
+      set({ ...applyFolderState(data), loadState: 'ready', errorMessage: null })
+    })
   },
   selectFolder: id => {
     set({ selectedFolderId: id })

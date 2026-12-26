@@ -1,5 +1,6 @@
 import logging
 import sys
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 # PyInstaller 冻结版在 Windows 管道模式下默认 stdout/stderr 为本地代码页（如 GBK），
@@ -26,7 +27,7 @@ console_handler = logging.StreamHandler(sys.stdout)
 console_handler.setFormatter(formatter)
 
 # 文件输出
-file_handler = logging.FileHandler(LOG_DIR / "app.log", encoding="utf-8")
+file_handler = RotatingFileHandler(LOG_DIR / "app.log", maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8")
 file_handler.setFormatter(formatter)
 
 # 获取日志器

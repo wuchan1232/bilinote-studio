@@ -523,7 +523,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
       })
       void useDistillQueueStore.getState().refresh()
       if (result.folder) {
-        void useFolderStore.getState().loadFolders().catch(() => undefined)
+        void useFolderStore.getState().refreshFolders().catch(() => undefined)
       }
       linkDraftRef.current = null
       if (alive.current) {

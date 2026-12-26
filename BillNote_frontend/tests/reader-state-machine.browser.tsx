@@ -69,6 +69,12 @@ request.defaults.adapter = async config => {
   if (url.includes('/review_bank')) {
     return { data: { code: 0, data: { items: [], total: 0, due_total: 0 } }, status: 200, statusText: 'OK', headers: {}, config }
   }
+  if (url.startsWith('/notes/') && url.endsWith('/content') && method === 'PUT') {
+    const task = useTaskStore.getState().tasks.find(item => item.id === url.split('/')[2])!
+    const versions = Array.isArray(task.markdown) ? task.markdown : []
+    const saved = { ...versions[0], ver_id: `${versions[0].ver_id}-saved`, structured: data?.structured as StructuredNoteDocument }
+    return { data: { code: 0, data: { ...task, markdown: [saved, ...versions] } }, status: 200, statusText: 'OK', headers: {}, config }
+  }
   if (url.startsWith('/jobs/') && url.endsWith('/retry')) {
     return { data: { code: 0, data: { job_id: 'job-fail', task_id: 'task-queue-fail', status: 'PENDING' } }, status: 200, statusText: 'OK', headers: {}, config }
   }
@@ -431,6 +437,28 @@ async function runSuite() {
   })
   await waitFor(() => document.body.innerText.includes('纯结构化字段同样判定为可读正文'), '纯 structured 正文正常渲染')
   assert(findButton('思维导图')?.disabled === false, '纯 structured 正文启用思维导图')
+
+  // Saving an edit creates a new version id -> the reader must stay mounted where the user is
+  const editedView = document.querySelector<HTMLElement>('[data-testid="reader-viewport"]')!
+  editedView.style.overflow = 'auto'
+  editedView.style.height = '80px'
+  findButton('进入编辑模式')!.click()
+  await waitFor(() => Boolean(findButton('退出编辑模式')), '进入编辑模式')
+  editedView.scrollTop = 60
+  const editScrollTop = editedView.scrollTop
+  assert(editScrollTop > 0, '编辑前已滚动')
+  Array.from(document.querySelectorAll<HTMLElement>('.structured-note-shell p')).find(node => node.textContent === '这里是结构化段落内容。')!.click()
+  await waitFor(() => Boolean(document.querySelector('[aria-label="编辑正文块"]')), '打开正文编辑框')
+  const editor = document.querySelector<HTMLTextAreaElement>('[aria-label="编辑正文块"]')!
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, '修改后的段落内容。')
+  editor.dispatchEvent(new Event('input', { bubbles: true }))
+  await sleep()
+  editedView.scrollTop = editScrollTop
+  editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))
+  await waitFor(() => !document.querySelector('[aria-label="编辑正文块"]') && document.body.innerText.includes('修改后的段落内容。'), '保存修改')
+  await sleep(200)
+  assert(document.querySelector('[data-testid="reader-viewport"]') === editedView, '保存修改不重建阅读页')
+  assert(editedView.scrollTop === editScrollTop, `保存修改保持滚动位置 (${editedView.scrollTop} vs ${editScrollTop})`)
 
   useTaskStore.setState({
     tasks: [

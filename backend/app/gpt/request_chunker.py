@@ -60,6 +60,28 @@ class RequestChunker:
             return type(segment)(**data)
         return type(segment)(segment.start, segment.end, text)
 
+    @staticmethod
+    def _fitting_count(limit, fits) -> int:
+        """Largest count up to limit for which fits(count) holds.
+
+        Each check builds the whole request, so probe in doubling steps instead of
+        one segment at a time. More segments never make a request smaller.
+        """
+        low, step, high = 0, 1, limit + 1
+        while low < limit:
+            probe = min(step, limit)
+            if not fits(probe):
+                high = probe
+                break
+            low, step = probe, step * 2
+        while high - low > 1:
+            middle = (low + high) // 2
+            if fits(middle):
+                low = middle
+            else:
+                high = middle
+        return low
+
     def _split_segment_to_fit(self, segment, image_urls=(), **kwargs):
         text = self._get_text(segment)
         if not text:
@@ -117,19 +139,15 @@ class RequestChunker:
             return ChunkPayload(batch, [image_urls[i] for i in indices], [ranges[i] for i in indices]), indices
         def fits(chunk):
             return self._fits(chunk.segments, chunk.image_urls, video_image_ranges=chunk.video_image_ranges, **kwargs)
-        chunks, batch, used = [], [], set()
+        chunks, used = [], set()
         index = 0
         while index < len(segments):
-            candidate, indices = payload(batch + [segments[index]])
-            if fits(candidate):
-                batch.append(segments[index])
-                index += 1
-                continue
-            if batch:
-                ready, indices = payload(batch)
+            count = self._fitting_count(len(segments) - index, lambda size: fits(payload(segments[index:index + size])[0]))
+            if count:
+                ready, indices = payload(segments[index:index + count])
                 chunks.append(ready)
                 used.update(indices)
-                batch = []
+                index += count
                 continue
             single, indices = payload([segments[index]])
             try:
@@ -138,10 +156,6 @@ class RequestChunker:
             except ValueError:
                 raise ValueError('对应字幕与视频图片无法同时放入请求预算，未降级为无图；请减少网格尺寸或提高请求预算') from None
             segments[index:index + 1] = [head, tail]
-        if batch:
-            ready, indices = payload(batch)
-            chunks.append(ready)
-            used.update(indices)
         # Frames in speech-free periods stay independent rather than being attached
         # to unrelated subtitles. Their explicit bounds travel with the payload.
         for i in range(len(image_urls)):
@@ -163,24 +177,13 @@ class RequestChunker:
         seg_idx = 0
 
         while seg_idx < len(segments):
-            batch_segments = []
-            while seg_idx < len(segments):
-                candidate = batch_segments + [segments[seg_idx]]
-                if self._fits(candidate, [], **kwargs):
-                    batch_segments = candidate
-                    seg_idx += 1
-                    continue
-                if not batch_segments:
-                    head, tail = self._split_segment_to_fit(segments[seg_idx], **kwargs)
-                    segments[seg_idx] = head
-                    segments.insert(seg_idx + 1, tail)
-                    continue
-                break
-
-            if not batch_segments:
-                raise ValueError("unable to fit any content into chunk")
-
-            chunks.append(ChunkPayload(segments=batch_segments, image_urls=[]))
+            count = self._fitting_count(
+                len(segments) - seg_idx, lambda size: self._fits(segments[seg_idx:seg_idx + size], [], **kwargs))
+            if not count:
+                segments[seg_idx:seg_idx + 1] = self._split_segment_to_fit(segments[seg_idx], **kwargs)
+                continue
+            chunks.append(ChunkPayload(segments=segments[seg_idx:seg_idx + count], image_urls=[]))
+            seg_idx += count
 
         if not image_urls:
             return chunks

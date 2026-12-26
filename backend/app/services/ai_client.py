@@ -31,6 +31,7 @@ def close_client(client):
 
 def get_client(provider_id, model_name, protocol=None, *, native_search=False):
     from app.gpt.gpt_factory import GPTFactory
+    from app.gpt.universal_gpt import UniversalGPT
     from app.models.model_config import ModelConfig
     from app.services.provider import ProviderService
     if not isinstance(model_name, str) or not model_name.strip():
@@ -48,14 +49,12 @@ def get_client(provider_id, model_name, protocol=None, *, native_search=False):
     if native_base and protocol in ('openai-chat', 'openai-responses'):
         protocol = 'anthropic'
     if protocol == 'gemini':
-        from types import SimpleNamespace
         from app.services.gemini_client import GeminiClient
         from app.services.proxy_config_manager import ProxyConfigManager
         client = GeminiClient(provider['api_key'], provider['base_url'], proxy=ProxyConfigManager().get_proxy_url())
         client.bilinote_provider_id = provider_id
-        return SimpleNamespace(model=model_name, client=client)
+        return UniversalGPT(client=client, model=model_name)
     if protocol == 'anthropic':
-        from types import SimpleNamespace
         from app.services.protocol_clients import AnthropicClient
         from app.services.proxy_config_manager import ProxyConfigManager
         client = AnthropicClient(provider['api_key'], native_base or provider['base_url'], proxy=ProxyConfigManager().get_proxy_url())
@@ -66,15 +65,14 @@ def get_client(provider_id, model_name, protocol=None, *, native_search=False):
         if native_search and getattr(client, 'bilinote_official_deepseek', False) is True:
             client.bilinote_native_search_route = 'deepseek-anthropic'
             client.bilinote_requested_protocol = requested_protocol
-        return SimpleNamespace(model=model_name, client=client)
+        return UniversalGPT(client=client, model=model_name)
     if protocol == 'openai-responses':
-        from types import SimpleNamespace
         from app.services.protocol_clients import ResponsesClient
         from app.utils.openai_client import build_openai_client
         client = build_openai_client(provider['api_key'], provider['base_url'], timeout=120.0).with_options(max_retries=0)
         adapted = ResponsesClient(client)
         adapted.bilinote_provider_id = provider_id
-        return SimpleNamespace(model=model_name, client=adapted)
+        return UniversalGPT(client=adapted, model=model_name)
     if protocol != 'openai-chat':
         raise ValueError('不支持所选阅读协议')
     config = ModelConfig(api_key=provider['api_key'], base_url=provider['base_url'],

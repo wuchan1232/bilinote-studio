@@ -1,5 +1,8 @@
 import json
 
+import pytest
+import requests
+
 from app.transcriber import bcut as bcut_module
 from app.transcriber.bcut import BcutTranscriber
 
@@ -72,3 +75,38 @@ def test_first_upload_unchanged(tmp_path):
     commits = _upload_file(t, tmp_path, "a.mp3", b"aaa", chunks=1)
     assert commits[0]["Etags"] == "etag-0"
     assert commits[0]["UploadId"] == "up"
+
+
+def test_every_request_has_a_timeout(monkeypatch):
+    seen = []
+    monkeypatch.setattr(requests.Session, "request", lambda self, *a, **kw: seen.append(kw.get("timeout")) or _FakeResp())
+    session = BcutTranscriber().session
+    session.post("http://fake", data="x")
+    session.put("http://fake", data=b"x")
+    session.get("http://fake")
+    assert seen == [bcut_module.REQUEST_TIMEOUT] * 3
+
+
+def test_short_network_loss_while_waiting_does_not_lose_the_upload(tmp_path, monkeypatch):
+    monkeypatch.setattr(bcut_module.time, "sleep", lambda _seconds: None)
+    done = {"state": 4, "result": json.dumps({"utterances": [
+        {"transcript": "你好", "start_time": 0, "end_time": 1500}]})}
+
+    def run(answers):
+        transcriber = BcutTranscriber()
+        queue = iter(answers)
+
+        def query():
+            answer = next(queue)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        monkeypatch.setattr(transcriber, "_upload", lambda _path: None)
+        monkeypatch.setattr(transcriber, "_create_task", lambda: "t")
+        monkeypatch.setattr(transcriber, "_query_result", query)
+        return transcriber.transcript("a.mp3")
+
+    lost = requests.ConnectionError("reset")
+    assert run([lost, requests.ReadTimeout("slow"), {"state": 1}, done]).full_text == "你好"
+    with pytest.raises(requests.ConnectionError):
+        run([lost] * 10)

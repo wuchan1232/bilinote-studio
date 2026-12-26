@@ -219,6 +219,11 @@ def _anthropic_input(messages):
     return '\n\n'.join(system), result
 
 
+def anthropic_note_output_tokens(model):
+    """Anthropic 必须带输出上限；4096 会截断长笔记并触发拆分重发。8192 能在笔记请求的超时内写完。"""
+    return 4096 if re.search(r'claude-3-(?:opus|sonnet|haiku)', str(model).lower()) else 8192
+
+
 def anthropic_options(model, messages, options, *, deepseek=False):
     options = dict(options)
     effort = options.pop('reasoning_effort', None)

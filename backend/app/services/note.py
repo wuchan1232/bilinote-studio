@@ -2,6 +2,7 @@ import json
 import logging
 import math
 import os
+import shutil
 import uuid
 from dataclasses import asdict
 from pathlib import Path
@@ -1113,6 +1114,25 @@ class NoteGenerator:
                 })
         return doc
 
+    def _take_screenshot(self, video_path: Path, actual_ts: float, index: int) -> str:
+        """Save one frame into the note's images folder and return its file name."""
+        if not self.run_dir:
+            raise RuntimeError("Missing isolated screenshot directory")
+        images = self.run_dir / "images"
+        # The evidence step already extracted its frames from the video at full size and quality.
+        saved = next((Path(item["path"]) for item in self.frame_evidence
+                      if item["time"] == actual_ts and item.get("path")), None)
+        if saved and saved.is_file() and saved.stat().st_size:
+            images.mkdir(parents=True, exist_ok=True)
+            return Path(shutil.copyfile(saved, images / f"screenshot_{index:03}_{uuid.uuid4()}.jpg")).name
+        _gen_shot = globals().get("generate_screenshot")
+        if not callable(_gen_shot):
+            from app.utils.video_helper import generate_screenshot as _gen_shot
+        path = Path(_gen_shot(str(video_path), str(images), max(0, actual_ts - .001), index))
+        if not path.is_file() or path.stat().st_size == 0:
+            raise RuntimeError('Screenshot output is missing or empty')
+        return path.name
+
     def _insert_structured_screenshots(self, doc: dict, video_path: Path) -> dict:
         if not self.video_duration:
             import ffmpeg
@@ -1126,16 +1146,8 @@ class NoteGenerator:
                     continue
                 ts = int(block.get("timestamp") or 0)
                 try:
-                    if not self.run_dir:
-                        raise RuntimeError("Missing isolated screenshot directory")
-                    _gen_shot = globals().get("generate_screenshot")
-                    if not callable(_gen_shot):
-                        from app.utils.video_helper import generate_screenshot as _gen_shot
                     actual_ts = nearest_candidate(ts, self.frame_evidence, self.video_duration)
-                    img_path = _gen_shot(str(video_path), str(self.run_dir / "images"), max(0, actual_ts - .001), idx)
-                    if not Path(img_path).is_file() or Path(img_path).stat().st_size == 0:
-                        raise RuntimeError('Screenshot output is missing or empty')
-                    filename = Path(img_path).name
+                    filename = self._take_screenshot(video_path, actual_ts, idx)
                     img_url = f"images/{filename}"
                     block["timestamp"] = int(round(actual_ts))
                     block["label"] = f"{int(actual_ts // 60):02d}:{int(actual_ts % 60):02d}"
@@ -1171,16 +1183,8 @@ class NoteGenerator:
         outcomes = []
         for idx, (marker, ts) in enumerate(matches):
             try:
-                if not self.run_dir:
-                    raise RuntimeError("Missing isolated screenshot directory")
-                _gen_shot = globals().get("generate_screenshot")
-                if not callable(_gen_shot):
-                    from app.utils.video_helper import generate_screenshot as _gen_shot
                 actual_ts = nearest_candidate(ts, self.frame_evidence, self.video_duration)
-                img_path = _gen_shot(str(video_path), str(self.run_dir / "images"), max(0, actual_ts-.001), idx)
-                if not Path(img_path).is_file() or Path(img_path).stat().st_size == 0:
-                    raise RuntimeError('Screenshot output is missing or empty')
-                filename = Path(img_path).name
+                filename = self._take_screenshot(video_path, actual_ts, idx)
                 img_url = f"images/{filename}"
                 markdown = markdown.replace(marker, f"![视频截图 {int(actual_ts//60):02d}:{actual_ts%60:06.3f}]({img_url})", 1)
                 outcomes.append(dict(requested_time=ts, actual_time=actual_ts, path=img_url, success=True))

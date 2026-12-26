@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import toast from 'react-hot-toast'
 import { HairlineCloseIcon } from '@/pages/HomePage/components/StructuredNoteReader/AnnotationIcons'
 import { useDistillQueueStore } from '@/store/distillQueueStore'
-import { useTaskStore } from '@/store/taskStore'
+import { openNoteSource } from '@/utils/openNoteSource'
 import type { DistillNotificationItem } from '@/utils/distillNotifications'
 import './distill-queue.css'
 
@@ -122,11 +123,14 @@ export default function DistillQueueToast() {
     setLiveAnnouncement(message)
   }, [toasts])
 
-  const openNote = (taskId: string) => {
-    const taskStore = useTaskStore.getState()
-    taskStore.setCurrentTask(taskId)
-    void taskStore.loadTask(taskId).catch(() => undefined)
-    navigate('/?view=read')
+  const openNote = async (taskId: string) => {
+    try {
+      if (!await openNoteSource({ source_type: 'note', note_id: taskId, metadata_only: true })) return
+      navigate('/?view=read')
+    } catch (error) {
+      const failure = error as { msg?: string; message?: string }
+      toast.error(failure?.msg || failure?.message || '无法打开这篇笔记')
+    }
   }
 
   return (

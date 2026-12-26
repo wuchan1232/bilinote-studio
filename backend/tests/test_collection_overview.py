@@ -2,6 +2,7 @@
 
 Model calls and video processing are replaced by fakes; nothing goes to the network.
 """
+import json
 import tempfile
 import time
 import unittest
@@ -221,6 +222,54 @@ class CollectionOverviewTests(unittest.TestCase):
             self.assertTrue(wait_for(lambda: 'kw' in state))
         self.assertEqual(state['kw']['note_ids'], ['a', 'b'])
         self.assertEqual(overview._read_state()['batch-1']['status'], 'queued')
+
+    def restart(self, jobs):
+        """Replace the manager by one that finds these jobs cut off by the previous exit."""
+        self.manager.shutdown(wait=True)
+        state = self.manager._state_file
+        stamp = '2026-12-10T10:0{}:00+00:00'
+        state.write_text(json.dumps({'schema_version': 1, 'jobs': [
+            {'job_id': f'job-{note_id}', 'task_id': note_id, 'kind': 'batch_item', 'status': 'QUEUED',
+             'batch_id': 'batch-1', 'payload': {'request_id': f'old-{note_id}', 'batch_id': 'batch-1'},
+             'created_at': stamp.format(i), 'updated_at': stamp.format(i)}
+            for i, note_id in enumerate(jobs)]}), encoding='utf-8')
+        self.manager = JobManager(max_concurrency=1, state_file=state)
+        job_manager.set_job_manager(self.manager)
+
+    def interrupted_batch(self):
+        self.note('a')
+        for note_id in ('b', 'c'):
+            note_storage.save_task({'id': note_id, 'status': 'PENDING', 'audioMeta': {'title': note_id}, 'formData': {
+                'video_url': 'https://www.bilibili.com/video/BV1xx411c7mD', 'model_name': 'm', 'provider_id': 'p',
+                'request_id': f'old-{note_id}', 'batch_id': 'batch-1'}})
+        overview.register_batch('batch-1', task_ids=['a', 'b', 'c'], collection_title='课', provider_id='p',
+                                model_name='m', output_language='zh-CN', folder_id=None)
+        self.restart(['b', 'c'])
+
+    def test_batch_continued_after_a_restart_still_gets_its_overview(self):
+        self.interrupted_batch()
+
+        def resumed(task_id, _request_id):
+            self.note(task_id)
+            note_storage.write_status(task_id, 'SUCCESS', '完成')
+        with patch('app.routers.note.resume_note_task', side_effect=resumed):
+            self.manager.resume_interrupted(['job-b'])
+            time.sleep(0.4)
+            self.assertEqual(self.overview_notes(), [])  # episode c still waits for the user
+            self.manager.resume_interrupted()
+            self.assertTrue(wait_for(lambda: any(t['status'] == 'SUCCESS' for t in self.overview_notes()), 5))
+        self.assertEqual(self.overview_notes()[0]['formData']['source_note_ids'], ['a', 'b', 'c'])
+        self.assertEqual(len(self.model_calls), 1)
+
+    def test_dismissing_the_last_interrupted_episode_triggers_the_check(self):
+        self.interrupted_batch()
+        self.note('b')
+        note_storage.write_status('b', 'SUCCESS', '完成')
+        from app.routers import jobs
+        with patch.object(overview, 'enqueue_overview', return_value={'task_id': 'x'}) as enqueue:
+            jobs.dismiss_job('job-c')
+            self.assertTrue(wait_for(lambda: enqueue.called, 3))
+        self.assertEqual(enqueue.call_args.kwargs['note_ids'], ['a', 'b'])
 
     def test_router(self):
         from fastapi import FastAPI

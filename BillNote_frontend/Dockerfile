@@ -20,6 +20,7 @@ RUN pnpm install --frozen-lockfile
 
 # 再复制源代码并构建
 COPY ./BillNote_frontend/ ./
+ENV DOCKER_BUILD=1
 RUN pnpm run build
 
 # --- 阶段2：使用 nginx 作为静态服务器 ---

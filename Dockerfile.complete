@@ -27,9 +27,9 @@ ENV HF_ENDPOINT=https://hf-mirror.com
 
 WORKDIR /tmp/backend
 
-# 先复制 requirements.txt 利用层缓存
-COPY ./backend/requirements.txt /tmp/backend/requirements.txt
-RUN pip install --no-cache-dir -i ${PIP_INDEX} -r requirements.txt
+# 先复制依赖清单利用层缓存
+COPY ./backend/requirements.txt ./backend/requirements-agent.txt /tmp/backend/
+RUN pip install --no-cache-dir -i ${PIP_INDEX} -r requirements.txt -r requirements-agent.txt
 
 COPY ./backend /tmp/backend
 

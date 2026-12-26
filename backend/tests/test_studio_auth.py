@@ -10,7 +10,6 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.middleware.cors import CORSMiddleware
-from starlette.middleware.gzip import GZipMiddleware
 
 from app.core.studio_auth import (
     DESKTOP_CORS_ORIGIN_REGEX,
@@ -83,7 +82,6 @@ def _build_test_app() -> FastAPI:
     def uploads_file(name: str):
         return {"code": 0, "msg": "ok", "data": name}
 
-    app.add_middleware(GZipMiddleware, minimum_size=1000)
     app.add_middleware(StudioAuthMiddleware)
     app.add_middleware(
         CORSMiddleware,

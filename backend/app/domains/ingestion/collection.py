@@ -221,30 +221,31 @@ def _run_single_batch_item(
     request_id: str,
     output_language: str = "zh-CN",
 ) -> None:
-    from app.routers.note import run_note_task
+    from app.routers.note import claim_note, run_note_task
 
-    run_note_task(
-        task_id=task_id,
-        video_url=video_url,
-        platform=platform,
-        quality=quality,
-        link=link,
-        screenshot=screenshot,
-        model_name=model_name,
-        provider_id=provider_id,
-        _format=_format,
-        style=style,
-        extras=extras,
-        video_understanding=video_understanding,
-        video_interval=video_interval,
-        grid_size=grid_size,
-        frame_mode=frame_mode,
-        generation_options=generation_options,
-        request_id=request_id,
-        output_language=output_language,
-        smart_visual_keyframes=smart_visual_keyframes,
-        bilibili_errata=bilibili_errata,
-    )
+    with claim_note(task_id):
+        run_note_task(
+            task_id=task_id,
+            video_url=video_url,
+            platform=platform,
+            quality=quality,
+            link=link,
+            screenshot=screenshot,
+            model_name=model_name,
+            provider_id=provider_id,
+            _format=_format,
+            style=style,
+            extras=extras,
+            video_understanding=video_understanding,
+            video_interval=video_interval,
+            grid_size=grid_size,
+            frame_mode=frame_mode,
+            generation_options=generation_options,
+            request_id=request_id,
+            output_language=output_language,
+            smart_visual_keyframes=smart_visual_keyframes,
+            bilibili_errata=bilibili_errata,
+        )
 
 
 def enqueue_batch_items(

@@ -47,6 +47,19 @@ _MAX_RECENT_JOBS = 50
 _NOTE_GENERATION_KINDS = frozenset({JobKind.GENERATE, JobKind.REGENERATE, JobKind.BATCH_ITEM})
 
 
+_UNREAD = object()
+
+
+def _read_note(task_id: str) -> Any:
+    """已保存的笔记状态；读取失败时返回异常对象，由调用方决定如何处理。"""
+    try:
+        from app.services import note_storage
+
+        return note_storage.get_task_state(note_storage.valid_id(task_id))
+    except Exception as exc:
+        return exc
+
+
 def _has_nonempty_markdown(task: dict) -> bool:
     versions = task.get("markdown")
     if isinstance(versions, str):
@@ -687,16 +700,16 @@ class JobManager:
                 return True
         return False
 
-    def _classify_note_entry_locked(self, entry: _QueuedEntry) -> tuple[str, str]:
+    def _classify_note_entry_locked(self, entry: _QueuedEntry, task: Any = _UNREAD) -> tuple[str, str]:
         rec, payload = entry.record, entry.spec.payload or {}
         if rec.kind not in _NOTE_GENERATION_KINDS or rec.is_active or rec.status == JobStatus.SUCCESS:
             return "normal", ""
         if payload.get("superseded_request"):
             return "stale", "旧请求已被替代，不能重复执行"
-        try:
-            from app.services import note_storage
-            task = note_storage.get_task(note_storage.valid_id(rec.task_id))
-        except Exception:
+        from app.services import note_storage
+        if task is _UNREAD:
+            task = _read_note(rec.task_id)
+        if isinstance(task, Exception):
             if payload.get("interrupted_stage") == "SAVING":
                 return "save_blocked", "无法核验保存现场，请在笔记详情中检查"
             return "normal", ""
@@ -798,7 +811,7 @@ class JobManager:
             if updated:
                 self._persist_state_locked()
         if updated:
-            self.event_bus.publish("snapshot", self.list_jobs().to_dict())
+            self._publish_snapshot()
         return updated
 
     def retry(self, job_id: str) -> JobRecord:
@@ -849,7 +862,10 @@ class JobManager:
                 with self._lock:
                     if entry.record.status != JobStatus.SUCCESS:
                         raise RecoveryUnavailable("保存已返回，请刷新并核对原队列记录")
-                    return entry.record
+                if spec.kind == JobKind.BATCH_ITEM:
+                    from app.services.collection_overview import schedule_batch_check
+                    schedule_batch_check(form.get("batch_id"))
+                return entry.record
             spec = replace(spec, payload=dict(spec.payload or {}))
             prev_spec_req = spec.payload.get("request_id") or None
             spec.payload.pop("interrupted_stage", None)
@@ -885,30 +901,25 @@ class JobManager:
                 with self._lock:
                     self._entries.pop(job_id, None)
                     self._persist_state_locked()
-                    snap = self.list_jobs().to_dict()
-                self.event_bus.publish("snapshot", snap)
+                self._publish_snapshot()
             return new_record
         finally:
             with self._lock:
                 self._resuming_tasks.discard(spec.task_id)
 
-    def _note_state(self, task_id: str) -> tuple[bool, bool]:
+    def _note_state(self, task_id: str, task: Any = _UNREAD) -> tuple[bool, bool]:
         """查询关联笔记状态，返回 (is_archived, is_deleted)。未落盘的虚构测试 ID 视为 (False, False)。"""
         if not task_id:
             return False, False
-        try:
-            from app.services import note_storage
+        if task is _UNREAD:
+            task = _read_note(task_id)
+        if isinstance(task, Exception):
+            return False, False
+        if task is not None:
+            return bool(task.get("archived_at")), False
+        from app.services import note_storage
 
-            note_storage.valid_id(task_id)
-            task = note_storage.get_task(task_id)
-            if task is not None:
-                return bool(task.get("archived_at")), False
-            tombstone = note_storage.ROOT / "_tombstones" / f"{task_id}.json"
-            if tombstone.is_file():
-                return False, True
-        except Exception:
-            pass
-        return False, False
+        return False, (note_storage.ROOT / "_tombstones" / f"{task_id}.json").is_file()
 
     def resume_interrupted(self, job_ids: list[str] | None = None) -> dict[str, Any]:
         """继续因重启中断且支持恢复的任务，按原入队顺序重新排队；传入 job_ids 时仅恢复用户确认项。"""
@@ -930,11 +941,12 @@ class JobManager:
             targets = []
             dirty = False
             for e in candidates:
-                category, reason = self._classify_note_entry_locked(e)
+                task = _read_note(e.record.task_id)
+                category, reason = self._classify_note_entry_locked(e, task)
                 dirty |= self._apply_note_classification_locked(e, category, reason)
                 if category == "completed" or (allowed_ids is None and category in {"stale", "save_blocked"}):
                     continue
-                is_archived, is_deleted = self._note_state(e.record.task_id)
+                is_archived, is_deleted = self._note_state(e.record.task_id, task)
                 if allowed_ids is None and (is_archived or is_deleted):
                     continue
                 targets.append((
@@ -966,13 +978,14 @@ class JobManager:
             for e in self._entries.values():
                 if not (e.record.interrupted and not e.record.is_active):
                     continue
-                category, reason = self._classify_note_entry_locked(e)
+                task = _read_note(e.record.task_id)
+                category, reason = self._classify_note_entry_locked(e, task)
                 dirty |= self._apply_note_classification_locked(e, category, reason)
                 if category in {"completed", "stale", "save_blocked"}:
                     continue
                 if not (e.runner is not None or has_recovery(e.spec.kind)):
                     continue
-                is_archived, is_deleted = self._note_state(e.record.task_id)
+                is_archived, is_deleted = self._note_state(e.record.task_id, task)
                 if is_archived or is_deleted:
                     continue
                 count += 1
@@ -991,11 +1004,8 @@ class JobManager:
                 self._entries.pop(jid, None)
             if finished_ids:
                 self._persist_state_locked()
-                snap = self.list_jobs().to_dict()
-            else:
-                snap = None
-        if snap is not None:
-            self.event_bus.publish("snapshot", snap)
+        if finished_ids:
+            self._publish_snapshot()
         return len(finished_ids)
 
     def dismiss_job(self, job_id: str) -> bool:
@@ -1008,15 +1018,13 @@ class JobManager:
                 raise ValueError("任务正在运行，请先取消")
             self._entries.pop(job_id, None)
             self._persist_state_locked()
-            snap = self.list_jobs().to_dict()
-        self.event_bus.publish("snapshot", snap)
+        self._publish_snapshot()
         return True
 
     def sync_note_state(self, task_id: str, *, deleted: bool = False) -> None:
         """笔记归档、恢复或永久删除后同步刷新队列记录并推送快照。"""
         if not task_id:
             return
-        snap: dict[str, Any] | None = None
         with self._lock:
             matched_ids = [
                 jid for jid, entry in self._entries.items()
@@ -1028,9 +1036,7 @@ class JobManager:
                 for jid in matched_ids:
                     self._entries.pop(jid, None)
                 self._persist_state_locked()
-            snap = self.list_jobs().to_dict()
-        if snap is not None:
-            self.event_bus.publish("snapshot", snap)
+        self._publish_snapshot()
 
     # ---------------- 查询接口 ----------------
 
@@ -1047,7 +1053,39 @@ class JobManager:
             entry = self._entries.get(jid)
             return entry.record if entry and entry.record.is_active else None
 
+    def get_queued_job_for_task(self, task_id: str) -> JobRecord | None:
+        """由本队列负责执行、尚未结束的任务；不含只登记进度的外部任务。"""
+        with self._lock:
+            entry = self._entries.get(self._task_to_active_job.get(task_id) or "")
+            return entry.record if entry and entry.runner is not None and entry.record.is_active else None
+
+    def has_pending_job(self, task_ids: list[str]) -> bool:
+        """这些笔记里是否还有排队、运行中，或因重启中断、等用户继续的任务。"""
+        wanted = set(task_ids)
+        with self._lock:
+            for entry in self._entries.values():
+                rec = entry.record
+                if rec.task_id not in wanted:
+                    continue
+                if rec.is_active:
+                    return True
+                if rec.interrupted:
+                    task = _read_note(rec.task_id)
+                    if not any(self._note_state(rec.task_id, task)) \
+                            and self._classify_note_entry_locked(entry, task)[0] not in {"completed", "stale"}:
+                        return True
+        return False
+
+    def _publish_snapshot(self) -> None:
+        self.event_bus.publish("snapshot", self.list_jobs().to_dict())
+
     def list_jobs(self) -> JobSnapshot:
+        # 每条历史记录都要核对笔记文件。先在锁外读好，避免拖住任务进度更新；
+        # 期间有变化的记录（updated_at 不同）在锁内重读，不用过期的笔记状态下结论。
+        with self._lock:
+            finished = [(r.job_id, r.updated_at, r.task_id) for r in self._ordered_records_locked() if not r.is_active]
+        notes = {task_id: _read_note(task_id) for task_id in {item[2] for item in finished}}
+        prepared = {job_id: (updated_at, notes[task_id]) for job_id, updated_at, task_id in finished}
         with self._lock:
             ordered = self._ordered_records_locked()
             active = [r.to_public_dict() for r in ordered if r.is_active]
@@ -1057,11 +1095,14 @@ class JobManager:
             for rec in ordered:
                 if rec.is_active:
                     continue
-                is_archived, is_deleted = self._note_state(rec.task_id)
+                seen_at, task = prepared.get(rec.job_id, (None, _UNREAD))
+                if seen_at != rec.updated_at:
+                    task = _read_note(rec.task_id)
+                is_archived, is_deleted = self._note_state(rec.task_id, task)
                 if is_deleted:
                     continue
                 entry = self._entries[rec.job_id]
-                category, reason = self._classify_note_entry_locked(entry)
+                category, reason = self._classify_note_entry_locked(entry, task)
                 dirty |= self._apply_note_classification_locked(entry, category, reason)
                 item = rec.to_public_dict()
                 item["save_recovery_available"] = category == "save_only"

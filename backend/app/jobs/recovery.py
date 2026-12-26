@@ -83,7 +83,20 @@ def _note_generation_factory(spec: JobSpec) -> RecoveryPlan:
     if prev_request_id and prev_request_id != request_id:
         payload_updates['continued_from_request_id'] = prev_request_id
 
-    def _runner(_record: JobRecord, token: CancellationToken, _updater: Callable[..., None]) -> None:
+    def _check_batch() -> None:
+        # 合集里最后一集可能正是继续的这一篇，课程总览等它结束后才生成。
+        if spec.kind == JobKind.BATCH_ITEM:
+            from app.services import collection_overview
+
+            collection_overview.schedule_batch_check(spec.batch_id or (spec.payload or {}).get("batch_id"))
+
+    def _runner(record: JobRecord, token: CancellationToken, updater: Callable[..., None]) -> None:
+        try:
+            _generate(token)
+        finally:
+            _check_batch()
+
+    def _generate(token: CancellationToken) -> None:
         from app.routers.note import resume_note_task
 
         token.raise_if_cancelled()
@@ -95,9 +108,13 @@ def _note_generation_factory(spec: JobSpec) -> RecoveryPlan:
                 raise JobCancelledError(message)
             raise RuntimeError(message)
 
+    def _cancel() -> None:
+        note_storage.request_cancellation(task_id, request_id)
+        _check_batch()
+
     return RecoveryPlan(
         runner=_runner,
-        on_cancel=lambda: note_storage.request_cancellation(task_id, request_id),
+        on_cancel=_cancel,
         payload_updates=payload_updates,
     )
 
@@ -117,21 +134,23 @@ def _upgrade_structured_factory(spec: JobSpec) -> RecoveryPlan:
     def _runner(_record: JobRecord, token: CancellationToken, updater: Callable[..., None]) -> None:
         from app.jobs.models import JobStatus
         from app.models.generation_options import GenerationOptions
+        from app.routers.note import claim_note
         from app.services import note_upgrade
 
         token.raise_if_cancelled()
         updater(status=JobStatus.SUMMARIZING, progress=42, stage_message="正在升级为结构化笔记")
         options = payload.get("generation_options")
-        note_upgrade.upgrade_note_to_structured(
-            task_id,
-            provider_id=provider_id,
-            model_name=model_name,
-            protocol=payload.get("protocol"),
-            style=payload.get("style"),
-            extras=payload.get("extras"),
-            generation_options=GenerationOptions.model_validate(options) if isinstance(options, dict) else None,
-        )
-        token.raise_if_cancelled()
+        with claim_note(task_id):
+            note_upgrade.upgrade_note_to_structured(
+                task_id,
+                provider_id=provider_id,
+                model_name=model_name,
+                protocol=payload.get("protocol"),
+                style=payload.get("style"),
+                extras=payload.get("extras"),
+                generation_options=GenerationOptions.model_validate(options) if isinstance(options, dict) else None,
+                cancel_check=token.raise_if_cancelled,
+            )
 
     return RecoveryPlan(runner=_runner)
 

@@ -121,7 +121,7 @@ def _trace_files():
     return files
 
 
-def _persist(data):
+def _persist(data, rotate=False):
     directory = _directory(data['task_id'])
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / (data['trace_id'] + '.json')
@@ -140,6 +140,9 @@ def _persist(data):
     for old in runs[MAX_RUNS:]:
         if not old.is_symlink():
             old.unlink()
+    # The quota check looks at every note's traces, so only do it when a run starts or ends.
+    if not rotate:
+        return
     # Only our UUID-named trace files are eligible for quota rotation.
     files = _trace_files()
     total = sum(p.stat().st_size for p in files)
@@ -195,7 +198,7 @@ def start_run(task_id, request_id=None):
             while len(_ACTIVE) > 128:
                 _ACTIVE.pop(next(iter(_ACTIVE)))
             _append(data, 'run_started', {'request_id': request_id})
-            _persist(data)
+            _persist(data, rotate=True)
     except Exception:
         pass
     return trace_id
@@ -247,7 +250,7 @@ def record_stage(task_id, status):
             # Stage transitions are bounded alongside events.
             data['stages'] = stages[-MAX_EVENTS:]
             _append(data, 'stage', {})
-            _persist(data)
+            _persist(data, rotate=terminal)
             if terminal:
                 _ACTIVE.pop(task_id, None)
     except Exception:

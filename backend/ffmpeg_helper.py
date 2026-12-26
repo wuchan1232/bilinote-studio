@@ -63,13 +63,21 @@ def find_ffmpeg_binary(name: str) -> str:
     raise FileNotFoundError(f"{name} 未找到，请检查 FFMPEG_BIN_PATH 和 PATH")
 
 
+# 已确认能运行的程序（路径、大小、修改时间）。状态灯每 5 秒检查一次，不必每次都启动它们。
+_verified: tuple | None = None
+
+
 def check_ffmpeg_exists() -> bool:
     """
     检查 ffmpeg 是否可用。优先使用 FFMPEG_BIN_PATH 环境变量指定的路径。
     """
+    global _verified
     try:
         ffmpeg = find_ffmpeg_binary("ffmpeg")
         ffprobe = find_ffmpeg_binary("ffprobe")
+        signature = tuple((path, os.stat(path).st_size, os.stat(path).st_mtime_ns) for path in (ffmpeg, ffprobe))
+        if signature == _verified:
+            return True
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         subprocess.run(
             [ffmpeg, "-version"],
@@ -85,6 +93,7 @@ def check_ffmpeg_exists() -> bool:
             creationflags=creationflags,
             check=True,
         )
+        _verified = signature
         return True
     except (FileNotFoundError, OSError, subprocess.CalledProcessError):
         return False

@@ -5,7 +5,7 @@ import json
 import math
 import uuid
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from app.gpt.prompt_builder import normalize_note_style
 from app.models.generation_options import GenerationOptions
@@ -62,6 +62,7 @@ def upgrade_note_to_structured(
     style: str | None = None,
     extras: str | None = None,
     generation_options: GenerationOptions | dict[str, Any] | None = None,
+    cancel_check: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Re-distill an existing note into a new structured Schema v1 version while preserving all old versions."""
     notes.valid_id(task_id)
@@ -95,16 +96,15 @@ def upgrade_note_to_structured(
 
     gpt = get_client(provider_id, model_name, protocol)
     try:
-        if generation_options is not None and hasattr(gpt, "configure_generation"):
-            opts = (
-                generation_options
-                if isinstance(generation_options, GenerationOptions)
-                else GenerationOptions.model_validate(generation_options)
-            )
-            gpt.configure_generation(opts)
+        if hasattr(gpt, "configure_generation"):
+            # 与新建笔记同一套规则：超时不自动重发，避免重复计费。
+            gpt.configure_generation(generation_options, enable_503_retry_default=True)
+        gpt.generation_cancel_check = cancel_check
         raw_output = gpt.summarize(source)
     finally:
         close_client(gpt.client)
+    if cancel_check:
+        cancel_check()
 
     structured_doc = extract_structured_note_json(
         raw_output,

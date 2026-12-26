@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BiliNote Studio",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "minimum_chrome_version": "120",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAz079f/iqF5EDisXP1MUPGVmP8cf/2vBfJPAweK0fmIT4UI6fLICny+pKOtwhXaXPy3w8QI1MsOMrCuYii1BxhEbHCfFqGra93+xb44dgQnAG4m9BuBj1/AgQctDJARz3ukBv2ws44XyRyQp7uoMKVa4EWgdRwMskSYOthdvMIrlshl4sipUDWBfMVq3iMZZkyuG+AZKiPrtDZ2k3KpMBCMQn3JVR3O9nTbSoBbc6tbnOK9Z8t2s8y7F3jGe9Hoz91Tjr++vVBKdnrOwZOAP1tvDiQi0kPEouCtHxjv9DK/N3PwaSQq5+VrEqLTPzu5cNZWO/5L8zRvoA29zt1UqQyQIDAQAB",
   "description": "查看当前视频的收录状态，并一键提交到本机 BiliNote Studio。",

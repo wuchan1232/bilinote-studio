@@ -27,7 +27,7 @@ def register_exception_handlers(app: FastAPI):
         logger.error(f"供应商模块错误: {exc.code} - {exc.message}")
         return R.error(code=exc.code, msg=str(exc.message))
 
-    # Register after auth/gzip, before StudioCORS (last added wraps first).
+    # Register after auth, before StudioCORS (last added wraps first).
     app.add_middleware(UnhandledHTTPErrorMiddleware)
 
 

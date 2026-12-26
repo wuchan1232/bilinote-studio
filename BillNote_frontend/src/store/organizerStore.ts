@@ -86,6 +86,14 @@ interface OrganizerStore {
 const storageKey = 'bilinote-organizer-active-session-v1' + (typeof location !== 'undefined' && new URLSearchParams(location.search).get('engine') === 'graph' ? '-graph' : '')
 const remember = (id: string) => { try { localStorage.setItem(storageKey, id) } catch { /* Storage is optional. */ } }
 const remembered = () => { try { return localStorage.getItem(storageKey) } catch { return null } }
+const onNextFrame = (run: () => void) => {
+  if (typeof requestAnimationFrame !== 'function') {
+    const timer = setTimeout(run, 16)
+    return () => clearTimeout(timer)
+  }
+  const frame = requestAnimationFrame(run)
+  return () => cancelAnimationFrame(frame)
+}
 const errorText = (error: unknown) => {
   const detail = error as { msg?: string; message?: string }
   return detail?.msg || detail?.message || '请求未完成，请检查连接后重试。'
@@ -298,17 +306,27 @@ export const useOrganizerStore = create<OrganizerStore>()(persist((set, get) => 
       }))
     }
 
+    // 模型一帧内可能送来很多片段，每个都更新会让整页反复重绘；按帧合并。
+    let pendingText = ''
+    let cancelFlush: (() => void) | undefined
+    const flushText = () => {
+      cancelFlush?.()
+      cancelFlush = undefined
+      if (!pendingText) return
+      const chunk = pendingText
+      pendingText = ''
+      patchStreamAssistant(prev => ({ ...prev, text: (prev.text || '') + chunk, work_phase: 'generating' }))
+    }
+
     const onEvent = (event: OrganizerStreamEvent) => {
       if (token !== epoch) return
       if (event.type === 'delta') {
-        const chunk = event.text || ''
-        if (!chunk) return
-        patchStreamAssistant(prev => ({
-          ...prev,
-          text: (prev.text || '') + chunk,
-          work_phase: 'generating',
-        }))
-      } else if (event.type === 'reset') {
+        pendingText += event.text || ''
+        if (pendingText && !cancelFlush) cancelFlush = onNextFrame(flushText)
+        return
+      }
+      flushText()
+      if (event.type === 'reset') {
         patchStreamAssistant(prev => ({ ...prev, text: '' }))
       } else if (event.type === 'work') {
         patchStreamAssistant(prev => {
@@ -363,7 +381,11 @@ export const useOrganizerStore = create<OrganizerStore>()(persist((set, get) => 
         window.dispatchEvent(new Event('bilinote-capabilities-updated'))
       }
       apply(finalSession, token)
+    } catch (error) {
+      flushText()
+      throw error
     } finally {
+      cancelFlush?.()
       if (activeStreamAbort === controller) {
         activeStreamAbort = null
       }

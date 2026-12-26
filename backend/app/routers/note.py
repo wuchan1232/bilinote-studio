@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, validator, field_validator, model_validator
 from app.models.generation_options import GenerationOptions
 from dataclasses import asdict
+from contextlib import contextmanager
 from datetime import datetime
 
 from app.db.video_task_dao import get_task_by_video
@@ -25,7 +26,7 @@ from app.exceptions.note import NoteError
 from app.services.note import NoteGenerator, logger, _read_transcript_cache
 from app.services import note_storage
 from app.services import note_diagnostics
-from app.services.task_serial_executor import task_serial_executor
+from app.services.task_serial_executor import note_submissions, task_serial_executor
 from app.utils.response import ResponseWrapper as R
 from app.utils.url_parser import detect_video_platform, extract_video_id, normalize_video_url
 from app.validators.video_url_validator import is_supported_video_url
@@ -146,6 +147,26 @@ def _persist_prefetched_transcript(task_id: str, transcript: dict) -> None:
     with open(target, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
     logger.info(f"已写入客户端预取字幕缓存: {target} ({len(cleaned_segments)} 段)")
+
+
+@contextmanager
+def claim_note(task_id: str):
+    """队列任务执行期间登记为活跃，防止同一篇笔记被重复提交、编辑或删除。"""
+    with _active_lock:
+        if task_id in _active_tasks:
+            raise RuntimeError("此笔记正在生成，请等待完成后再试")
+        _active_tasks.add(task_id)
+    try:
+        yield
+    finally:
+        with _active_lock:
+            _active_tasks.discard(task_id)
+
+
+def _queued_job(task_id: str):
+    from app.jobs.manager import get_job_manager
+
+    return get_job_manager().get_queued_job_for_task(task_id)
 
 
 def run_note_task(task_id: str, video_url: str, platform: str, quality: DownloadQuality,
@@ -578,10 +599,16 @@ def cancel_generation(task_id: str, data: CancelGenerationRequest):
         if task.get('status') in ('SUCCESS', 'FAILED'):
             return R.success({'task_id': task_id, 'status': task['status'],
                               'cancelled': bool(task.get('cancelled'))})
-        if task_id not in _active_tasks or task.get('status') == 'SAVING':
+        queued = _queued_job(task_id)
+        if (task_id not in _active_tasks and queued is None) or task.get('status') == 'SAVING':
             return R.error('任务已进入保存或恢复阶段，请等待结果', code=409)
-        note_storage.request_cancellation(task_id, current_id)
-        return R.success({'task_id': task_id, 'cancel_requested': True})
+        if queued is None:
+            note_storage.request_cancellation(task_id, current_id)
+    if queued is not None:
+        # 由队列取消：排队中的直接移出，执行中的写入取消标记。
+        from app.jobs.manager import get_job_manager
+        get_job_manager().cancel(queued.job_id)
+    return R.success({'task_id': task_id, 'cancel_requested': True})
 
 
 @router.post("/generate_note")
@@ -600,6 +627,8 @@ def generate_note(data: VideoRequest, background_tasks: BackgroundTasks):
                 if _active_requests.get(task_id) == (data.request_id, fingerprint):
                     return R.success({"task_id": task_id, "reused": True})
                 return R.error("此任务正在生成，不能更改本次请求", code=409)
+            if _queued_job(task_id) is not None:
+                return R.error("此笔记已在队列中，请等待完成或先取消", code=409)
             existing = note_storage.get_task(task_id)
             if existing and existing.get("archived_at"):
                 return R.error("请先从归档区恢复笔记再重新生成", code=409)
@@ -654,6 +683,8 @@ def generate_note(data: VideoRequest, background_tasks: BackgroundTasks):
                 if _active_requests.get(task_id) == (data.request_id, fingerprint):
                     return R.success({"task_id": task_id, "reused": True})
                 return R.error("此任务正在生成，不能更改本次请求", code=409)
+            if _queued_job(task_id) is not None:
+                return R.error("此笔记已在队列中，请等待完成或先取消", code=409)
             # Another worker can finish during the readiness check.
             existing = note_storage.get_task(task_id)
             previous = json.loads(admission_path.read_text(encoding="utf-8")) if admission_path.exists() else {}
@@ -707,7 +738,7 @@ def generate_note(data: VideoRequest, background_tasks: BackgroundTasks):
                 )
             except Exception:
                 pass
-            background_tasks.add_task(run_note_task, task_id, data.video_url, data.platform, data.quality, data.link,
+            background_tasks.add_task(note_submissions.submit, run_note_task, task_id, data.video_url, data.platform, data.quality, data.link,
                                       data.screenshot, data.model_name, data.provider_id, data.format, data.style,
                                       data.extras, data.video_understanding, data.video_interval, data.grid_size, data.frame_mode,
                                       generation_options, data.request_id, data.output_language,
@@ -958,15 +989,17 @@ class UpgradeStructuredRequest(BaseModel):
 
 @router.post("/notes/{task_id}/upgrade-structured")
 def upgrade_note_structured(task_id: str, data: UpgradeStructuredRequest):
+    from app.jobs.models import CancellationToken, JobCancelledError
     from app.services.note_upgrade import upgrade_note_to_structured
     from app.utils.ai_errors import SafeAIError
     try:
         note_storage.valid_id(task_id)
         with _active_lock:
-            if task_id in _active_tasks:
+            if task_id in _active_tasks or _queued_job(task_id) is not None:
                 return R.error("此笔记正在生成，请等待完成后再升级结构化版本", code=409)
             _active_tasks.add(task_id)
         job_rec = None
+        token = CancellationToken()
         try:
             from app.jobs.manager import get_job_manager
             from app.jobs.models import JobKind, JobSpec, JobStatus
@@ -981,7 +1014,8 @@ def upgrade_note_structured(task_id: str, data: UpgradeStructuredRequest):
                     model_name=data.model_name or "",
                     provider_id=data.provider_id or "",
                     payload=data.model_dump(mode="json"),
-                )
+                ),
+                on_cancel=token.cancel,
             )
             get_job_manager().update_job(job_rec.job_id, status=JobStatus.SUMMARIZING, progress=40, stage_message="正在升级为结构化笔记")
         except Exception:
@@ -995,6 +1029,7 @@ def upgrade_note_structured(task_id: str, data: UpgradeStructuredRequest):
                 style=data.style,
                 extras=data.extras,
                 generation_options=data.generation_options,
+                cancel_check=token.raise_if_cancelled,
             )
             if job_rec is not None:
                 try:
@@ -1007,7 +1042,10 @@ def upgrade_note_structured(task_id: str, data: UpgradeStructuredRequest):
             if job_rec is not None:
                 try:
                     from app.jobs.manager import get_job_manager
-                    get_job_manager().fail_job(job_rec.job_id, error_summary=str(upgrade_exc))
+                    if token.is_cancelled:
+                        get_job_manager().mark_cancelled(job_rec.job_id)
+                    else:
+                        get_job_manager().fail_job(job_rec.job_id, error_summary=str(upgrade_exc))
                 except Exception:
                     pass
             raise
@@ -1016,6 +1054,8 @@ def upgrade_note_structured(task_id: str, data: UpgradeStructuredRequest):
                 _active_tasks.discard(task_id)
     except SafeAIError as exc:
         return R.error(str(exc), code=502, data={'details': exc.details})
+    except JobCancelledError:
+        return R.error("升级已取消，原笔记未修改", code=409)
     except (ValueError, FileNotFoundError) as exc:
         return R.error(str(exc), code=400)
     except Exception:

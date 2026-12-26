@@ -406,13 +406,10 @@ def _task_image_dimensions(task_id: str, folder=_LOOKUP) -> dict:
     return dims
 
 
-def _public(task, updated_at=None, folder=_LOOKUP):
+def _with_saved_state(task, folder):
+    """The task with its live status and title, without the parts only a reader needs."""
     task = dict(task)
-    if updated_at is not None:
-        task["updated_at"] = updated_at
     task_id = task["id"]
-    if folder is _LOOKUP:
-        folder = _note_dir(task_id)
     # Older manifests did not retain errors. Read the task-owned status snapshot
     # as well so detail/list reloads do not erase a failure already shown by polling.
     snapshot = status_path(task_id, folder)
@@ -437,6 +434,16 @@ def _public(task, updated_at=None, folder=_LOOKUP):
                 task["audioMeta"] = dict(task.get("audioMeta") or {}, title=cached["title"])
         except (OSError, ValueError):
             pass
+    return task
+
+
+def _public(task, updated_at=None, folder=_LOOKUP):
+    task_id = task["id"]
+    if folder is _LOOKUP:
+        folder = _note_dir(task_id)
+    task = _with_saved_state(task, folder)
+    if updated_at is not None:
+        task["updated_at"] = updated_at
     task.setdefault("note_title", None)
     task["resource_base"] = f"/api/notes/{task_id}/assets/"
     image_dims = _task_image_dimensions(task_id, folder)
@@ -459,6 +466,13 @@ def _loaded(task_id, folder, manifest):
 def get_task(task_id):
     with LOCK:
         return _loaded(task_id, *_locate(task_id))
+
+
+def get_task_state(task_id):
+    """The saved task for status checks: like get_task, but without probing its image files."""
+    with LOCK:
+        folder, manifest = _locate(task_id)
+        return _with_saved_state(manifest["task"], folder) if manifest else None
 
 
 def poll_task(task_id):
@@ -690,8 +704,12 @@ def save_task(task, staging=None, import_legacy=False, recoverable=False):
         if existing and title != task_id and folder.name in (f"{task_id}__{task_id}", f"正在解析视频标题__{task_id}"):
             target = ROOT / f"{_safe_title(title)}__{task_id}"
             if not target.exists():
-                folder.rename(target)
-                folder = target
+                try:
+                    folder.rename(target)
+                    folder = target
+                except OSError:
+                    # 目录可能正被占用；改名只为好认，不能让已生成的内容存不下来，下次保存会再试。
+                    logger.warning("笔记目录暂时无法改名，沿用原目录 task_id=%s", task_id)
         versions = list(recovered)
         previous = existing["task"] if existing else None
         if previous and isinstance(previous.get("markdown"), list):
@@ -863,8 +881,10 @@ def _editable_note(task_id, expected_version_id, expected_updated_at=None):
         raise ValueError("笔记版本格式错误")
     versions = list(raw)
     current = versions[0].get("ver_id") if versions else None
-    if ((expected_version_id and expected_version_id != current)
-            or (expected_updated_at and expected_updated_at != manifest.get("updated_at"))):
+    # 每次改正文都会换版本号；改名、翻译字幕只更新时间，不算正文冲突。
+    changed = (expected_version_id != current if expected_version_id
+               else expected_updated_at and expected_updated_at != manifest.get("updated_at"))
+    if changed:
         raise NoteEditConflictError("笔记版本已变化，请刷新后再编辑")
     task["markdown"] = versions
     return folder, manifest, versions
@@ -1144,6 +1164,7 @@ def complete_save_recovery(task_id):
                 (folder / '_meta' / 'save-recovery.json').unlink(missing_ok=True)
             except OSError:
                 pass
+        _discard_finished_result(task_id)
 
 
 def retry_saved_result(task_id):
@@ -1273,14 +1294,14 @@ def set_note_title(task_id, value, *, replace_manual=True):
             raise ValueError("笔记正在删除，请刷新后重试")
         task = manifest["task"]
         if not replace_manual and note_naming.is_manual(task.get("note_title")):
-            return _public(task, folder=folder)
+            return _public(task, updated_at=manifest.get("updated_at"), folder=folder)
         if value is None:
             task.pop("note_title", None)
         else:
             task["note_title"] = dict(value)
         manifest["updated_at"] = datetime.now(timezone.utc).isoformat()
         _atomic_json(folder / "_meta" / "manifest.json", manifest)
-        return _public(task, folder=folder)
+        return _public(task, updated_at=manifest["updated_at"], folder=folder)
 
 
 def set_archived(task_id, archived, archived_at=None):
@@ -1361,11 +1382,21 @@ def _delete_task_checkpoints(task_id):
     return removed
 
 
+def _discard_finished_result(task_id):
+    """正文已保存，留待失败重试用的模型结果不再需要；留着会让下次重新生成拿到旧内容。"""
+    try:
+        _delete_task_checkpoints(task_id)
+    except (OSError, ValueError):
+        logger.warning("生成检查点清理失败 task_id=%s", task_id)
+
+
 def create_draft(task_id, form_data):
     existing = get_task(task_id)
     if existing:
         if existing.get("archived_at"):
             raise ValueError("Archived notes must be restored before regeneration")
+        if existing.get("status") == "SUCCESS":
+            _discard_finished_result(task_id)
         set_status(task_id, "PENDING")
         return
     source = str(form_data.get("video_url") or "").replace("\\", "/")
@@ -1410,6 +1441,32 @@ def delete_task(task_id):
         _atomic_json(tombstone, {"id": task_id, "deleted_at": datetime.now(timezone.utc).isoformat()})
         journal.unlink(missing_ok=True)
         return True
+
+
+def clear_restored_tombstones():
+    """从备份恢复回来的笔记不再算已删除，否则无法重新生成，也搜不到。"""
+    tombstones = ROOT / "_tombstones"
+    if not tombstones.is_dir():
+        return []
+    restored = []
+    with LOCK:
+        for marker in tombstones.glob("*.json"):
+            if marker.is_symlink() or not TASK_ID.fullmatch(marker.stem):
+                continue
+            state = _read_json(marker)
+            # 只有目录删净后才会写入 deleted_at，之后目录又出现即为恢复所得。
+            if not state.get("deleted_at") or state.get("deletion_pending"):
+                continue
+            try:
+                folder, manifest = _locate(marker.stem)
+                if folder is None or not manifest or manifest.get("deletion_pending"):
+                    continue
+                marker.unlink()
+            except NOTE_READ_ERRORS as exc:
+                log_skipped(marker.stem, exc)
+                continue
+            restored.append(marker.stem)
+    return restored
 
 
 def cleanup_deleted_checkpoints():
