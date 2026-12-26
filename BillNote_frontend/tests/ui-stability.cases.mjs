@@ -205,4 +205,22 @@ export const cases = [
       assert.ok(Math.abs(button - line) <= 1, `按钮宽 ${button}，整行宽 ${line}`)
     },
   },
+  {
+    id: 'select-single',
+    title: '点第二个下拉时第一个关闭、第二个打开',
+    async run(page, assert) {
+      const opened = () => page.evaluate(() => [...document.querySelectorAll('[data-slot=select-trigger][data-state=open]')].map(item => item.getAttribute('aria-label')))
+      await page.click('[aria-label="筛选与排序"]')
+      await page.sleep(500)
+      for (const label of ['任务状态筛选', '阅读状态筛选', '任务状态筛选']) {
+        await page.click(`[aria-label="${label}"]`)
+        await page.sleep(400)
+        assert.deepEqual(await opened(), [label])
+        assert.equal(await page.evaluate(() => document.querySelectorAll('[data-slot=select-content]').length), 1, '同时存在多个下拉菜单')
+      }
+      await page.key('Escape')
+      await page.sleep(300)
+      assert.deepEqual(await opened(), [])
+    },
+  },
 ]

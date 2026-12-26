@@ -4,8 +4,39 @@ import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
-function Select({ ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
-  return <SelectPrimitive.Root data-slot="select" {...props} />
+// 侧栏等区域自带 pointer-events:auto，会绕过 Radix 的遮罩，让两个下拉同时展开；
+// 这里统一保证只有一个展开，点第二个时直接切换过去。
+let closeCurrentSelect: (() => void) | null = null
+
+function Select({ open: openProp, defaultOpen = false, onOpenChange, ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
+  const [innerOpen, setInnerOpen] = React.useState(defaultOpen)
+  const open = openProp ?? innerOpen
+  const notify = React.useRef(onOpenChange)
+  React.useEffect(() => { notify.current = onOpenChange })
+  const close = React.useCallback(() => {
+    setInnerOpen(false)
+    notify.current?.(false)
+  }, [])
+  const change = (next: boolean) => {
+    if (next && closeCurrentSelect !== close) {
+      closeCurrentSelect?.()
+      closeCurrentSelect = close
+    } else if (!next && closeCurrentSelect === close) closeCurrentSelect = null
+    setInnerOpen(next)
+    onOpenChange?.(next)
+  }
+  React.useEffect(() => () => { if (closeCurrentSelect === close) closeCurrentSelect = null }, [close])
+  React.useEffect(() => {
+    if (!open) return
+    const root = document.documentElement
+    root.dataset.selectOpen = String(Number(root.dataset.selectOpen || 0) + 1)
+    return () => {
+      const rest = Number(root.dataset.selectOpen || 1) - 1
+      if (rest > 0) root.dataset.selectOpen = String(rest)
+      else delete root.dataset.selectOpen
+    }
+  }, [open])
+  return <SelectPrimitive.Root data-slot="select" {...props} open={open} onOpenChange={change} />
 }
 
 function SelectGroup({ ...props }: React.ComponentProps<typeof SelectPrimitive.Group>) {

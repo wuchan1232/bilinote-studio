@@ -31,6 +31,8 @@ html[data-reduced-motion=true] :is([data-slot=dialog-overlay], [data-slot=dialog
 .review-bank-panel { flex: 1 1 0%; min-height: 200px; display: flex; flex-direction: column; overflow-y: auto; }
 [data-slot=tooltip-content] { background:var(--glass-bg-strong) !important; color:var(--foreground) !important; backdrop-filter:var(--glass-blur); -webkit-backdrop-filter:var(--glass-blur); border:var(--glass-border) !important; box-shadow:var(--glass-shadow), var(--glass-highlight) !important; border-radius:10px !important; }
 .dark [data-slot=select-item][data-state=checked] { color:var(--text-emphasis) !important; }
+/* 已有下拉展开时，其他下拉仍可直接点开 */
+html[data-select-open] [data-slot=select-trigger]:not([data-disabled]) { pointer-events:auto; }
 [data-slot=select-trigger]:focus-visible { outline:2px solid var(--focus-ring,var(--primary)); outline-offset:2px; box-shadow:none !important; }
 .choice-menu { min-width:240px !important; max-width:min(480px,calc(100vw - 24px)); }
 .choice-trigger { max-width:100%; }
