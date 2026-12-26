@@ -119,7 +119,7 @@ export default function ChatPanel({ taskId, mode, onModeChange, temporary = fals
     return cancelWait
   }, [sessionKey])
   useEffect(() => { if (follow.current) end.current?.scrollIntoView({ block: 'nearest' }) }, [session.messages.length, busy, streamText])
-  useEffect(() => { if (session.attachments.length) textarea.current?.focus() }, [session.attachments.length])
+  useEffect(() => { if (session.attachments.length) textarea.current?.focus({ preventScroll: true }) }, [session.attachments.length])
   const addFiles = async (files: File[]) => {
     if (readingFiles || busy) return
     setReadingFiles(true)
@@ -294,7 +294,7 @@ export default function ChatPanel({ taskId, mode, onModeChange, temporary = fals
     const restored = restoreReadingTurn(current, answerId)
     if (restored === current) return
     patch(sessionKey, { input: restored.input, attachments: restored.attachments })
-    textarea.current?.focus()
+    textarea.current?.focus({ preventScroll: true })
   }, [busy, sessionKey, patch, textarea])
   const slash = useCompactCommand(session.input, busy || readingFiles, () => { void send('/compact') })
   const jump = useCallback((a: ReadingAttachment, parts: QuotePart[]) => {
@@ -358,7 +358,7 @@ export default function ChatPanel({ taskId, mode, onModeChange, temporary = fals
       {onClose && <button title="关闭聊天" aria-label="关闭聊天" onClick={onClose}><X size={15} strokeWidth={1.6} /></button>}
     </header>
     <div ref={messages} className="reading-chat-messages" onScroll={() => { const el = messages.current!; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60 }}>
-      {!session.messages.length && <div className="reading-chat-welcome"><h3>{temporary ? '问问这一段' : '问问这篇笔记'}</h3><div className="reading-chat-prompts">{['解释这段', '整理步骤', '找出关键点'].map(text => <button key={text} onClick={() => { patch(sessionKey, { input: text }); textarea.current?.focus() }}>{text}</button>)}</div></div>}
+      {!session.messages.length && <div className="reading-chat-welcome"><h3>{temporary ? '问问这一段' : '问问这篇笔记'}</h3><div className="reading-chat-prompts">{['解释这段', '整理步骤', '找出关键点'].map(text => <button key={text} onClick={() => { patch(sessionKey, { input: text }); textarea.current?.focus({ preventScroll: true }) }}>{text}</button>)}</div></div>}
       {visibleMessages.map(message => <ReadingMessageItem key={message.id} message={message}
         onQuote={jump} onImage={jumpImage} onPreview={setPreview}
         recovery={message.incomplete ? readingRecoveryState(session, message.id) : undefined}

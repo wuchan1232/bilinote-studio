@@ -405,7 +405,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     if (openChat) {
       freezeForRightDock(false)
       setRightDockTab('chat')
-      requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-reading-chat-panel] textarea')?.focus())
+      requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-reading-chat-panel] textarea')?.focus({ preventScroll: true }))
     } else {
       toast.success('已加入对话引用')
     }
