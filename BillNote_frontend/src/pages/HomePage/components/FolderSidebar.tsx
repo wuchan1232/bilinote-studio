@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils'
 import { ALL_FOLDER_ID, DEFAULT_FOLDER_ID, useFolderStore } from '@/store/folderStore'
 import { useLibrarySearchStore } from '@/store/librarySearchStore'
 import type { Task } from '@/store/taskStore'
+import { useNotesReadyStore } from '@/store/notesReadyStore'
 
 const TopicQuizDialog = lazy(() => import('@/components/TopicQuizDialog'))
 
@@ -39,6 +40,7 @@ const FolderSidebar = ({ tasks, archived, disabled, onCreate, onRename, onDelete
   const assignments = useFolderStore(state => state.assignments)
   const selectedFolderId = useFolderStore(state => state.selectedFolderId)
   const selectFolder = useFolderStore(state => state.selectFolder)
+  const notesPending = !useNotesReadyStore(state => state.ready) && !tasks.length
   const visibleTasks = tasks.filter(task => Boolean(task.archived_at) === archived)
   const count = (id: string) => id === ALL_FOLDER_ID
     ? visibleTasks.length
@@ -74,7 +76,7 @@ const FolderSidebar = ({ tasks, archived, disabled, onCreate, onRename, onDelete
             className="flex min-w-0 flex-1 items-center gap-1.5 rounded-[9px] px-2 py-1.5 text-left text-xs hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed">
             {selected ? <FolderOpen className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.6} /> : <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.6} />}
             <span className="min-w-0 flex-1 truncate">{folder.name}</span>
-            <span className="library-folder-count">{count(folder.id)}</span>
+            <span className="library-folder-count">{notesPending ? '' : count(folder.id)}</span>
           </button>
           {!disabled && folder.id !== ALL_FOLDER_ID && <div className="library-folder-actions">
             {count(folder.id) > 0 && (

@@ -86,6 +86,7 @@ interface OrganizerStore {
 const storageKey = 'bilinote-organizer-active-session-v1' + (typeof location !== 'undefined' && new URLSearchParams(location.search).get('engine') === 'graph' ? '-graph' : '')
 const remember = (id: string) => { try { localStorage.setItem(storageKey, id) } catch { /* Storage is optional. */ } }
 const remembered = () => { try { return localStorage.getItem(storageKey) } catch { return null } }
+export const hasRememberedSession = () => Boolean(remembered())
 const onNextFrame = (run: () => void) => {
   if (typeof requestAnimationFrame !== 'function') {
     const timer = setTimeout(run, 16)

@@ -13,6 +13,7 @@ import { isTauriDesktop } from '@/hooks/useQuickCapture'
 import toast from 'react-hot-toast'
 import { getNoteNamingSettings, updateNoteNamingSettings, type NoteNamingMode } from '@/services/note'
 import { Switch } from '@/components/ui/switch'
+import { SettingsRowsSkeleton } from '@/components/skeletons'
 
 const AudioStudySettings = lazy(() => import('@/components/AudioStudySettings'))
 
@@ -157,7 +158,7 @@ export default function General() {
         </summary>
         <div className="settings-disclosure-body">
           {audioStudyMounted && (
-            <Suspense fallback={<div className="settings-row">正在读取…</div>}>
+            <Suspense fallback={<SettingsRowsSkeleton rows={3} label="正在读取听学设置" />}>
               <AudioStudySettings />
             </Suspense>
           )}

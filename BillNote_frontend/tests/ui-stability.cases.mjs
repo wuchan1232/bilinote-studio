@@ -507,4 +507,57 @@ export const cases = [
       assert.equal(await pressed(), 1)
     },
   },
+  {
+    id: 'skeleton-shift',
+    title: '骨架屏换成正式内容时位置和高度不变，载入很快时不出现',
+    async run(page, assert) {
+      const tops = (selector, count) => page.evaluate(s => [...document.querySelectorAll(s)].filter(item => item.getClientRects().length).map(item => {
+        const box = item.getBoundingClientRect()
+        return [box.left, box.top, box.height]
+      }), selector).then(list => list.slice(0, count))
+      const same = (before, after, name) => {
+        assert.ok(before.length && before.length === after.length, `${name}：${before.length} 与 ${after.length} 项`)
+        before.forEach((box, index) => box.forEach((value, axis) => assert.ok(Math.abs(value - after[index][axis]) <= 2, `${name} 第 ${index + 1} 项：${box} → ${after[index]}`)))
+      }
+      const latency = value => page.evaluate(ms => sessionStorage.setItem('bilinote-preview-latency', String(ms)), value)
+
+      // 笔记库还没读出来时的列表与正文
+      await page.waitFor('[data-index]')
+      await page.sleep(500)
+      const notes = await tops('.workspace-sidebar [data-index]', 5)
+      const source = await tops('.workspace-body .video-source-row', 1)
+      const heading = await tops('.note-sec-head', 1)
+      await page.evaluate(async () => {
+        const { useTaskStore } = await import('/src/store/taskStore/index.ts')
+        const { useNotesReadyStore } = await import('/src/store/notesReadyStore.ts')
+        useNotesReadyStore.setState({ ready: false })
+        useTaskStore.setState({ tasks: [] })
+      })
+      await page.waitFor('.workspace-sidebar .skeleton-area')
+      assert.equal(await page.evaluate(() => Number(getComputedStyle(document.querySelector('.workspace-sidebar .skeleton-area')).opacity) < 0.2), true, '骨架屏应延迟出现')
+      same(await tops('.workspace-sidebar .skeleton-area > div > div', 5), notes, '笔记列表')
+      const area = await tops('.workspace-body .video-source-row', 1)
+      same(area.map(([left, top]) => [left, top]), source.map(([left, top]) => [left, top]), '来源行')
+      same(await tops('.reader-skeleton-heading', 1), heading, '第一节标题')
+      await page.evaluate(async () => { (await import('/src/store/taskStore/index.ts')).useTaskStore.getState().syncNotes() })
+      await page.waitFor('[data-index]')
+
+      await latency(700)
+      await page.evaluate(() => document.querySelector('.workspace-rail [aria-label^="今日复习"]').click())
+      await page.waitFor('.review-bank-panel .skeleton-area')
+      await page.sleep(300)
+      const cards = await tops('.review-bank-panel .skeleton-area > div > div', 5)
+      await page.waitFor('.review-bank-panel article')
+      same(cards, await tops('.review-bank-panel article', 5), '错题库')
+      await page.key('Escape')
+
+      for (const [name, count] of [['monitor', 6], ['storage', 5]]) {
+        await page.evaluate(route => { location.hash = `#/settings/${route}` }, name)
+        await page.waitFor('.settings-page .skeleton-area')
+        const before = (await tops('.settings-page > *', count)).map(([left, top]) => [left, top])
+        for (const end = Date.now() + 4000; Date.now() < end && await page.evaluate(() => Boolean(document.querySelector('.settings-page .skeleton-area')));) await page.sleep(100)
+        same(before, (await tops('.settings-page > *', count)).map(([left, top]) => [left, top]), `设置 ${name}`)
+      }
+    },
+  },
 ]

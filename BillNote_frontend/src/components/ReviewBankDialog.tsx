@@ -9,7 +9,6 @@ import {
   ExternalLink,
   Headphones,
   Layers,
-  Loader2,
   RotateCcw,
   X,
 } from 'lucide-react'
@@ -30,6 +29,7 @@ import { notifyReviewChanged } from '@/utils/reviewReminder'
 import ReviewReminderSettingsRow from '@/components/ReviewReminderSettingsRow'
 import { useNavigate } from 'react-router-dom'
 import Segmented from '@/components/ui/segmented'
+import { ReviewListSkeleton } from '@/components/skeletons'
 
 const TopicQuizDialog = lazy(() => import('@/components/TopicQuizDialog'))
 const AudioStudyBar = lazy(() => import('@/components/AudioStudyBar'))
@@ -186,10 +186,7 @@ export default function ReviewBankDialog({
 
         <div className="review-bank-panel px-0.5 pr-2" role="tabpanel" aria-label="复习条目列表">
           {phase === 'loading' ? (
-            <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
-              <Loader2 size={15} className="animate-spin" />
-              <span>正在汇总复习条目…</span>
-            </div>
+            <ReviewListSkeleton />
           ) : phase === 'error' ? (
             <div className="flex flex-1 items-center justify-center text-center text-xs text-destructive" role="alert">{error}</div>
           ) : phase === 'empty' ? (

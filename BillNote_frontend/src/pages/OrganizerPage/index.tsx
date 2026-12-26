@@ -10,7 +10,7 @@ import ChoiceSelect from '@/components/ChoiceSelect'
 import OrganizerRetentionDialog from '@/components/OrganizerRetentionDialog'
 import AIControls from '@/components/AIControls'
 import { usePurposeModelStore } from '@/store/purposeModelStore'
-import { useOrganizerStore, type OrganizerMessage } from '@/store/organizerStore'
+import { hasRememberedSession, useOrganizerStore, type OrganizerMessage } from '@/store/organizerStore'
 import { useTaskStore } from '@/store/taskStore'
 import { useFolderStore } from '@/store/folderStore'
 import { useLibraryStore } from '@/store/libraryStore'
@@ -34,6 +34,7 @@ import AssistantMarkdown from './AssistantMarkdown'
 import VideoCandidatesCard from './VideoCandidatesCard'
 import PlanActionCard from './PlanActionCard'
 import { noteTitle } from '@/utils/noteTitle'
+import { ChatSkeleton } from '@/components/skeletons'
 
 const suggestions = [
   '对比我笔记里同一主题的不同观点与做法',
@@ -311,6 +312,7 @@ export default function OrganizerPage() {
   const sessions = useOrganizerStore(state => state.sessions)
   const messages = useOrganizerStore(state => state.messages)
   const busyState = useOrganizerStore(state => state.busy)
+  const initialized = useOrganizerStore(state => state.initialized)
   const error = useOrganizerStore(state => state.error)
   const errorDetails = useOrganizerStore(state => state.errorDetails)
   const compactNotice = useOrganizerStore(state => state.compactNotice)
@@ -477,8 +479,10 @@ export default function OrganizerPage() {
     [sessions],
   )
 
+  const restoring = !messages.length && !initialized && hasRememberedSession()
+
   return (
-    <main className={`organizer-page ${!messages.length ? 'organizer-page--empty' : ''}`}>
+    <main className={`organizer-page ${!messages.length && !restoring ? 'organizer-page--empty' : ''}`}>
       <header className="organizer-topbar">
         <span className="organizer-title">知识助手</span>
         <ChoiceSelect
@@ -496,7 +500,7 @@ export default function OrganizerPage() {
       </header>
 
       <div className="organizer-canvas">
-        {!!messages.length && (
+        {(!!messages.length || restoring) && (
           <div className="organizer-current-target">
             <span>全库对话 · 自动检索与工具协作</span>
             <span>{busyState === 'compacting' ? '压缩中' : busyState === 'loading' ? '读取中' : session ? statusNames[session.status] : ''}</span>
@@ -533,7 +537,8 @@ export default function OrganizerPage() {
 
         <section className="organizer-thread" aria-label="知识助手对话">
           <div className="organizer-thread-inner">
-            {!messages.length && (
+            {restoring && <ChatSkeleton />}
+            {!messages.length && !restoring && (
               <div className="organizer-welcome">
                 <h1>跨库问答、发现视频与整理笔记</h1>
                 <div className="organizer-suggestions">
@@ -565,7 +570,7 @@ export default function OrganizerPage() {
               />
             ))}
 
-            {busyState && !messages.some(message => message.active) && <WorkProgress active phase={busyState} />}
+            {busyState && busyState !== 'loading' && !messages.some(message => message.active) && <WorkProgress active phase={busyState} />}
             {error && (
               <div className="organizer-error" role="alert">
                 {error}

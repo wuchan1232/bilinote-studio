@@ -669,6 +669,9 @@ export const previewAdapter: AxiosAdapter = async config => {
   let error: string | undefined
   let errorCode = 1
   let errorData: unknown = null
+  // 查看骨架屏用：sessionStorage.setItem('bilinote-preview-latency', '1500')
+  const latency = typeof sessionStorage === 'undefined' ? 0 : Number(sessionStorage.getItem('bilinote-preview-latency'))
+  if (latency) await new Promise(resolve => setTimeout(resolve, latency))
   try {
     refreshGenerationTasks()
     const diagnosticResponse = await diagnosticsEndpoint(config, state.tasks)
@@ -1302,6 +1305,10 @@ export const previewAdapter: AxiosAdapter = async config => {
       persistSettings()
       data = { simulated: true, message: '仅将合成模型标记为已下载，未联网或写入模型文件。' }
     } else if (url === '/transcriber_models_status') data = { whisper: previewModelNames().map(name => ({ model_size: name, downloaded: settings.downloaded.includes(name), downloading: false, failed: false })), mlx_whisper: [], mlx_available: false, simulated: true }
+    else if (url === '/system/storage' && method === 'get') {
+      const sizes = [['temp_media', '临时音视频', 734003200, 12], ['note_results', '笔记', 9437184, 5], ['screenshots', '截图', 62914560, 148], ['uploads', '上传文件', 209715200, 3], ['vector_db', '检索索引', 31457280, 6], ['database', '数据库', 2097152, 1]] as const
+      data = { total_bytes: sizes.reduce((sum, item) => sum + item[2], 0), categories: sizes.map(([id, label, bytes, files]) => ({ id, label, bytes, files, clearable: id === 'temp_media' })), playback_cache: { enabled: false, retention_days: 30, max_size_mb: 2048 } }
+    }
     else if (url === '/deploy_status') data = { backend: { status: '模拟运行中（未探测真实服务）', port: 0 }, cuda: { available: false, torch_installed: false, version: null, gpu_name: null }, whisper: { model_size: `${settings.whisper_model_size}（模拟）`, transcriber_type: settings.transcriber_type, downloaded: settings.downloaded.includes(settings.whisper_model_size) }, ffmpeg: { available: true }, simulated: true }
     else if (url === '/sys_health') data = { backend: 'ok', ffmpeg: 'ok', db: 'ok', whisper_model: { size: settings.whisper_model_size, type: settings.transcriber_type, downloaded: settings.downloaded.includes(settings.whisper_model_size), checked: false }, simulated: true }
     else throw new Error('该功能未提供模拟接口；本预览不会连接真实后端。')

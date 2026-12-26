@@ -58,6 +58,7 @@ import StructuredNoteReader, { type StructuredFocusAnchor } from './StructuredNo
 import type { QuizAnswerPayload, QuizAskPayload } from './StructuredNoteReader/MorphingQuizCapsule'
 import { noteTitle } from '@/utils/noteTitle'
 import { useUnchanged } from '@/hooks/useUnchanged'
+import { PanelSkeleton, ReaderBodySkeleton } from '@/components/skeletons'
 
 const Idle = lazy(() => import('@/components/Lottie/Idle.tsx'))
 const GenerationProgress = lazy(() => import('./GenerationProgress'))
@@ -1088,7 +1089,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
           effectiveViewMode === 'map' ? (
             <div className="flex w-full flex-1 overflow-hidden bg-background">
               <div className={'w-full'}>
-                <Suspense fallback={<div className="flex h-full w-full items-center justify-center text-sm text-muted-foreground">正在加载思维导图…</div>}>
+                <Suspense fallback={<PanelSkeleton label="正在加载思维导图" />}>
                   <MarkmapEditor
                     value={mindmapMarkdown}
                     onChange={() => {}}
@@ -1165,7 +1166,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
                     />
                   ) : (
                     <>
-                      <Suspense fallback={<div className="py-6 text-xs text-muted-foreground">正在加载正文…</div>}>
+                      <Suspense fallback={<ReaderBodySkeleton />}>
                         <LegacyMarkdownBody
                           content={selectedContent}
                           baseURL={baseURL}
@@ -1238,7 +1239,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
           </div>
         ) : showProgressCanvas ? (
           <div className="flex flex-1 overflow-hidden bg-background">
-            <Suspense fallback={<div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">正在加载生成进度…</div>}>
+            <Suspense fallback={<PanelSkeleton label="正在加载生成进度" />}>
               <GenerationProgress
                 task={currentTask}
                 onRetry={() => retryTask(currentTask.id)}
@@ -1316,7 +1317,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
           <div className="reading-dock-panes">
             <div className="reading-dock-pane" hidden={rightDockTab !== 'chat'}>
               {(rightDockTab === 'chat' || mountedDockTabs.chat) && (
-                <Suspense fallback={<div className="flex h-full items-center justify-center text-xs text-muted-foreground">正在加载阅读助手…</div>}>
+                <Suspense fallback={<PanelSkeleton label="正在加载阅读助手" />}>
                   <ChatPanel
                     key={currentTask.id}
                     taskId={currentTask.id}
@@ -1331,7 +1332,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
             </div>
             <div className="reading-dock-pane" hidden={rightDockTab !== 'transcript'}>
               {(rightDockTab === 'transcript' || mountedDockTabs.transcript) && (
-                <Suspense fallback={<div className="flex h-full items-center justify-center text-xs text-muted-foreground">正在加载原文参照…</div>}>
+                <Suspense fallback={<PanelSkeleton label="正在加载原文参照" />}>
                   <TranscriptViewer
                     taskId={currentTask.id}
                     baseURL={baseURL}

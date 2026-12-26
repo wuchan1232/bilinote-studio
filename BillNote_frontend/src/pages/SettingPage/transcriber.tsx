@@ -12,6 +12,7 @@ import { hasLocalWhisper, quickTranscriberTypes } from '@/utils/edition'
 import { scrollMotion } from '@/utils/motion'
 import { fetchTranscriptionModelsByProvider } from '@/services/model'
 import { buildTranscriberUpdate, loadTranscriberDraft, type TranscriberDraft } from '@/utils/transcriberSettings'
+import { Skeleton, SkeletonArea, SkeletonText } from '@/components/ui/skeleton'
 import './transcriber.css'
 import {
   getTranscriberConfig,
@@ -259,9 +260,14 @@ export default function Transcriber() {
 
   if (loading) {
     return (
-      <div className="flex h-64 items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
+      <article className="settings-page transcriber-settings">
+        <header className="settings-page-header"><h1>音频转写</h1></header>
+        <section className="settings-card transcriber-connection">
+          <SkeletonArea label="正在读取转写设置">
+            {[0, 1].map(row => <div key={row} className="transcriber-field"><span><SkeletonText width={72} /></span><Skeleton className="h-[34px] w-full rounded-full" /></div>)}
+          </SkeletonArea>
+        </section>
+      </article>
     )
   }
 

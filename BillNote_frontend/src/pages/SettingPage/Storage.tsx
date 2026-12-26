@@ -3,6 +3,8 @@ import { ArchiveRestore, Download, Loader2, RefreshCw, ShieldAlert, Trash2 } fro
 import { toast } from 'react-hot-toast'
 import ChoiceSelect from '@/components/ChoiceSelect'
 import { Switch } from '@/components/ui/switch'
+import { SettingsRowsSkeleton } from '@/components/skeletons'
+import { Skeleton, SkeletonArea, SkeletonText } from '@/components/ui/skeleton'
 import {
   clearTempMediaCache,
   downloadLibraryBackup,
@@ -198,10 +200,17 @@ export default function StoragePage() {
       <h2 className="settings-section-title">本地空间占用</h2>
       <section className="settings-card" data-setting-target="storage-usage">
         {loading && !summary ? (
-          <div className="flex items-center gap-2 p-4 text-xs text-muted-foreground">
-            <Loader2 size={14} className="animate-spin" />
-            <span>正在统计本地空间…</span>
-          </div>
+          <>
+            <SkeletonArea label="正在统计本地空间" className="flex flex-col gap-3 border-b border-[var(--surface-hairline)] py-4">
+              <div>
+                <h2 className="text-[length:var(--ui-font-size)] font-medium"><SkeletonText width={64} /></h2>
+                <p className="mt-0.5 text-[12px]"><SkeletonText width="46%" /></p>
+              </div>
+              <Skeleton className="h-3 w-full rounded-full" />
+              <div className="text-[11px]"><SkeletonText width="72%" /></div>
+            </SkeletonArea>
+            <SettingsRowsSkeleton rows={7} label="正在读取各类占用" />
+          </>
         ) : summary ? (
           <>
             <div className="flex flex-col gap-3 border-b border-[var(--surface-hairline)] py-4">
@@ -342,7 +351,7 @@ export default function StoragePage() {
               )}
             </div>
           </>
-        ) : null}
+        ) : <div className="settings-row"><p>未能读取占用，请点“刷新统计”重试。</p></div>}
       </section>
 
       <h2 className="settings-section-title">回看缓存策略</h2>

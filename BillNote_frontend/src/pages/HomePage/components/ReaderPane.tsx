@@ -1,6 +1,6 @@
 import { ReactNode, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUp, ChevronDown, ListTree, LoaderCircle, Minimize, RotateCcw, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, ListTree, Minimize, RotateCcw, X } from 'lucide-react'
 import ChoiceSelect from '@/components/ChoiceSelect'
 import { useInterfaceStore } from '@/store/interfaceStore'
 import { useLibraryStore } from '@/store/libraryStore'
@@ -17,6 +17,8 @@ import ReadingOutlineRail from './ReadingOutlineRail'
 import { attachReaderPan } from '@/utils/readerPan'
 import { freezeReaderWidth } from '@/utils/freezeReaderWidth'
 import ReaderDisplayMenu from './ReaderDisplayMenu'
+import { ReaderSkeleton } from '@/components/skeletons'
+import { READER_SETTINGS_KEY, savedReaderSettings } from '@/utils/readerSettings'
 
 const MemoizedOutline = memo(ReadingOutline)
 const MemoizedOutlineRail = memo(ReadingOutlineRail)
@@ -31,7 +33,6 @@ interface Props {
   children: ReactNode
 }
 
-const SETTINGS_KEY = 'bilinote-reader-settings-v1'
 const RESUME_AUTO_DOCK_MS = 4500
 const END_AUTO_DISMISS_MS = 4500
 const END_LEAVE_ANIMATION_MS = 220
@@ -97,11 +98,8 @@ export default function ReaderPane({ taskId, versionId, content, title, actions,
   const anchorRef = useRef<{ element: HTMLElement; offset: number } | null>(null)
   const lastArticleWidthRef = useRef(0)
   const anchorTimerRef = useRef<number | undefined>(undefined)
-  const [fontSize, setFontSize] = useState(() => {
-    const size = readJSON(SETTINGS_KEY)?.fontSize
-    return [14, 16, 18, 20, 22].includes(size) ? size : 16
-  })
-  const [wide, setWide] = useState(() => readJSON(SETTINGS_KEY)?.wide === true)
+  const [fontSize, setFontSize] = useState(() => savedReaderSettings().fontSize)
+  const [wide, setWide] = useState(() => savedReaderSettings().wide)
   const [focus, setFocus] = useState(false)
   const [progress, setProgress] = useState(0)
   const [savedProgress, setSavedProgress] = useState(0)
@@ -201,7 +199,7 @@ export default function ReaderPane({ taskId, versionId, content, title, actions,
   useToolbarFocusGroup(fallbackToolbarRef, !useExternalToolbar)
 
   useEffect(() => {
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ fontSize, wide })) } catch { setStorageError(true) }
+    try { localStorage.setItem(READER_SETTINGS_KEY, JSON.stringify({ fontSize, wide })) } catch { setStorageError(true) }
   }, [fontSize, wide])
 
   const trackedKey = useRef('')
@@ -552,7 +550,7 @@ export default function ReaderPane({ taskId, versionId, content, title, actions,
       data-reader-opening={opening}
       className={focus ? 'fixed inset-3 z-40 flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border bg-background shadow-2xl' : 'relative flex min-h-0 min-w-0 flex-1 flex-col'}
     >
-      {opening && <div className="reader-opening" role="status" aria-label="正在恢复阅读位置"><LoaderCircle className="h-4 w-4 animate-spin" /></div>}
+      {opening && <div className="reader-opening"><ReaderSkeleton source={false} /></div>}
       {useExternalToolbar ? (
         <>
           {readerToolbar?.statusSlot && createPortal(statusChoice, readerToolbar.statusSlot)}

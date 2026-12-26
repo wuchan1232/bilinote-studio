@@ -9,6 +9,7 @@ import toast from 'react-hot-toast'
 import { createTaskStorage } from '@/utils/taskStorage'
 import { mergeListedTask, mergeTaskSnapshot } from '@/utils/taskProgress'
 import { clearEditHistory } from '@/utils/noteEditHistory'
+import { useNotesReadyStore } from '@/store/notesReadyStore'
 
 
 export type TaskStatus = 'PENDING' | 'RUNNING' | 'SUCCESS' | 'FAILED' | string
@@ -381,6 +382,7 @@ export const useTaskStore = create<TaskStore>()(
           }
         })().finally(() => {
           if (syncNotesInFlight === run) syncNotesInFlight = null
+          useNotesReadyStore.setState({ ready: true })
         })
         syncNotesInFlight = run
         return run

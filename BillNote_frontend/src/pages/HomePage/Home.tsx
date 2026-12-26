@@ -10,6 +10,8 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { hasReadableContent } from '@/utils/readingStatus'
 import { resolveReadableNote } from '@/utils/recentNote'
 import { generationTitle } from '@/utils/taskProgress'
+import { useNotesReadyStore } from '@/store/notesReadyStore'
+import { ReaderSkeleton } from '@/components/skeletons'
 const RECENT_NOTE_KEY = 'bilinote-recent-note-v1'
 function readRecentNote() {
   try { return localStorage.getItem(RECENT_NOTE_KEY) } catch { return null }
@@ -28,8 +30,10 @@ export const HomePage: FC = () => {
   const tasks = useTaskStore(state => state.tasks)
   const currentTaskId = useTaskStore(state => state.currentTaskId)
   const setCurrentTask = useTaskStore(state => state.setCurrentTask)
-  const [view, setView] = useState<'create' | 'notes' | 'configure'>(() => useInterfaceStore.getState().startPage === 'create' ? 'create' : currentTaskId ? 'notes' : 'create')
   const recentNoteId = useRef<string | null>(readRecentNote())
+  // 本机记录还没读出来时，凭上次读过的笔记先停在阅读界面，避免先闪一下新建页
+  const [view, setView] = useState<'create' | 'notes' | 'configure'>(() => useInterfaceStore.getState().startPage === 'create' ? 'create'
+    : currentTaskId || (recentNoteId.current && !useTaskStore.persist.hasHydrated()) ? 'notes' : 'create')
   const readerDock = useRef<ReaderDockTab>(null)
   const initialSearch = useRef(location.search)
   const syncedRouteTokenRef = useRef<string>('')
@@ -56,6 +60,7 @@ export const HomePage: FC = () => {
       const state = useTaskStore.getState()
       const note = state.tasks.find(task => task.id === state.currentTaskId && !task.archived_at) || resolveReadableNote(state.tasks, null, recentNoteId.current)
       if (note) { setCurrentTask(note.id); setView('notes') }
+      else setView('create')
     }
     if (useTaskStore.persist.hasHydrated()) restoreStartup()
     return useTaskStore.persist.onFinishHydration(restoreStartup)
@@ -119,6 +124,8 @@ export const HomePage: FC = () => {
     if (currentTaskId) void loadTask(currentTaskId)
   }, [currentTaskId, loadTask])
 
+  const notesPending = !useNotesReadyStore(state => state.ready) && !tasks.length
+
   // Derive on this render: switching tasks must never briefly show the previous task's view.
   const status: ViewStatus = !currentTask ? 'idle' : currentTask.status === 'SUCCESS' ? 'success'
     : currentTask.status === 'FAILED' ? hasReadableContent(currentTask) ? 'success' : 'failed' : 'loading'
@@ -133,7 +140,7 @@ export const HomePage: FC = () => {
       onConfigure={() => setView('configure')}
       NoteForm={showCompose ? <><div hidden={effectiveView === 'configure'}><NoteForm creating onSubmitted={submitted} /></div>{null}</> : null}
       ConfigureForm={effectiveView === 'configure' ? <NoteForm onSubmitted={submitted} /> : null}
-      Preview={currentTask ? <MarkdownViewer key={currentTask.id} status={status} dock={readerDock} /> : <div className="workspace-empty">
+      Preview={currentTask ? <MarkdownViewer key={currentTask.id} status={status} dock={readerDock} /> : notesPending ? <ReaderSkeleton /> : <div className="workspace-empty">
         <h1>暂时没有笔记</h1>
         <p>点击左上角的新建笔记图标，整理你的第一篇视频笔记。</p>
         <button type="button" className="workspace-toolbar-button" onClick={createNote}>创建第一篇笔记</button>

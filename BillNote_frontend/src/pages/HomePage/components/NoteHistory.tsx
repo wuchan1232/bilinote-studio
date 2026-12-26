@@ -16,6 +16,9 @@ import { hasReadableContent, readingLabels } from '@/utils/readingStatus'
 import { generationStatusLabel, generationTitle } from '@/utils/taskProgress'
 import { noteVersions } from '@/utils/noteActions'
 import { batchUpgradeStructured } from '@/services/note'
+import { useNotesReadyStore } from '@/store/notesReadyStore'
+import { NoteListSkeleton } from '@/components/skeletons'
+import { SkeletonText } from '@/components/ui/skeleton'
 import { useModelStore } from '@/store/modelStore'
 import { usePurposeModelStore } from '@/store/purposeModelStore'
 import { modelDisplayName } from '@/utils/modelDisplay'
@@ -110,6 +113,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId: openedId, arc
   )
   const filteredTasks = useMemo(() => filterAndSortLibraryTasks(visibleTasks, entries, filters), [visibleTasks, entries, filters])
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds])
+  const notesPending = !useNotesReadyStore(state => state.ready) && !tasks.length
   const noteRowVirtualizer = useVirtualizer({
     count: filteredTasks.length,
     getScrollElement: () => listScrollRef.current,
@@ -281,13 +285,13 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId: openedId, arc
         </div>
       </div>
     </div>
-    <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-1.5 text-[11px] text-muted-foreground">
-      <span className="mr-auto">{filteredTasks.length} 篇{selectedIds.length > 0 && ` · 已选 ${selectedIds.length}`}</span>
+    <div className="flex min-h-7 shrink-0 flex-wrap items-center gap-1.5 px-1.5 text-[11px] text-muted-foreground">
+      <span className="mr-auto">{notesPending ? <SkeletonText width={28} /> : `${filteredTasks.length} 篇`}{selectedIds.length > 0 && ` · 已选 ${selectedIds.length}`}</span>
       {libraryLoadState === 'error' && <span className="flex w-full items-center gap-1 text-destructive">{libraryError}<Button size="sm" className="h-6 px-2 text-xs" variant="outline" disabled={libraryMutating} onClick={() => void loadLibrary().catch(() => undefined)}>重试</Button></span>}
       {filteredTasks.length > 0 && <Button type="button" size="sm" className="h-7 px-2 text-[11px]" variant="ghost" onClick={selectedIds.length === filteredTasks.length ? () => setSelectedIds([]) : () => setSelectedIds(filteredTasks.map(task => task.id))}>{selectedIds.length === filteredTasks.length ? '取消全选' : '全选'}</Button>}
     </div>
     <div ref={listScrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-    {filteredTasks.length === 0 ? <div className="py-6 text-center"><p className="text-xs text-muted-foreground">{hasActiveFilters ? '没有匹配的笔记' : archived ? '归档区暂无笔记' : '此文件夹暂无笔记'}</p></div> : (
+    {notesPending ? <NoteListSkeleton /> : filteredTasks.length === 0 ? <div className="py-6 text-center"><p className="text-xs text-muted-foreground">{hasActiveFilters ? '没有匹配的笔记' : archived ? '归档区暂无笔记' : '此文件夹暂无笔记'}</p></div> : (
       <div className="relative w-full" style={{ height: `${noteRowVirtualizer.getTotalSize()}px` }}>
         {noteRowVirtualizer.getVirtualItems().map((virtualRow) => {
           const task = filteredTasks[virtualRow.index]

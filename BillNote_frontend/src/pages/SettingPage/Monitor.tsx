@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { getDeployStatus, DeployStatus } from '@/services/system'
 import { hasLocalWhisper, quickTranscriberTypes } from '@/utils/edition'
 import FfmpegInstallPanel from '@/components/FfmpegInstallPanel'
+import { SettingsRowsSkeleton } from '@/components/skeletons'
 
 export default function Monitor() {
   const [status, setStatus] = useState<DeployStatus | null>(null)
@@ -37,7 +38,12 @@ export default function Monitor() {
       <div className="settings-row"><div><h2>状态刷新</h2><p>{lastUpdated ? `最后更新：${lastUpdated.toLocaleTimeString()}` : '尚未获取状态'}。每 30 秒自动刷新。</p></div><button type="button" className="settings-button" onClick={fetchStatus} disabled={loading}>{loading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}刷新</button></div>
     </section>
     {error && <p role="alert" className="runtime-error">{error}</p>}
-    {loading && !status && <p className="settings-muted">加载运行状态…</p>}
+    {loading && !status && <>
+      <h2 className="settings-section-title">服务与设备</h2>
+      <section className="settings-card"><SettingsRowsSkeleton rows={hasLocalWhisper ? 2 : 1} label="正在读取运行状态" /></section>
+      <h2 className="settings-section-title">转写与视频处理</h2>
+      <section className="settings-card"><SettingsRowsSkeleton rows={2} label="正在读取依赖状态" /></section>
+    </>}
     {status && <>
       <h2 className="settings-section-title">服务与设备</h2>
       <section className="settings-card" data-setting-target="monitor-services">

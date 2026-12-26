@@ -4,6 +4,7 @@ import ChoiceSelect from '@/components/ChoiceSelect'
 import { useModelStore } from '@/store/modelStore'
 import { useProviderStore } from '@/store/providerStore'
 import { getAudioStudyConfig, updateAudioStudyConfig, type AudioStudyConfig } from '@/services/audioStudy'
+import { SettingsRowsSkeleton } from '@/components/skeletons'
 
 const OPENAI_TTS_MODEL_HINTS = ['tts-1', 'tts-1-hd', 'gpt-4o-mini-tts', 'FunAudioLLM/CosyVoice2-0.5B']
 const OPENAI_TTS_VOICE_HINTS = ['alloy', 'nova', 'shimmer', 'echo', 'fable', 'onyx', 'coral', 'sage']
@@ -24,7 +25,7 @@ export default function AudioStudySettings() {
   const fetchProviders = useProviderStore(s => s.fetchProviderList)
   const [config, setConfig] = useState<AudioStudyConfig>()
   const [saving, setSaving] = useState(false)
-  const [notice, setNotice] = useState('正在读取…')
+  const [notice, setNotice] = useState('')
   const [attempt, retry] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
@@ -40,8 +41,9 @@ export default function AudioStudySettings() {
     if (!allProviders.length) void fetchProviders().catch(() => undefined)
   }, [load, fetchProviders, allProviders.length])
 
+  if (!config && !notice) return <SettingsRowsSkeleton rows={3} label="正在读取听学设置" />
   if (!config) return <div className="settings-row" role="status"><span className="settings-status">{notice}</span>
-    <button type="button" className="settings-button" onClick={() => retry(n => n + 1)}>重试</button></div>
+    <button type="button" className="settings-button" onClick={() => { setNotice(''); retry(n => n + 1) }}>重试</button></div>
 
   const providerById = new Map(allProviders.map(p => [p.id, p]))
   const providers = new Map<string, string>()

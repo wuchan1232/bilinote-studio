@@ -7,6 +7,7 @@ import { useQuickCapture } from '@/hooks/useQuickCapture'
 import { systemCheck } from '@/services/system.ts'
 import { usePurposeModelStore } from '@/store/purposeModelStore'
 import BackendInitDialog from '@/components/BackendInitDialog'
+import StartupSkeleton from '@/components/StartupSkeleton'
 import StartupBanner from '@/components/SystemDiagnostic/StartupBanner'
 import BackendHealthIndicator from '@/components/BackendHealth/BackendHealthIndicator'
 import Index from '@/pages/Index.tsx'
@@ -94,7 +95,7 @@ function App() {
       <StartupBanner />
       <BackendHealthIndicator />
       <Router>
-        <Suspense fallback={<main className="startup-screen"><div className="startup-card"><h1 className="startup-title">正在打开工作台</h1></div></main>}>
+        <Suspense fallback={<StartupSkeleton label="正在打开工作台" />}>
           <Routes>
             <Route path="/onboarding" element={isQuickEdition ? <Navigate to="/" replace /> : <Onboarding />} />
             <Route path="/" element={<OnboardingGuard><Index /></OnboardingGuard>}>
@@ -124,7 +125,9 @@ function App() {
             </Route>
           </Routes>
           {paletteOpen && (
-            <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+            <Suspense fallback={null}>
+              <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+            </Suspense>
           )}
         </Suspense>
       </Router>

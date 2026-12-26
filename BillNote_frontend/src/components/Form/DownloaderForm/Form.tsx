@@ -33,7 +33,8 @@ const DownloaderForm = () => {
 
   useEffect(() => {
     const loadCookie = async () => {
-      setLoading(true) // 🔁 切换平台时显示 loading
+      setLoading(true)
+      form.reset({ cookie: '' })
       try {
         const res = await getDownloaderCookie(id) as unknown as { cookie?: string }
         const cookie = cookieDrafts.get(id!) ?? res?.cookie ?? ''
@@ -66,8 +67,6 @@ const DownloaderForm = () => {
     }
   }
 
-  if (loading) return <div className="settings-page">加载中…</div>
-
   return (
     <article className="settings-page">
       <nav className="settings-breadcrumb" aria-label="面包屑"><Link to="/settings/download">视频下载</Link><span aria-hidden="true">/</span><span>{videoPlatforms.find(item => item.value === id)?.label || '平台凭据'}</span></nav>
@@ -82,14 +81,14 @@ const DownloaderForm = () => {
               <FormItem className="settings-field">
                 <FormLabel>Cookie</FormLabel>
                 <FormControl>
-                  <Input {...field} type="password" autoComplete="off" placeholder="输入 Cookie" />
+                  <Input {...field} type="password" autoComplete="off" disabled={loading} placeholder={loading ? '正在读取…' : '输入 Cookie'} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
             )}
           />
           </section>
-          <div className="settings-actions"><button className="settings-button is-primary" type="submit" disabled={form.formState.isSubmitting}>{form.formState.isSubmitting ? '保存中…' : '保存凭据'}</button></div>
+          <div className="settings-actions"><button className="settings-button is-primary" type="submit" disabled={loading || form.formState.isSubmitting}>{form.formState.isSubmitting ? '保存中…' : '保存凭据'}</button></div>
         </form>
       </Form>
     </article>
