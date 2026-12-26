@@ -31,7 +31,7 @@ def _routes(namespace):
     """只抽取被测路由，不初始化真实模型、ASR 或生产运行目录。"""
     p = Path(__file__).resolve().parents[1] / "app/routers/note.py"
     defs = [n for n in ast.parse(p.read_text(encoding="utf-8-sig")).body
-            if isinstance(n, ast.FunctionDef) and n.name in {"retry_note_save", "generate_note"}]
+            if isinstance(n, ast.FunctionDef) and n.name in {"retry_note_save", "generate_note", "_queued_job"}]
     for node in defs:
         node.decorator_list = []
     exec(compile(ast.Module(body=defs, type_ignores=[]), str(p), "exec"), namespace)

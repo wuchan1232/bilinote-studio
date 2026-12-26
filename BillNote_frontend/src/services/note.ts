@@ -124,7 +124,7 @@ export interface UpgradeStructuredPayload {
 }
 
 export const upgradeNoteStructured = (taskId: string, payload: UpgradeStructuredPayload = {}) =>
-  request.post(`/notes/${encodeURIComponent(taskId)}/upgrade-structured`, payload, { timeout: 180000 }) as unknown as Promise<Task>
+  request.post(`/notes/${encodeURIComponent(taskId)}/upgrade-structured`, payload, { timeout: 900000 }) as unknown as Promise<Task>
 
 export interface UpdateNoteContentPayload {
   structured?: Record<string, unknown> | null

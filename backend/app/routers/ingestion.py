@@ -204,18 +204,21 @@ def batch_upgrade_structured_endpoint(data: BatchUpgradeStructuredRequest):
 
         def _make_upgrade_runner(_task_id: str = task_id):
             def _runner(_record, token, updater):
+                from app.routers.note import claim_note
+
                 token.raise_if_cancelled()
                 updater(status=JobStatus.SUMMARIZING, progress=42, stage_message="正在升级为结构化笔记")
-                note_upgrade.upgrade_note_to_structured(
-                    _task_id,
-                    provider_id=data.provider_id,
-                    model_name=data.model_name,
-                    protocol=data.protocol,
-                    style=data.style,
-                    extras=data.extras,
-                    generation_options=data.generation_options,
-                )
-                token.raise_if_cancelled()
+                with claim_note(_task_id):
+                    note_upgrade.upgrade_note_to_structured(
+                        _task_id,
+                        provider_id=data.provider_id,
+                        model_name=data.model_name,
+                        protocol=data.protocol,
+                        style=data.style,
+                        extras=data.extras,
+                        generation_options=data.generation_options,
+                        cancel_check=token.raise_if_cancelled,
+                    )
 
             return _runner
 

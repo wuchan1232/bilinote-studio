@@ -1047,6 +1047,12 @@ class JobManager:
             entry = self._entries.get(jid)
             return entry.record if entry and entry.record.is_active else None
 
+    def get_queued_job_for_task(self, task_id: str) -> JobRecord | None:
+        """由本队列负责执行、尚未结束的任务；不含只登记进度的外部任务。"""
+        with self._lock:
+            entry = self._entries.get(self._task_to_active_job.get(task_id) or "")
+            return entry.record if entry and entry.runner is not None and entry.record.is_active else None
+
     def list_jobs(self) -> JobSnapshot:
         with self._lock:
             ordered = self._ordered_records_locked()

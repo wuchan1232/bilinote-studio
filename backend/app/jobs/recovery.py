@@ -117,21 +117,23 @@ def _upgrade_structured_factory(spec: JobSpec) -> RecoveryPlan:
     def _runner(_record: JobRecord, token: CancellationToken, updater: Callable[..., None]) -> None:
         from app.jobs.models import JobStatus
         from app.models.generation_options import GenerationOptions
+        from app.routers.note import claim_note
         from app.services import note_upgrade
 
         token.raise_if_cancelled()
         updater(status=JobStatus.SUMMARIZING, progress=42, stage_message="正在升级为结构化笔记")
         options = payload.get("generation_options")
-        note_upgrade.upgrade_note_to_structured(
-            task_id,
-            provider_id=provider_id,
-            model_name=model_name,
-            protocol=payload.get("protocol"),
-            style=payload.get("style"),
-            extras=payload.get("extras"),
-            generation_options=GenerationOptions.model_validate(options) if isinstance(options, dict) else None,
-        )
-        token.raise_if_cancelled()
+        with claim_note(task_id):
+            note_upgrade.upgrade_note_to_structured(
+                task_id,
+                provider_id=provider_id,
+                model_name=model_name,
+                protocol=payload.get("protocol"),
+                style=payload.get("style"),
+                extras=payload.get("extras"),
+                generation_options=GenerationOptions.model_validate(options) if isinstance(options, dict) else None,
+                cancel_check=token.raise_if_cancelled,
+            )
 
     return RecoveryPlan(runner=_runner)
 
