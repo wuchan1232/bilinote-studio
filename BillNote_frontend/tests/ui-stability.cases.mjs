@@ -314,4 +314,62 @@ export const cases = [
       assert.ok(!seen.some(item => item[4]), '出现过“正在加载正文…”')
     },
   },
+  {
+    id: 'video-results',
+    title: '搜索视频默认显示 3 条，选中后才显示生成选项',
+    async run(page, assert) {
+      const visible = () => page.evaluate(() => document.querySelectorAll('.video-cand-card').length)
+      const footer = () => page.evaluate(() => {
+        const r = document.querySelector('.video-candidates-footer')?.getBoundingClientRect()
+        const area = document.querySelector('.organizer-thread').getBoundingClientRect()
+        return r ? r.bottom <= area.bottom + 1 && r.height > 0 : null
+      })
+      await page.click('[aria-label="知识助手"]')
+      await page.click('.organizer-composer textarea')
+      await page.type('搜索数据库连接池视频')
+      await page.key('Enter')
+      await page.waitFor('.video-candidates-panel')
+      await page.sleep(900)
+      assert.equal(await visible(), 3)
+      assert.equal(await footer(), null, '未选中时不应显示生成选项')
+      const height = await page.evaluate(() => document.querySelector('.video-candidates-panel').getBoundingClientRect().height)
+      assert.ok(height <= 340, `默认高度 ${height}`)
+      await page.click('.video-cand-checkbox')
+      await page.sleep(400)
+      assert.equal(await footer(), true, '生成选项应在视野内')
+      await page.click('.video-candidates-more')
+      await page.sleep(300)
+      assert.equal(await visible(), 8)
+      await page.click('.video-cand-card:nth-child(6) .video-cand-checkbox')
+      await page.click('.video-candidates-more')
+      await page.sleep(300)
+      assert.equal(await visible(), 4, '收起后仍显示已选中的视频')
+    },
+  },
+  {
+    id: 'save-note',
+    title: '存为新笔记只在有内容的回复上、悬停时出现',
+    async run(page, assert) {
+      await page.click('[aria-label="知识助手"]')
+      for (const text of ['先解释归档，不执行', '总结连接池笔记的要点']) {
+        await page.click('.organizer-composer textarea')
+        await page.type(text)
+        await page.key('Enter')
+        await page.sleep(900)
+      }
+      const buttons = await page.evaluate(() => [...document.querySelectorAll('.organizer-message--assistant')].map(item => item.querySelectorAll('.organizer-save-note-btn').length))
+      assert.deepEqual(buttons, [0, 1])
+      const opacity = () => page.evaluate(() => Number(getComputedStyle(document.querySelector('.organizer-message-actions')).opacity))
+      await page.clickAt(700, 20)
+      await page.sleep(300)
+      assert.equal(await opacity(), 0, '未悬停时应隐藏')
+      const [x, y] = await page.evaluate(() => {
+        const r = [...document.querySelectorAll('.organizer-message--assistant')].at(-1).getBoundingClientRect()
+        return [r.left + 40, r.top + 20]
+      })
+      await page.clickAt(x, y)
+      await page.sleep(400)
+      assert.equal(await opacity(), 1, '悬停时应显示')
+    },
+  },
 ]

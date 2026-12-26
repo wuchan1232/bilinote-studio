@@ -22,6 +22,7 @@ from app.services.model_context import resolve as resolve_context
 JOURNAL_ROOT = Path('data') / 'organizer_plans'
 LOCK = threading.RLock()
 PLAN_TTL = 30 * 60
+MAX_TURN_CANDIDATES = 8
 
 
 def _snapshot():
@@ -264,7 +265,7 @@ def _assistant_tools(include_plan=True):
         ),
         tool(
             'search_videos',
-            '在 B 站和 YouTube 搜索相关公开学习视频，自动标注哪些已入库。返回带服务端 candidate_id 的候选视频列表，用户可在界面候选卡勾选批量生成笔记。',
+            f'在 B 站和 YouTube 搜索相关公开学习视频，自动标注哪些已入库。返回带服务端 candidate_id 的候选视频列表，用户可在界面候选卡勾选批量生成笔记。一轮对话最多展示 {MAX_TURN_CANDIDATES} 条，优先用一次准确的检索完成。',
             {
                 'query': {'type': 'string', 'maxLength': 200, 'description': '简短明确的视频检索词'},
                 'platforms': {
@@ -272,7 +273,7 @@ def _assistant_tools(include_plan=True):
                     'items': {'type': 'string', 'enum': ['bilibili', 'youtube']},
                     'maxItems': 2,
                 },
-                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 10},
+                'limit': {'type': 'integer', 'minimum': 1, 'maximum': MAX_TURN_CANDIDATES},
             },
             ['query'],
         ),
@@ -361,10 +362,18 @@ def _run_video_search_tool(arguments, registered_candidates, candidates_sink, vi
     from app.services import video_search
     if not isinstance(arguments, dict) or set(arguments) - {'query', 'platforms', 'limit'} or 'query' not in arguments:
         raise ValueError('search_videos 仅接受 query、platforms、limit 参数')
+    shown = {c.get('url') for c in candidates_sink or []}
+    if len(shown) >= MAX_TURN_CANDIDATES:
+        return {
+            'query': str(arguments['query'] or ''),
+            'candidates': [],
+            'limit_reached': True,
+            'hint': f'本轮已展示 {MAX_TURN_CANDIDATES} 条候选视频，未再搜索；请依据已有候选回答。',
+        }
     raw = video_search.search_videos(
         query=arguments['query'],
         platforms=arguments.get('platforms'),
-        limit=arguments.get('limit', video_search.DEFAULT_LIMIT),
+        limit=min(int(arguments.get('limit') or video_search.DEFAULT_LIMIT), MAX_TURN_CANDIDATES),
     )
     registry = registered_candidates if registered_candidates is not None else {}
     existing_by_url = {rec.get('url'): cid for cid, rec in registry.items() if isinstance(rec, dict) and rec.get('url')}
@@ -373,6 +382,10 @@ def _run_video_search_tool(arguments, registered_candidates, candidates_sink, vi
         if not isinstance(item, dict) or not item.get('url'):
             continue
         url = item['url']
+        # 超出上限的不登记也不返回，避免模型推荐界面上看不到的视频
+        if url not in shown and len(shown) >= MAX_TURN_CANDIDATES:
+            continue
+        shown.add(url)
         cid = existing_by_url.get(url)
         if not cid:
             cid = 'vc_' + uuid.uuid4().hex[:12]

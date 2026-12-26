@@ -74,6 +74,11 @@ const statusNames = {
   interrupted: '上次处理已中断',
 } as const
 
+// “已执行”“请指定文件夹”这类操作结果不值得存成笔记
+const MIN_NOTE_LENGTH = 80
+const isWorthSaving = (message: OrganizerMessage) =>
+  !message.plan?.operations.length && message.text.replace(/[\s#*_`>|-]/g, '').length >= MIN_NOTE_LENGTH
+
 interface OrganizerMessageItemProps {
   message: OrganizerMessage
   sessionId?: string
@@ -110,7 +115,7 @@ const OrganizerMessageItem = memo(function OrganizerMessageItem({
     sessionId
     && message.role === 'assistant'
     && !message.active
-    && message.text.trim().length > 0
+    && (message.saved_note_id || isWorthSaving(message))
     && !['cancelled', 'superseded'].includes(message.phase || '')
     && !message.text.startsWith('模型请求未完成：')
     && !message.text.startsWith('当前任务已停止'),

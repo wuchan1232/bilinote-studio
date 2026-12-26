@@ -35,7 +35,9 @@ async function startPreview() {
 
 async function startBrowser() {
   const profile = path.join(dir, 'profile')
-  const args = ['--headless', '--disable-gpu', '--disable-extensions', '--disable-background-networking', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--remote-debugging-port=0', `--user-data-dir=${profile}`]
+  const args = ['--headless', '--disable-gpu', '--disable-extensions', '--disable-background-networking', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars',
+    // 无头环境没有鼠标设备，默认会按触屏处理悬停样式
+    '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4', '--remote-debugging-port=0', `--user-data-dir=${profile}`]
   if (process.platform === 'linux') args.push('--no-sandbox', '--disable-dev-shm-usage')
   const proc = spawn(browserPath, [...args, 'about:blank'], { windowsHide: true, stdio: 'ignore' })
   const portFile = path.join(profile, 'DevToolsActivePort')
