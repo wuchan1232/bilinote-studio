@@ -1,3 +1,4 @@
+import asyncio
 import os
 import platform
 from pathlib import Path
@@ -13,7 +14,7 @@ from app.services.cookie_manager import CookieConfigManager
 from app.services.transcriber_config_manager import TranscriberConfigManager
 from app.transcriber import model_download_state as dl_state
 from app.edition import edition, is_quick, has_local_whisper
-from ffmpeg_helper import ensure_ffmpeg_or_raise
+from ffmpeg_helper import check_ffmpeg_exists
 
 logger = get_logger(__name__)
 
@@ -435,11 +436,8 @@ async def sys_health():
     前端 useCheckBackend 用 /sys_check 做存活判定（不依赖外部依赖），
     /sys_health 用来在设置页区分「后端没起」vs「后端起了但 ffmpeg 缺」vs「DB 写不进去」等更细的状态。
     """
-    ffmpeg_status = "ok"
-    try:
-        ensure_ffmpeg_or_raise()
-    except Exception:
-        ffmpeg_status = "missing"
+    # 首次检查要启动 ffmpeg，放到线程里；之后同一份程序不再重复启动
+    ffmpeg_status = "ok" if await asyncio.to_thread(check_ffmpeg_exists) else "missing"
 
     db_status = "ok"
     try:
@@ -534,11 +532,7 @@ async def deploy_status():
         whisper_info = {"model_size": None, "transcriber_type": None, "downloaded": False}
 
     # FFmpeg 状态
-    try:
-        ensure_ffmpeg_or_raise()
-        ffmpeg_ok = True
-    except Exception:
-        ffmpeg_ok = False
+    ffmpeg_ok = await asyncio.to_thread(check_ffmpeg_exists)
 
     return R.success(data={
         "backend": {"status": "running", "port": int(os.getenv("BACKEND_PORT", 8483))},

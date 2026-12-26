@@ -19,7 +19,6 @@ from contextlib import asynccontextmanager
 import uvicorn
 from fastapi import FastAPI
 from app.core.studio_auth import StudioCORSMiddleware
-from starlette.middleware.gzip import GZipMiddleware
 from starlette.staticfiles import StaticFiles
 from runtime_env import load_dotenv
 
@@ -120,7 +119,7 @@ app = create_app(lifespan=lifespan)
 # Starlette 后注册中间件在外层，因此 CORSMiddleware 放最外层，保证预检与 403 响应均正确携带 CORS 头。
 CORS_ORIGIN_REGEX = resolve_cors_origin_regex()
 
-app.add_middleware(GZipMiddleware, minimum_size=1000)
+# 不在这里压缩响应：桌面端走本机回环，压缩大笔记只会卡住事件循环；Docker 部署由 nginx 压缩。
 app.add_middleware(StudioAuthMiddleware)
 register_exception_handlers(app)
 app.add_middleware(StudioCORSMiddleware, allow_origin_regex=CORS_ORIGIN_REGEX)
