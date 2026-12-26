@@ -255,7 +255,7 @@ export function MarkdownHeader({
           <BookMarked className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
           <span className="topbar-btn-label">复习库</span>
           {dueCount > 0 && (
-            <span className="ml-0.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--reading-accent,var(--primary))_18%,transparent)] px-1 text-[10px] font-semibold leading-[15px] tabular-nums text-[var(--reading-accent,var(--primary))]">
+            <span className="topbar-review-count ml-0.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--reading-accent,var(--primary))_18%,transparent)] px-1 text-[10px] font-semibold leading-[15px] tabular-nums text-[var(--reading-accent,var(--primary))]">
               {dueCount > 99 ? '99+' : dueCount}
             </span>
           )}

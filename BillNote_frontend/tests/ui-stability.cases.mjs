@@ -52,4 +52,22 @@ export const cases = [
       }
     },
   },
+  {
+    id: 'review-badge',
+    title: '切换笔记时复习数和工具栏不闪动',
+    async run(page, assert) {
+      await page.waitFor('.topbar-review-count')
+      // 逐次提交检查，一帧以内的消失也能发现
+      await page.evaluate(() => {
+        window.__missing = 0
+        new MutationObserver(() => { if (document.querySelector('.workspace-topbar-btn') && !document.querySelector('.topbar-review-count')) window.__missing += 1 })
+          .observe(document.body, { childList: true, subtree: true })
+      })
+      const lefts = await page.record(
+        () => [...document.querySelectorAll('.workspace-topbar-btn')].find(item => item.textContent.includes('原文参照'))?.getBoundingClientRect().left ?? null,
+        () => page.click('[data-note-select][aria-current]:not([aria-current=true]), [data-note-select]:not([aria-current])'))
+      assert.equal(await page.evaluate(() => window.__missing), 0, '复习数曾经消失')
+      assert.ok(!lefts.includes(null) && spread(lefts) <= 1, `工具栏按钮位置 ${lefts}`)
+    },
+  },
 ]
