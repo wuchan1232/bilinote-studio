@@ -137,6 +137,11 @@ def relink_note_media_path(task_id: str, raw_path: str) -> Path:
     return resolved
 
 
+def local_media_source(video_url: str) -> str:
+    """把 /uploads/ 地址换成当前数据目录里的文件；笔记里记录的绝对路径在搬家或恢复备份后会失效。"""
+    return str(Path.cwd() / video_url.lstrip("/")) if video_url.startswith("/uploads/") else video_url
+
+
 def resolve_note_media_path(task_id: str) -> Path:
     """Resolve the verified local audio/video file belonging to a saved note."""
     note_storage.valid_id(task_id)
@@ -167,7 +172,7 @@ def resolve_note_media_path(task_id: str) -> Path:
             pass
 
     if form_data.get("platform") == "local" and isinstance(form_data.get("video_url"), str):
-        candidates.append(form_data["video_url"])
+        candidates.append(local_media_source(form_data["video_url"]))
 
     # Optional strict sandbox root override via env (defaults to trusting verified note metadata paths outside system dirs).
     allowed_roots = _allowed_media_roots()

@@ -54,7 +54,7 @@ export const getDeployStatus = async (): Promise<DeployStatus> => {
 }
 
 export interface StorageCategory {
-  id: 'temp_media' | 'note_results' | 'screenshots' | 'vector_db' | 'database'
+  id: 'temp_media' | 'note_results' | 'screenshots' | 'uploads' | 'vector_db' | 'database'
   label: string
   bytes: number
   files: number
@@ -102,9 +102,10 @@ export const getBackupDownloadUrl = (includeSecrets = false): string => {
 
 export const downloadLibraryBackup = async (
   includeSecrets = false,
+  includeUploads = true,
 ): Promise<{ blob: Blob; filename: string }> => {
   const response = (await request.get('/system/backup', {
-    params: { include_secrets: includeSecrets },
+    params: { include_secrets: includeSecrets, include_uploads: includeUploads },
     responseType: 'blob',
     timeout: 1800000,
     suppressToast: true,

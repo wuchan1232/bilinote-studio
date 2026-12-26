@@ -11,6 +11,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -445,6 +446,67 @@ def list_sessions():
             "SELECT body FROM sessions ORDER BY json_extract(body,'$.updated_at') DESC")]
         info = _retention_info(db)
     return {'sessions': [_public(s) for s in sessions], 'retention': info, 'runtime_id': RUNTIME_ID}
+
+
+def export_backup():
+    """整库备份用：只含会话正文和保留数量，不含签名密钥与图检查点。"""
+    if not (SESSION_ROOT / 'sessions.sqlite').is_file():
+        return None
+    with LOCK, _db() as db:
+        return {'schema_version': 1, 'retention_limit': _settings(db)[0],
+                'sessions': [session for _, _, session in _session_rows(db)]}
+
+
+def load_backup(path):
+    """恢复前先确认备份中的会话可用，此时还没有改动任何数据。"""
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        _validate_limit(data['retention_limit'])
+        for session in data['sessions']:
+            if not re.fullmatch('[a-f0-9]{32}', session['session_id']):
+                raise ValueError('会话 ID 无效')
+            if session.get('plan'):
+                service._journal_path(session['plan']['plan_id'])
+            if not all(isinstance(session[key], kind) for key, kind in
+                       (('updated_at', (int, float)), ('revision', int), ('status', str),
+                        ('history', list), ('events', list), ('requests', dict))):
+                raise ValueError('会话内容无效')
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise ValueError('备份中的助手会话已损坏，未恢复任何数据') from exc
+    return data
+
+
+def import_backup(data, plans):
+    """合并备份中的会话，同一会话保留较新的一份。"""
+    imported = {}
+    with LOCK, _db() as db:
+        current = {sid: session.get('updated_at', 0) for sid, _, session in _session_rows(db)}
+        for session in data['sessions']:
+            sid = session['session_id']
+            if sid in ACTIVE or sid in COMPACTING or current.get(sid, -1) >= session['updated_at']:
+                continue
+            plan_id = (session.get('plan') or {}).get('plan_id')
+            if session['status'] in ('planning', 'awaiting_approval'):
+                # 待确认的计划依赖未备份的检查点，且只针对当时的笔记库，恢复后作废。
+                work_log = _pending_work_log(session)
+                session['revision'] += 1
+                session.update(status='cancelled', plan=None, error=None, error_details=None,
+                               pending_clarification=None)
+                _history(session, 'assistant', STOPPED_TEXT, 'cancelled',
+                         tool_events=session.get('streaming_tool_events'), work_log=work_log)
+                _clear_streaming(session)
+            db.execute('INSERT OR REPLACE INTO sessions(id,body) VALUES (?,?)',
+                       (sid, json.dumps(session, ensure_ascii=False)))
+            db.execute('DELETE FROM retired_sessions WHERE id=?', (sid,))
+            imported[sid] = plan_id
+        for source in plans.glob('*.json') if plans.is_dir() else ():
+            target = service._journal_path(source.stem)
+            if source.stem in imported.values() or not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+        db.execute('UPDATE session_settings SET retention_limit=MAX(retention_limit,?) WHERE id=1',
+                   (data['retention_limit'],))
+    return len(imported)
 
 
 def _signature(kind, data):

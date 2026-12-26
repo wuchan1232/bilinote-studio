@@ -12,6 +12,7 @@ from pathlib import Path
 from app.services import note_storage as notes
 from app.services.ai_client import get_client, close_client
 from app.services.ai_runtime import complete, visible_answer
+from app.services.media_stream import local_media_source
 
 MAX_WINDOW = 900
 MAX_SOURCE_CHARS = 24000
@@ -194,7 +195,7 @@ def local_video(task):
         except (OSError, ValueError):
             pass
     if (task.get('formData') or {}).get('platform') == 'local':
-        candidates.append(task['formData'].get('video_url'))
+        candidates.append(local_media_source(str(task['formData'].get('video_url') or '')))
     for value in candidates:
         if isinstance(value, str) and value and not re.match(r'^https?://', value):
             path = Path(value)
