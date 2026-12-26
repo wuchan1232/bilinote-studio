@@ -38,7 +38,7 @@
 
 ## 版本、身份与构建
 
-以下应用入口统一对齐到当前发布版本（当前为 `1.0.1`），只更新应用自身版本，不能全局替换第三方版本：
+以下应用入口统一对齐到当前发布版本（当前为 `1.0.2`），只更新应用自身版本，不能全局替换第三方版本：
 
 - `BillNote_frontend/package.json`（前端主锁文件为 `pnpm-lock.yaml`，同步保留 `package-lock.json` 根包版本对齐）。
 - `BillNote_frontend/src-tauri/Cargo.toml` 和 `Cargo.lock` 的 `app` 包。
@@ -48,6 +48,8 @@
 - 统一校验与同步脚本：使用 `python tools/sync_version.py --check` 校验上述 10 处版本位点是否一致（CI 已自动执行）；发版升号时执行 `python tools/sync_version.py --version X.Y.Z --write` 精确同步应用自身版本，避免手工漏改或误改第三方依赖版本。
 
 公开发行提供单一 Windows x64 安装版，入口为 `tools/build_studio_installer.py`。按 `--help` 提供专用依赖、工具链和 Node 路径；公共脚本不使用维护者机器的绝对路径。安装配置覆盖为 `com.bilinote.studio`、后端端口 38484，用户数据为 `%LOCALAPPDATA%\BiliNoteStudio`。普通源码默认 `.full` 身份不能代替安装配置。要让安装包带应用内自动更新，打包时加 `--updater-pubkey` 并提供签名私钥，发布时把安装包、`.sig` 和 `latest.json` 一起上传，见 [应用内自动更新](docs/studio/AUTO_UPDATE.md)。
+
+浏览器扩展包用 `python tools/package_extension.py --output <目录>` 生成，不要手工打包（`1.0.0` 与 `1.0.1` 曾因此漏掉 `content.js`）。发布工作流不含扩展包，需另行上传到同一 Release，并把它的摘要补进 `SHA256SUMS.txt`。扩展代码有改动时同步提升 `browser_extension/manifest.json` 的版本。
 
 不分发 Quick/Full 双版本或便携版，不内置 FFmpeg、PDF 导出/PyMuPDF、本地 Whisper或抖音链接下载。构建时重新核对冻结包裁剪；前端设置 `VITE_BILINOTE_DISTRIBUTION=installer` 和 `VITE_BILINOTE_LOCAL_WHISPER=0`。本机兼容部署工具不属于公开安装流程。
 
