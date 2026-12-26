@@ -215,9 +215,12 @@ def select_keyframes(samples, duration, budget=120, subtitle_segments=(), visual
 
 
 def nearest_candidate(timestamp, candidates, duration, max_distance=8):
-    """Clamp to media bounds, snap only to a nearby selected evidence frame."""
-    target = min(max(0, float(timestamp)), max(0, duration-.001))
-    valid = [c for c in candidates if 0 <= c['time'] < duration]
+    """Snap to nearby evidence without seeking into the last half-second."""
+    # Container duration is an exclusive end, not the PTS of a frame.
+    # Very short clips still have a valid first-frame seek at zero.
+    safe_end = max(0.0, duration - 0.5)
+    target = min(max(0.0, float(timestamp)), safe_end)
+    valid = [c for c in candidates if 0 <= c['time'] <= safe_end and c['time'] < duration]
     if valid:
         nearest = min(valid, key=lambda c: (abs(c['time']-target), -c.get('score', 0)))
         if abs(nearest['time']-target) <= max_distance:

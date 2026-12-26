@@ -223,9 +223,14 @@ class DynamicFrameTests(unittest.TestCase):
         for ts in (0, .5, 59.999, 60, 6256.125, 90061.5):
             name = 'frame_' + reader.format_time(ts) + '.jpg'
             self.assertAlmostEqual(reader.extract_time_from_filename(name), ts, places=3)
-        self.assertEqual(dynamic.nearest_candidate(999, [], 12), 11.999)
+        self.assertEqual(dynamic.nearest_candidate(999, [], 12), 11.5)
         self.assertEqual(dynamic.nearest_candidate(-20, [], 12), 0)
         self.assertEqual(dynamic.nearest_candidate(8, [{'time': 7.5, 'score': 5}], 12), 7.5)
+        tail = [{'time': 11.999, 'score': 99}, {'time': 11.3, 'score': 1}]
+        self.assertEqual(dynamic.nearest_candidate(12, tail, 12), 11.3)
+        self.assertEqual(dynamic.nearest_candidate(11.999, [], 12), 11.5)
+        self.assertEqual(dynamic.nearest_candidate(12, [{'time': 1}], 12), 11.5)
+        self.assertEqual(dynamic.nearest_candidate(10, [], 0.2), 0)
 
     def test_grid_never_upscales_and_portrait_is_not_stretched(self):
         frames = self.root / 'source_frames'
@@ -340,6 +345,67 @@ class DynamicFrameTests(unittest.TestCase):
             insert(generator, 'Screenshot-999:00', self.root / 'video.mp4')
         manifest = json.loads((generator.run_dir / 'screenshot_evidence.json').read_text(encoding='utf-8'))
         self.assertFalse(manifest[0]['success'])
+
+
+class TailScreenshotTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        runtime = types.ModuleType('runtime_env')
+        runtime.load_dotenv = lambda: None
+        ffmpeg = types.ModuleType('ffmpeg_helper')
+        ffmpeg.find_ffmpeg_binary = lambda name: shutil.which(name) or name
+        with patch.dict(sys.modules, {'runtime_env': runtime, 'ffmpeg_helper': ffmpeg}):
+            self.helper = load('tail_helper_isolated', 'app/utils/video_helper.py')
+
+    @unittest.skipUnless(shutil.which('ffmpeg'), 'ffmpeg required for synthetic video fixture')
+    def test_exact_near_and_beyond_eof_produce_decodable_jpegs(self):
+        video = self.root / 'short.mkv'
+        # Exactly 4 frames at 2 fps: their PTS stop at 1.5s, duration is 2s.
+        subprocess.run([shutil.which('ffmpeg'), '-nostdin', '-v', 'error', '-y',
+                        '-f', 'lavfi', '-i', 'testsrc2=size=64x48:rate=2',
+                        '-frames:v', '4', '-c:v', 'ffv1', str(video)], check=True)
+        for i, seek in enumerate((2.0, 1.999, 20.0)):
+            with self.subTest(seek=seek):
+                path = self.helper.generate_screenshot(video, self.root / 'out', seek, i)
+                with Image.open(path) as image:
+                    image.load()
+                    self.assertEqual((image.format, image.size), ('JPEG', (64, 48)))
+
+    def test_empty_or_partial_attempt_never_becomes_a_success(self):
+        video = self.root / 'source.mkv'
+        video.touch()
+        seeks = []
+        def empty_or_partial(command, **kwargs):
+            seeks.append(float(command[command.index('-ss') + 1]))
+            path = Path(next(arg for arg in command if str(arg).endswith('.jpg')))
+            if len(seeks) == 1:
+                path.write_bytes(b'partial')
+                return subprocess.CompletedProcess(command, 1, '', 'decoder failed')
+            if len(seeks) == 2:
+                path.touch()
+            return subprocess.CompletedProcess(command, 0, '', '')
+        with patch.object(self.helper.subprocess, 'run', side_effect=empty_or_partial):
+            with self.assertRaisesRegex(RuntimeError, 'Screenshot failed'):
+                self.helper.generate_screenshot(video, self.root / 'out', 5, 0)
+        self.assertEqual(seeks, [5, 4.5, 3, 0])
+        self.assertEqual(list((self.root / 'out').iterdir()), [])
+
+    def test_bad_input_does_not_reuse_old_output(self):
+        corrupt = self.root / 'corrupt.mkv'
+        corrupt.write_bytes(b'not a video')
+        old = self.root / 'screenshot_000_fixed.jpg'
+        old.write_bytes(b'previous image')
+        with patch.object(self.helper.uuid, 'uuid4', return_value='fixed'):
+            with self.assertRaisesRegex(RuntimeError, 'Screenshot failed'):
+                self.helper.generate_screenshot(self.root / 'missing.mkv', self.root, 1, 0)
+            if not shutil.which('ffmpeg'):
+                self.skipTest('ffmpeg required to reject corrupt container')
+            with self.assertRaisesRegex(RuntimeError, 'Screenshot failed'):
+                self.helper.generate_screenshot(corrupt, self.root, 1, 0)
+        self.assertEqual(old.read_bytes(), b'previous image')
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), sorted([old.name, corrupt.name]))
 
 
 if __name__ == '__main__':

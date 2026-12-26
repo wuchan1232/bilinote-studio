@@ -54,7 +54,6 @@
 | 23 | 批量导入新建的文件夹不出现在侧栏 | `folderStore.loadFolders` | S |
 | 24 | 关闭再打开播放器会丢失进度，倍速与静音显示不符 | `MiniMediaPlayer.tsx:633` | S |
 | 25 | 桌面壳崩溃后后端残留并占用端口，下次无法启动 | `src-tauri/src/lib.rs`，建议 Windows Job Object | M |
-| 26 | 截图时间落在片尾时整篇失败 | `utils/dynamic_frames.py:217` | S |
 | 27 | 必剪转写请求无超时且持有全局锁 | `transcriber/bcut.py` | S |
 | 28 | 重启中断批量任务后，合集总览不再生成 | `jobs/recovery.py:86` | S |
 | 29 | 未处理异常缺少 CORS 头，界面误报网络问题 | `exceptions/exception_handlers.py:31` | S |

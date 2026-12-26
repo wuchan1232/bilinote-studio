@@ -13,33 +13,38 @@ BACKEND_PORT= os.getenv("BACKEND_PORT", 8483)
 BACKEND_BASE_URL = f"{api_path}:{BACKEND_PORT}"
 
 from typing import Optional
-def generate_screenshot(video_path: str, output_dir: str, timestamp: int, index: int) -> str:
-    """
-    使用 ffmpeg 生成截图，返回生成图片路径
-    """
+import math
+import tempfile
+
+
+def generate_screenshot(video_path: str, output_dir: str, timestamp: float, index: int) -> str:
+    """Return a fresh JPEG; retry an undecodable end seek at bounded earlier positions."""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-
-    filename = f"screenshot_{index:03}_{uuid.uuid4()}.jpg"
-    output_path = output_dir / filename
-
-    command = [
-        find_ffmpeg_binary("ffmpeg"),
-        "-ss", str(timestamp),
-        "-i", str(video_path),
-        "-frames:v", "1",
-        "-q:v", "2",
-        str(output_path),
-        "-y"
-    ]
-
-    print("Running command:", command)
-    result = subprocess.run(command, capture_output=True, text=True)
-
-    if result.returncode != 0 or not output_path.is_file() or output_path.stat().st_size == 0:
-        raise RuntimeError(f"Screenshot failed at {timestamp}s: {result.stderr[-1000:]}")
-
-    return str(output_path)
+    if not Path(video_path).is_file():
+        raise RuntimeError(f"Screenshot failed: input file not found: {video_path}")
+    start = float(timestamp)
+    if not math.isfinite(start):
+        raise ValueError("Screenshot timestamp must be finite")
+    start = max(0.0, start)
+    seeks = dict.fromkeys((start, max(0.0, start - 0.5), max(0.0, start - 2.0), 0.0))
+    binary = find_ffmpeg_binary("ffmpeg")
+    output_path = output_dir / f"screenshot_{index:03}_{uuid.uuid4()}.jpg"
+    # Only publish this invocation's successful attempt. ffmpeg may exit 0
+    # without writing anything; neither a previous attempt nor an old JPEG counts.
+    with tempfile.TemporaryDirectory(prefix=".screenshot-", dir=output_dir) as temporary:
+        errors = []
+        for attempt, seek in enumerate(seeks):
+            candidate = Path(temporary) / f"{attempt}.jpg"
+            command = [binary, "-nostdin", "-loglevel", "error", "-y", "-ss", str(seek),
+                       "-i", str(video_path), "-frames:v", "1", "-q:v", "2", str(candidate)]
+            result = subprocess.run(command, capture_output=True, text=True, errors="replace")
+            if result.returncode == 0 and candidate.is_file() and candidate.stat().st_size:
+                candidate.replace(output_path)
+                return str(output_path)
+            detail = result.stderr.strip()[-200:] or "no frame produced"
+            errors.append(f"{seek:g}s (exit {result.returncode}): {detail}")
+    raise RuntimeError(f"Screenshot failed at {timestamp}s: " + "; ".join(errors))
 
 
 
