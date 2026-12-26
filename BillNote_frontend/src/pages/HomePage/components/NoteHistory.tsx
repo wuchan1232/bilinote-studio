@@ -39,7 +39,20 @@ const isSettled = (task: { status: string }) => ['SUCCESS', 'FAILED'].includes(t
 
 interface NoteHistoryProps { onSelect: (taskId: string) => void; selectedId: string | null; archived: boolean; foldersReady: boolean }
 
-const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, foldersReady }) => {
+const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId: openedId, archived, foldersReady }) => {
+  // 载入正文要占用几十到几百毫秒，先画出选中行再切换，点击才有即时反馈
+  const [pendingId, setPendingId] = useState<string | null>(null)
+  const selectedId = pendingId ?? openedId
+  const openNote = useRef(onSelect)
+  useEffect(() => { openNote.current = onSelect })
+  useEffect(() => {
+    if (!pendingId) return
+    let timer = 0
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(() => { openNote.current(pendingId); setPendingId(null) })
+    })
+    return () => { cancelAnimationFrame(frame); window.clearTimeout(timer) }
+  }, [pendingId])
   const tasks = useTaskStore(state => state.tasks)
   const removeTasks = useTaskStore(state => state.removeTasks)
   const setTasksArchived = useTaskStore(state => state.setTasksArchived)
@@ -296,7 +309,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId, archived, fol
               <div data-note-current={selectedId === task.id} onContextMenu={event => { event.preventDefault(); setActionPoint({ x: event.clientX, y: event.clientY }); setActionId(task.id) }} className={cn('group relative rounded-[10px] px-2 py-1.5 transition-[background-color,box-shadow] duration-150 hover:bg-[var(--surface-hover)]', selectedId === task.id && 'note-row-current')}>
                 <div className="flex min-w-0 items-center gap-1.5">
                   <button type="button" aria-label={`${isSelected ? '取消选择' : '选择'}：${title}`} aria-pressed={isSelected} className="relative z-[1] shrink-0 rounded p-0.5 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[selected=true]:opacity-100" data-selected={isSelected} onClick={() => toggleSelected(task.id)}>{isSelected ? <CheckSquare className="h-3.5 w-3.5 text-primary" /> : <Square className="h-3.5 w-3.5" />}</button>
-                  <button type="button" data-note-select title={title} aria-current={selectedId === task.id ? 'true' : undefined} onClick={() => onSelect(task.id)} className="min-w-0 flex-1 rounded py-0.5 pr-7 text-left after:absolute after:inset-0 after:rounded-[10px] after:content-[''] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                  <button type="button" data-note-select title={title} aria-current={selectedId === task.id ? 'true' : undefined} onClick={() => { setPendingId(task.id === openedId ? null : task.id); if (task.id === openedId) onSelect(task.id) }} className="min-w-0 flex-1 rounded py-0.5 pr-7 text-left after:absolute after:inset-0 after:rounded-[10px] after:content-[''] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
                     <span className="flex items-center gap-1.5">
                       <span className="min-w-0 truncate text-xs font-medium text-foreground">{title}</span>
                       {activeQueueTaskIds.has(task.id) && (

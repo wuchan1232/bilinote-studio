@@ -297,4 +297,21 @@ export const cases = [
       assert.equal(await page.evaluate(() => document.querySelectorAll('[role=menu]').length), 0)
     },
   },
+  {
+    id: 'note-switch',
+    title: '切换笔记时列表先响应，已打开的问答保持打开',
+    async run(page, assert) {
+      await page.click(chatButton)
+      await page.sleep(900)
+      const seen = await page.record(() => {
+        const panel = document.querySelector('[data-reading-chat-panel]')
+        return [document.querySelector('[data-note-select][aria-current=true]')?.title ?? null, document.querySelector('.workspace-tab-label.is-active')?.textContent ?? null, Boolean(panel) && !panel.inert, panel ? Math.round(panel.getBoundingClientRect().width) : 0, document.body.textContent.includes('正在加载正文')]
+      }, () => page.click('[data-note-select]:not([aria-current=true])'), 1200)
+      assert.ok(seen.every(item => item[2]), '问答面板曾经关闭')
+      assert.ok(spread(seen.map(item => item[3])) <= 1, `面板宽度 ${seen.map(item => item[3])}`)
+      assert.ok(seen.some(([row, title]) => row && row !== title), '列表高亮应先于正文切换')
+      assert.equal(seen.at(-1)[0], seen.at(-1)[1])
+      assert.ok(!seen.some(item => item[4]), '出现过“正在加载正文…”')
+    },
+  },
 ]

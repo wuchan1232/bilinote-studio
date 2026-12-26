@@ -1,7 +1,7 @@
 import { useInterfaceStore } from '@/store/interfaceStore'
 import { FC, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import HomeLayout from '@/layouts/HomeLayout.tsx'
-import MarkdownViewer from '@/pages/HomePage/components/MarkdownViewer.tsx'
+import MarkdownViewer, { type ReaderDockTab } from '@/pages/HomePage/components/MarkdownViewer.tsx'
 
 const NoteForm = lazy(() => import('@/pages/HomePage/components/NoteForm.tsx'))
 import { useTaskStore } from '@/store/taskStore'
@@ -30,6 +30,7 @@ export const HomePage: FC = () => {
   const setCurrentTask = useTaskStore(state => state.setCurrentTask)
   const [view, setView] = useState<'create' | 'notes' | 'configure'>(() => useInterfaceStore.getState().startPage === 'create' ? 'create' : currentTaskId ? 'notes' : 'create')
   const recentNoteId = useRef<string | null>(readRecentNote())
+  const readerDock = useRef<ReaderDockTab>(null)
   const initialSearch = useRef(location.search)
   const syncedRouteTokenRef = useRef<string>('')
   const routeToken = `${location.pathname}|${location.search}|${location.key}`
@@ -132,7 +133,7 @@ export const HomePage: FC = () => {
       onConfigure={() => setView('configure')}
       NoteForm={showCompose ? <><div hidden={effectiveView === 'configure'}><NoteForm creating onSubmitted={submitted} /></div>{null}</> : null}
       ConfigureForm={effectiveView === 'configure' ? <NoteForm onSubmitted={submitted} /> : null}
-      Preview={currentTask ? <MarkdownViewer key={currentTask.id} status={status} /> : <div className="workspace-empty">
+      Preview={currentTask ? <MarkdownViewer key={currentTask.id} status={status} dock={readerDock} /> : <div className="workspace-empty">
         <h1>暂时没有笔记</h1>
         <p>点击左上角的新建笔记图标，整理你的第一篇视频笔记。</p>
         <button type="button" className="workspace-toolbar-button" onClick={createNote}>创建第一篇笔记</button>

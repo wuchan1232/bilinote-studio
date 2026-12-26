@@ -1,4 +1,5 @@
-import { lazy, useRef, Suspense, useState, useEffect, useMemo, useCallback, memo, FC } from 'react'
+import { lazy, useRef, Suspense, useState, useEffect, useMemo, useCallback, memo, FC, type RefObject } from 'react'
+import { preloadable } from '@/utils/preloadable'
 import { useSourceNavigationStore } from '@/store/sourceNavigationStore'
 import { usePlaybackClockStore } from '@/store/playbackClockStore'
 import { resolveQuoteTargets } from '@/utils/quoteSource'
@@ -62,21 +63,25 @@ const GenerationProgress = lazy(() => import('./GenerationProgress'))
 const MarkmapEditor = lazy(() => import('@/pages/HomePage/components/MarkmapComponent.tsx'))
 const RefineNoteDialog = lazy(() => import('./RefineNoteDialog'))
 const GenerationDetailsDialog = lazy(() => import('./GenerationDetailsDialog'))
-const ChatPanel = lazy(() => import('@/pages/HomePage/components/ChatPanel.tsx'))
-const TranscriptViewer = lazy(() => import('@/pages/HomePage/components/transcriptViewer.tsx'))
+const ChatPanel = preloadable(() => import('@/pages/HomePage/components/ChatPanel.tsx'))
+const TranscriptViewer = preloadable(() => import('@/pages/HomePage/components/transcriptViewer.tsx'))
 const SelectionAnnotationDialog = lazy(() => import('./SelectionAnnotationDialog'))
 const RelatedNotesSection = lazy(() => import('./RelatedNotesSection'))
 const AudioStudyBar = lazy(() => import('@/components/AudioStudyBar'))
-const LegacyMarkdownBody = lazy(() => import('./LegacyMarkdownBody'))
+const LegacyMarkdownBody = preloadable(() => import('./LegacyMarkdownBody'))
 const MiniMediaPlayer = lazy(() => import('./MiniMediaPlayer'))
+
+export type ReaderDockTab = 'chat' | 'transcript' | null
 
 interface MarkdownViewerProps {
   status: 'idle' | 'loading' | 'success' | 'failed'
+  /** 每篇笔记各自挂载一个阅读区，由外层记住打开的面板，切换笔记时沿用。 */
+  dock?: RefObject<ReaderDockTab>
 }
 
 const EMPTY_TRANSCRIPT_SEGMENTS: never[] = []
 
-const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
+const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
   const source = useSourceNavigationStore(state => state.source)
   const [versionSelection, setVersionSelection] = useState({ taskId: '', versionId: '' })
   const [refinement, setRefinement] = useState<{ taskId: string; versionId: string; texts: string[]; sectionIds?: string[] } | null>(null)
@@ -141,7 +146,27 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const styleLabel = noteStyles.find(v => v.value === style)?.label || (style ? noteStyleLabel(style) : '')
   const createTime = selectedVersion?.created_at || currentTask?.createdAt || ''
   const resourceBase = selectedVersion?.resource_base || currentTask?.resource_base
-  const [rightDockTab, setRightDockTab] = useState<'chat' | 'transcript' | null>(null)
+  const [rightDockTab, setRightDockTab] = useState<ReaderDockTab>(() => {
+    const previous = dock?.current ?? null
+    // 窄窗口里面板会盖住正文，换笔记后应先看到正文
+    if (document.querySelector('[data-chat-layout-narrow=true]')) return null
+    return (previous === 'chat' ? canUseChat : canUseTranscript) ? previous : null
+  })
+  const recordedDockTab = useRef(rightDockTab)
+  useEffect(() => {
+    // 笔记缺少原文等原因没能沿用时不改记录，换到下一篇仍可恢复
+    if (!dock || recordedDockTab.current === rightDockTab) return
+    recordedDockTab.current = rightDockTab
+    dock.current = rightDockTab
+  }, [dock, rightDockTab])
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void LegacyMarkdownBody.preload()
+      void ChatPanel.preload()
+      void TranscriptViewer.preload()
+    }, 800)
+    return () => window.clearTimeout(timer)
+  }, [])
   const [chatLayoutMode, setChatLayoutMode] = useState<'half' | 'full'>('half')
   const [transcriptJumpTime, setTranscriptJumpTime] = useState<number | null>(null)
   const [mediaRecord, setMediaRecord] = useState<{ taskId: string; info: NoteMediaInfo } | null>(null)
