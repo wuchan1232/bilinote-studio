@@ -50,7 +50,7 @@ class D2SaveRecoveryTests(unittest.TestCase):
         self.start(patch.object(jobs, "build_recovery", side_effect=AssertionError("不得重放模型")))
         self.ns = _routes(dict(note_storage=storage, note_diagnostics=Mock(), R=_Response,
             _diagnostics_payload=lambda _: {}, _active_tasks=set(), _active_lock=threading.RLock(),
-            _active_requests={}, VideoRequest=object, BackgroundTasks=object))
+            _active_requests={}, note_submissions=Mock(), VideoRequest=object, BackgroundTasks=object))
         self.route = types.ModuleType("app.routers.note")
         self.route.retry_note_save = self.ns["retry_note_save"]
         self.start(patch.dict(sys.modules, {"app.routers.note": self.route}))

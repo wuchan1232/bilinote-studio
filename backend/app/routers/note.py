@@ -26,7 +26,7 @@ from app.exceptions.note import NoteError
 from app.services.note import NoteGenerator, logger, _read_transcript_cache
 from app.services import note_storage
 from app.services import note_diagnostics
-from app.services.task_serial_executor import task_serial_executor
+from app.services.task_serial_executor import note_submissions, task_serial_executor
 from app.utils.response import ResponseWrapper as R
 from app.utils.url_parser import detect_video_platform, extract_video_id, normalize_video_url
 from app.validators.video_url_validator import is_supported_video_url
@@ -738,7 +738,7 @@ def generate_note(data: VideoRequest, background_tasks: BackgroundTasks):
                 )
             except Exception:
                 pass
-            background_tasks.add_task(run_note_task, task_id, data.video_url, data.platform, data.quality, data.link,
+            background_tasks.add_task(note_submissions.submit, run_note_task, task_id, data.video_url, data.platform, data.quality, data.link,
                                       data.screenshot, data.model_name, data.provider_id, data.format, data.style,
                                       data.extras, data.video_understanding, data.video_interval, data.grid_size, data.frame_mode,
                                       generation_options, data.request_id, data.output_language,
