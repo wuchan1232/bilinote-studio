@@ -406,13 +406,10 @@ def _task_image_dimensions(task_id: str, folder=_LOOKUP) -> dict:
     return dims
 
 
-def _public(task, updated_at=None, folder=_LOOKUP):
+def _with_saved_state(task, folder):
+    """The task with its live status and title, without the parts only a reader needs."""
     task = dict(task)
-    if updated_at is not None:
-        task["updated_at"] = updated_at
     task_id = task["id"]
-    if folder is _LOOKUP:
-        folder = _note_dir(task_id)
     # Older manifests did not retain errors. Read the task-owned status snapshot
     # as well so detail/list reloads do not erase a failure already shown by polling.
     snapshot = status_path(task_id, folder)
@@ -437,6 +434,16 @@ def _public(task, updated_at=None, folder=_LOOKUP):
                 task["audioMeta"] = dict(task.get("audioMeta") or {}, title=cached["title"])
         except (OSError, ValueError):
             pass
+    return task
+
+
+def _public(task, updated_at=None, folder=_LOOKUP):
+    task_id = task["id"]
+    if folder is _LOOKUP:
+        folder = _note_dir(task_id)
+    task = _with_saved_state(task, folder)
+    if updated_at is not None:
+        task["updated_at"] = updated_at
     task.setdefault("note_title", None)
     task["resource_base"] = f"/api/notes/{task_id}/assets/"
     image_dims = _task_image_dimensions(task_id, folder)
