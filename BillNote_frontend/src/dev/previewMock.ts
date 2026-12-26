@@ -43,7 +43,7 @@ interface PreviewBody {
   id?: string; base_url?: string; api_key?: string; type?: string; logo?: string; enabled?: number | boolean; url?: string; cookie?: string;
   section_id?: string; annotation_id?: string; selected_key?: string; mastered?: boolean;
   question?: string; context_mode?: string; attachments?: { type: string; name: string; text?: string; data_url?: string }[];
-  tasks?: Task[]; video_url?: string; platform?: string; quality?: string; style?: string;
+  structured?: StructuredNoteDocument; markdown?: string; tasks?: Task[]; video_url?: string; platform?: string; quality?: string; style?: string;
   transcriber_type?: string; groq_model?: string; groq_connection?: GroqConnection; whisper_model_size?: string; mlx_whisper_model_size?: string; model_size?: string; target?: string
 }
 interface PreviewSettings { groq_model: string; transcriber_type: string; whisper_model_size: string; mlx_whisper_model_size: string; custom: Record<string, string>; downloaded: string[] }
@@ -1074,6 +1074,11 @@ export const previewAdapter: AxiosAdapter = async config => {
       const [, , rawId, action] = url.split('/'); const id = decodeURIComponent(rawId)
       if (method === 'delete') state.tasks = state.tasks.filter(task => task.id !== id)
       if (action === 'archive' || action === 'restore') state.tasks = state.tasks.map(task => task.id === id ? { ...task, archived_at: action === 'archive' ? new Date().toISOString() : null } : task)
+      if (action === 'content' && method === 'put') state.tasks = state.tasks.map(task => {
+        if (task.id !== id || !Array.isArray(task.markdown)) return task
+        const saved = { ...task.markdown[0], ver_id: `edit-${Date.now()}`, created_at: new Date().toISOString(), ...(body.structured ? { structured: body.structured } : { content: body.markdown || '' }) }
+        return { ...task, markdown: [saved, ...task.markdown] }
+      })
       data = state.tasks.find(task => task.id === id) || null
     } else if (url.startsWith('/note_folders')) {
       const id = decodeURIComponent(url.split('/')[2] || '')

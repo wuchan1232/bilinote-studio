@@ -188,7 +188,7 @@ export default function BlockInlineEditor({ target, saving, onSave, onCancel, on
   const handleContainerBlur = (event: FocusEvent<HTMLDivElement>) => {
     const nextFocus = event.relatedTarget as Node | null
     if (nextFocus && containerRef.current?.contains(nextFocus)) return
-    if (nextFocus instanceof Element && nextFocus.closest('.reader-edit-pill')) {
+    if (nextFocus instanceof Element && nextFocus.closest('.topbar-edit-history')) {
       settledRef.current = true
       onCancel()
       return

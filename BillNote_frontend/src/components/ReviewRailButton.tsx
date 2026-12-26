@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { GraduationCap } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import { fetchDueReviewCount, useReviewDue } from '@/hooks/useReviewDue'
+import { useTaskStore } from '@/store/taskStore'
 import { buildReminderMessage, formatDueBadge, startReviewReminder } from '@/utils/reviewReminder'
 
 const ReviewBankDialog = lazy(() => import('@/components/ReviewBankDialog'))
@@ -29,7 +30,8 @@ function sendSystemReminder(count: number, onOpen: () => void): boolean {
 
 /** 左侧栏的今日复习入口：显示到期数量，点开复习本，并负责每日提醒。 */
 export default function ReviewRailButton() {
-  const { dueCount } = useReviewDue({ watchFocus: true })
+  const currentTaskId = useTaskStore(state => state.currentTaskId)
+  const { dueCount } = useReviewDue({ watchFocus: true, refreshKey: currentTaskId })
   const [mounted, setMounted] = useState(false)
   const [open, setOpen] = useState(false)
 
@@ -37,6 +39,11 @@ export default function ReviewRailButton() {
     setMounted(true)
     setOpen(true)
   }, [])
+
+  useEffect(() => {
+    window.addEventListener('bilinote-open-review-bank', openReview)
+    return () => window.removeEventListener('bilinote-open-review-bank', openReview)
+  }, [openReview])
 
   useEffect(() => {
     const notify = (count: number) => {

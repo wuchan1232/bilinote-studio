@@ -56,8 +56,6 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId: openedId, arc
   const tasks = useTaskStore(state => state.tasks)
   const removeTasks = useTaskStore(state => state.removeTasks)
   const setTasksArchived = useTaskStore(state => state.setTasksArchived)
-  const renameTask = useTaskStore(state => state.renameTask)
-  const resetTaskName = useTaskStore(state => state.resetTaskName)
   const folders = useFolderStore(state => state.folders)
   const assignments = useFolderStore(state => state.assignments)
   const folderId = useFolderStore(state => state.selectedFolderId)
@@ -78,7 +76,6 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId: openedId, arc
   const [metadataId, setMetadataId] = useState<string | null>(null)
   const [metadataBusy, setMetadataBusy] = useState(false)
   const [renameId, setRenameId] = useState<string | null>(null)
-  const [renameBusy, setRenameBusy] = useState(false)
   const [actionId, setActionId] = useState<string | null>(null)
   const [actionPoint, setActionPoint] = useState<{ x: number; y: number }>()
   const [detailsId, setDetailsId] = useState<string | null>(null)
@@ -379,13 +376,7 @@ const NoteHistory: FC<NoteHistoryProps> = ({ onSelect, selectedId: openedId, arc
     )}
     {renamingTask && (
       <Suspense fallback={null}>
-        <RenameNoteDialog
-          task={renamingTask}
-          busy={renameBusy}
-          onClose={() => setRenameId(null)}
-          onRename={name => { setRenameBusy(true); void renameTask(renamingTask.id, name).then(() => { toast.success('已重命名'); setRenameId(null) }).catch(error => { console.error('重命名失败', error) }).finally(() => setRenameBusy(false)) }}
-          onReset={() => { setRenameBusy(true); void resetTaskName(renamingTask.id).then(() => { toast.success('已恢复自动命名'); setRenameId(null) }).catch(error => { console.error('自动命名失败', error) }).finally(() => setRenameBusy(false)) }}
-        />
+        <RenameNoteDialog task={renamingTask} onClose={() => setRenameId(null)} />
       </Suspense>
     )}
     {metadataTask && (

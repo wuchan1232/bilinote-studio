@@ -1,19 +1,21 @@
 'use client'
 
-import { AlignLeft, BookMarked, BookOpen, Clock3, GitFork, Loader2, MessageSquare, SlidersHorizontal, TriangleAlert } from 'lucide-react'
+import { AlignLeft, Clock3, Download, Info, Loader2, MessageSquare, SlidersHorizontal, TriangleAlert, Type } from 'lucide-react'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
+import Segmented from '@/components/ui/segmented'
 import { formatVersionLabel } from '@/utils/versionLabel'
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTaskStore } from '@/store/taskStore'
-import { useReviewDue } from '@/hooks/useReviewDue'
 import { hasReadableContent } from '@/utils/readingStatus'
 import { ReaderToolbarContext, useToolbarFocusGroup, useWorkspaceTopbar } from '@/layouts/WorkspaceTopbarContext'
+import NoteActionsPopover from './NoteActionsPopover'
 import '@/layouts/topbar.css'
 
 const GenerationDetailsDialog = lazy(() => import('./GenerationDetailsDialog'))
-const ReviewBankDialog = lazy(() => import('@/components/ReviewBankDialog'))
+const NoteExportDialog = lazy(() => import('./NoteExportDialog'))
+const RenameNoteDialog = lazy(() => import('./RenameNoteDialog'))
 
 interface VersionNote {
   ver_id: string
@@ -46,6 +48,9 @@ interface NoteHeaderProps {
   setShowChat?: (mode: false | 'half' | 'full') => void
   viewMode: 'map' | 'preview'
   setViewMode: (mode: 'map' | 'preview') => void
+  /** 编辑时替换“正文 / 思维导图” */
+  editControls?: ReactNode
+  readerActions?: ReactNode
   children?: ReactNode
 }
 
@@ -67,13 +72,15 @@ export function MarkdownHeader({
   setShowChat,
   viewMode,
   setViewMode,
+  editControls,
+  readerActions,
   children,
 }: NoteHeaderProps) {
   const workspaceTopbar = useWorkspaceTopbar()
   const task = useTaskStore(state => state.tasks.find(item => item.id === currentTask?.id))
   const [diagnosticsId, setDiagnosticsId] = useState<string | null>(null)
-  const [reviewOpen, setReviewOpen] = useState(false)
-  const [reviewMounted, setReviewMounted] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [menuDialog, setMenuDialog] = useState<'export' | 'rename' | null>(null)
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null)
   const [toolbarSlot, setToolbarSlot] = useState<HTMLDivElement | null>(null)
   const expectReaderToolbar = Boolean(hasReadableBody && viewMode === 'preview')
@@ -84,20 +91,9 @@ export function MarkdownHeader({
   const mindmapEnabled = canUseMindmap ?? hasReadableBody
   const failed = task?.status === 'FAILED'
   const submissionUnknown = task?.status === 'SUBMISSION_UNKNOWN'
+  const needsRecovery = failed || submissionUnknown
   const runningInBackground = Boolean(task && task.status !== 'SUCCESS' && !failed && !submissionUnknown)
   const showCompactStatusPill = Boolean(effectiveHasAnyReadable && task && task.status !== 'SUCCESS')
-
-  // 复习本内的变化会通过事件同步到这里和左侧栏
-  const { dueCount } = useReviewDue({ refreshKey: currentTask?.id })
-
-  useEffect(() => {
-    const onOpenReview = () => {
-      setReviewMounted(true)
-      setReviewOpen(true)
-    }
-    window.addEventListener('bilinote-open-review-bank', onOpenReview)
-    return () => window.removeEventListener('bilinote-open-review-bank', onOpenReview)
-  }, [])
 
   const portalActive = !workspaceTopbar || workspaceTopbar.active
 
@@ -193,23 +189,31 @@ export function MarkdownHeader({
       aria-label="阅读工具栏"
       className="workspace-topbar-toolbar"
     >
-      <div ref={setToolbarSlot} role="group" aria-label="阅读控制" className="workspace-topbar-group" data-expect-reader={expectReaderToolbar ? 'true' : undefined} hidden={!hasReaderToolbar} />
-      <div role="group" aria-label="视图与面板" className="workspace-topbar-group">
-        <button
-          type="button"
-          disabled={!mindmapEnabled}
-          onClick={() => {
-            if (!mindmapEnabled) return
-            setViewMode(viewMode === 'preview' ? 'map' : 'preview')
-          }}
-          className="workspace-topbar-btn"
-          aria-pressed={mindmapEnabled && viewMode === 'map'}
-          title={!mindmapEnabled ? '暂无可读正文' : viewMode === 'preview' ? '思维导图' : '返回正文'}
-          aria-label={viewMode === 'preview' ? '思维导图' : '返回正文'}
-        >
-          {viewMode === 'preview' ? <GitFork className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" /> : <BookOpen className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />}
-          <span className="topbar-btn-label">{viewMode === 'preview' ? '思维导图' : '正文'}</span>
-        </button>
+      {editControls || (
+        <Segmented
+          label="正文与思维导图"
+          className="topbar-mode"
+          value={viewMode}
+          onChange={setViewMode}
+          options={[
+            { value: 'preview', label: '正文', disabled: !hasReadableBody },
+            { value: 'map', label: <span><span className="topbar-mode-extra">思维</span>导图</span>, ariaLabel: '思维导图', title: mindmapEnabled ? undefined : '暂无可读正文', disabled: !mindmapEnabled },
+          ]}
+        />
+      )}
+      <span className="topbar-sep" aria-hidden="true" />
+      <div role="group" aria-label="阅读控制" className="workspace-topbar-group">
+        {readerActions}
+        {/* 导图视图里没有字号设置，留一个禁用按钮占位，切换视图时其他按钮不移动 */}
+        {!hasReaderToolbar && (
+          <button type="button" disabled className="workspace-topbar-btn" aria-label="阅读显示设置" title="字号与宽度">
+            <Type className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
+        <div ref={setToolbarSlot} className="topbar-display-slot" hidden={!hasReaderToolbar} />
+      </div>
+      <span className="topbar-sep" aria-hidden="true" />
+      <div role="group" aria-label="侧边面板" className="workspace-topbar-group">
         <button
           type="button"
           disabled={!canUseTranscript}
@@ -223,7 +227,7 @@ export function MarkdownHeader({
           aria-label="原文参照"
         >
           <AlignLeft className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-          <span className="topbar-btn-label">原文参照</span>
+          <span className="topbar-btn-label">原文</span>
         </button>
         {setShowChat && (
           <button
@@ -239,40 +243,24 @@ export function MarkdownHeader({
             aria-label="AI 问答"
           >
             <MessageSquare className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-            <span className="topbar-btn-label">AI 问答</span>
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => {
-            setReviewMounted(true)
-            setReviewOpen(true)
-          }}
-          className="workspace-topbar-btn"
-          title={dueCount > 0 ? `错题与高频避坑回顾（今日到期 ${dueCount} 项）` : '错题与高频避坑回顾'}
-          aria-label={dueCount > 0 ? `复习库，今日到期 ${dueCount} 项` : '复习库'}
-        >
-          <BookMarked className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
-          <span className="topbar-btn-label">复习库</span>
-          {dueCount > 0 && (
-            <span className="topbar-review-count ml-0.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--reading-accent,var(--primary))_18%,transparent)] px-1 text-[10px] font-semibold leading-[15px] tabular-nums text-[var(--reading-accent,var(--primary))]">
-              {dueCount > 99 ? '99+' : dueCount}
-            </span>
-          )}
-        </button>
-        {workspaceTopbar?.onConfigure && (
-          <button
-            type="button"
-            onClick={workspaceTopbar.onConfigure}
-            className="workspace-topbar-btn"
-            title="生成设置"
-            aria-label="生成设置"
-          >
-            <SlidersHorizontal className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-            <span className="topbar-btn-label">生成设置</span>
+            <span className="topbar-btn-label">问答</span>
           </button>
         )}
       </div>
+      <span className="topbar-sep" aria-hidden="true" />
+      <NoteActionsPopover
+        title={title || '笔记'}
+        open={menuOpen}
+        onOpenChange={setMenuOpen}
+        triggerClassName="workspace-topbar-btn"
+        singleColumn
+        actions={[
+          ...(workspaceTopbar?.onConfigure ? [{ label: '生成设置', icon: <SlidersHorizontal />, onSelect: workspaceTopbar.onConfigure }] : []),
+          { label: needsRecovery ? '诊断与恢复' : '生成详情', icon: <Info />, disabled: !task, onSelect: () => setDiagnosticsId(task?.id ?? null) },
+          { label: '导出', icon: <Download />, disabled: !effectiveHasAnyReadable, onSelect: () => setMenuDialog('export') },
+          { label: '重命名', icon: <Type />, disabled: task?.status !== 'SUCCESS', onSelect: () => setMenuDialog('rename') },
+        ]}
+      />
     </div>
   )
 
@@ -293,12 +281,11 @@ export function MarkdownHeader({
         </header>
       )}
       {children}
-      {reviewMounted && (
+      {task && menuDialog && (
         <Suspense fallback={null}>
-          <ReviewBankDialog
-            open={reviewOpen}
-            onOpenChange={setReviewOpen}
-          />
+          {menuDialog === 'export'
+            ? <NoteExportDialog task={task} initialVersionId={currentVerId} onClose={() => setMenuDialog(null)} />
+            : <RenameNoteDialog task={task} onClose={() => setMenuDialog(null)} />}
         </Suspense>
       )}
       {task && diagnosticsId === task.id && (
@@ -309,9 +296,9 @@ export function MarkdownHeader({
             versionId={currentVerId}
             modelName={task.formData?.model_name || modelName}
             noteTitle={title}
-            initialTab={runningInBackground ? 'overview' : 'diagnostics'}
+            initialTab={needsRecovery ? 'diagnostics' : 'overview'}
             pollGenerationRuns={runningInBackground}
-            allowComparison={false}
+            allowComparison={task.status === 'SUCCESS'}
             onClose={() => setDiagnosticsId(null)}
           />
         </Suspense>

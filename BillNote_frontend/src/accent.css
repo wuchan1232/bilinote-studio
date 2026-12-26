@@ -196,7 +196,7 @@ html[data-accent] :is(.reader-body .markdown-body,.mindmap-reader .markmap-forei
 }
 html[data-accent] ::selection { background:color-mix(in srgb,var(--primary) 22%,transparent); color:var(--text-emphasis); }
 html[data-accent] :is(input,textarea,[contenteditable=true]) { caret-color:var(--primary); }
-html[data-accent] :is(.workspace-topbar,.reader-tools) button[aria-pressed=true] { background:var(--surface-selected); color:var(--text-emphasis); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--primary) 20%,transparent); }
+html[data-accent] :is(.workspace-topbar,.reader-tools) button[aria-pressed=true]:not(.codex-segmented-tab) { background:var(--surface-selected); color:var(--text-emphasis); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--primary) 20%,transparent); }
 html[data-accent] [data-slot=select-trigger]:not(:disabled) > svg { opacity:1; }
 html[data-accent] [data-slot=select-item]:is([data-highlighted],[data-state=checked]) svg { color:inherit; }
 html[data-accent] ::-webkit-scrollbar { width:8px; height:8px; }

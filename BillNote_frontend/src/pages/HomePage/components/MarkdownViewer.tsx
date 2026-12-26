@@ -4,7 +4,7 @@ import { useSourceNavigationStore } from '@/store/sourceNavigationStore'
 import { usePlaybackClockStore } from '@/store/playbackClockStore'
 import { resolveQuoteTargets } from '@/utils/quoteSource'
 import { resolveSearchTarget, scrollToSearchMatch } from '@/utils/searchLocation'
-import { Play, Headphones, Sparkles, Loader2, Pencil, Undo2, Redo2, X, Link2 } from 'lucide-react'
+import { Play, Sparkles, Loader2, Link2 } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -35,6 +35,7 @@ import { noteStyles } from '@/constant/note.ts'
 import { noteStyleLabel } from '@/utils/noteGeneration'
 import { isCollectionOverview } from '@/utils/collectionOverview'
 import { MarkdownHeader } from '@/pages/HomePage/components/MarkdownHeader.tsx'
+import { ReaderActions, ReaderEditHistory } from './ReaderActions'
 import { scrollMotion } from '@/utils/motion'
 import { freezeReaderWidth } from '@/utils/freezeReaderWidth'
 import VideoBanner from '@/pages/HomePage/components/VideoBanner.tsx'
@@ -187,6 +188,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
   const [upgradingStructured, setUpgradingStructured] = useState(false)
   const [noteEditMode, setNoteEditMode] = useState(false)
   const [savingNoteEdit, setSavingNoteEdit] = useState(false)
+  const pendingEdit = useRef<Promise<boolean>>(Promise.resolve(true))
   const [structuredHistory, setStructuredHistory] = useState<PersistedEditHistory<StructuredNoteDocument> | null>(null)
   const [markdownHistory, setMarkdownHistory] = useState<PersistedEditHistory<string> | null>(null)
   const historyBusyRef = useRef(false)
@@ -905,7 +907,9 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
 
   const handleSaveStructuredDocument = useCallback(async (nextDoc: StructuredNoteDocument) => {
     if (!currentTask || !isLatestEditableVersion) return
-    const result = await persistStructuredUpdate(nextDoc, 'edit')
+    const request = persistStructuredUpdate(nextDoc, 'edit')
+    pendingEdit.current = request.then(() => true, () => false)
+    const result = await request
     if (!result) return
     const base = structuredHistory ?? loadEditHistory(currentTask.id, 'structured', structuredNote || result.savedDoc)
     const nextHistory = pushEditHistory(currentTask.id, 'structured', base, result.savedDoc)
@@ -916,7 +920,9 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
 
   const handleSaveLegacyMarkdown = useCallback(async (nextMarkdown: string) => {
     if (!currentTask || !isLatestEditableVersion || savingNoteEdit) return
-    const result = await persistMarkdownUpdate(nextMarkdown, 'edit')
+    const request = persistMarkdownUpdate(nextMarkdown, 'edit')
+    pendingEdit.current = request.then(() => true, () => false)
+    const result = await request
     if (!result) return
     const base = markdownHistory ?? loadEditHistory(currentTask.id, 'markdown', selectedContent)
     const nextHistory = pushEditHistory(currentTask.id, 'markdown', base, result.savedMarkdown)
@@ -924,6 +930,15 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
     setMarkdownHistory(nextHistory)
     applySavedTask(result.updated)
   }, [applySavedTask, currentTask, isLatestEditableVersion, markdownHistory, persistMarkdownUpdate, savingNoteEdit, selectedContent])
+
+  // 点“完成”时正在编辑的一段会先保存；保存失败则留在编辑状态，文字不丢
+  const handleEditing = useCallback(async (editing: boolean) => {
+    if (!editing && !await pendingEdit.current) {
+      pendingEdit.current = Promise.resolve(true)
+      return
+    }
+    setNoteEditMode(editing)
+  }, [])
 
   const handleStepEditHistory = useCallback(async (delta: -1 | 1) => {
     if (!currentTask || !isLatestEditableVersion || historyBusyRef.current || savingNoteEdit) return
@@ -1025,6 +1040,20 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
   }
 
   const effectiveViewMode = canUseMindmap ? viewMode : 'preview'
+  const readingActive = hasReadableBody && effectiveViewMode === 'preview'
+  const editControls = noteEditMode && isLatestEditableVersion && readingActive && (
+    <ReaderEditHistory canUndo={canUndoEdit} canRedo={canRedoEdit} saving={savingNoteEdit} onStep={delta => void handleStepEditHistory(delta)} />
+  )
+  const readerActions = (
+    <ReaderActions
+      disabled={!readingActive}
+      editable={isLatestEditableVersion}
+      editing={noteEditMode && readingActive}
+      onEditing={next => void handleEditing(next)}
+      studying={readingActive && studyTask === currentTaskId}
+      onStudying={next => setStudyTask(next ? currentTaskId || '' : '')}
+    />
+  )
   const showProgressCanvas = !hasAnyReadableVersion && currentTask.status !== 'SUCCESS'
 
   return (
@@ -1050,6 +1079,8 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
         if (next === 'map' && !canUseMindmap) return
         setViewMode(next)
       }}
+      editControls={editControls}
+      readerActions={readerActions}
     >
       <ReadingChatLayout mode={layoutMode} dockKind={rightDockTab === 'transcript' ? 'transcript' : 'chat'} onCloseChat={handleCloseRightDock} reader={
         <div className="reading-note-column relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -1069,59 +1100,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
             </div>
           ) : (
             <div className="flex flex-1 overflow-hidden bg-background">
-              <ReaderPane key={readerIdentity} taskId={currentTask.id} versionId={activeVersionId} content={selectedContent || structuredNote?.title || ''} title={noteTitle(currentTask, '笔记')}>
-                <div className="reader-study-entry">
-                  {isLatestEditableVersion && (
-                    noteEditMode ? (
-                      <div className="reader-edit-pill" role="toolbar" aria-label="编辑历史控制">
-                        <button
-                          type="button"
-                          className="reader-edit-pill-btn"
-                          disabled={!canUndoEdit || savingNoteEdit}
-                          aria-label="撤销"
-                          title="后退撤销 (Ctrl+Z)"
-                          onClick={() => void handleStepEditHistory(-1)}
-                        >
-                          <Undo2 size={14} strokeWidth={1.8} aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          className="reader-edit-pill-btn"
-                          disabled={!canRedoEdit || savingNoteEdit}
-                          aria-label="重做"
-                          title="前进重做 (Ctrl+Y)"
-                          onClick={() => void handleStepEditHistory(1)}
-                        >
-                          <Redo2 size={14} strokeWidth={1.8} aria-hidden="true" />
-                        </button>
-                        <span className="reader-edit-pill-sep" aria-hidden="true" />
-                        <button
-                          type="button"
-                          className="reader-edit-pill-btn is-close"
-                          aria-label="退出编辑模式"
-                          title="退出编辑 (Esc)"
-                          onClick={() => setNoteEditMode(false)}
-                        >
-                          <X size={14} strokeWidth={1.85} aria-hidden="true" />
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className="reader-edit-trigger"
-                        aria-label="进入编辑模式"
-                        title="编辑笔记（点击任意段落修改）"
-                        onClick={() => setNoteEditMode(true)}
-                      >
-                        <Pencil size={13.5} strokeWidth={1.8} aria-hidden="true" />
-                      </button>
-                    )
-                  )}
-                  <button type="button" className="reader-study-chip" aria-expanded={studyTask === currentTaskId}
-                    onClick={() => setStudyTask(old => old === currentTaskId ? '' : currentTaskId)}>
-                    <Headphones size={14} aria-hidden="true" />听要点
-                  </button>
-                </div>
+              <ReaderPane key={readerIdentity} taskId={currentTask.id} versionId={activeVersionId} content={selectedContent || structuredNote?.title || ''} title={noteTitle(currentTask, '笔记')} actions={<>{editControls}{readerActions}</>}>
                 {studyTask === currentTaskId && (
                   <Suspense fallback={null}>
                     <AudioStudyBar open scope="note" taskId={currentTaskId} title={currentTaskTitle}

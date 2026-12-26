@@ -54,17 +54,17 @@ export const cases = [
   },
   {
     id: 'review-badge',
-    title: '切换笔记时复习数和工具栏不闪动',
+    title: '切换笔记时复习数不消失、工具栏不移动',
     async run(page, assert) {
-      await page.waitFor('.topbar-review-count')
+      await page.waitFor('.workspace-rail-badge[data-visible=true]')
       // 逐次提交检查，一帧以内的消失也能发现
       await page.evaluate(() => {
         window.__missing = 0
-        new MutationObserver(() => { if (document.querySelector('.workspace-topbar-btn') && !document.querySelector('.topbar-review-count')) window.__missing += 1 })
+        new MutationObserver(() => { if (!document.querySelector('.workspace-rail-badge[data-visible=true]')) window.__missing += 1 })
           .observe(document.body, { childList: true, subtree: true })
       })
       const lefts = await page.record(
-        () => [...document.querySelectorAll('.workspace-topbar-btn')].find(item => item.textContent.includes('原文参照'))?.getBoundingClientRect().left ?? null,
+        () => document.querySelector('.workspace-topbar-btn[aria-label="原文参照"]')?.getBoundingClientRect().left ?? null,
         () => page.click('[data-note-select][aria-current]:not([aria-current=true]), [data-note-select]:not([aria-current])'))
       assert.equal(await page.evaluate(() => window.__missing), 0, '复习数曾经消失')
       assert.ok(!lefts.includes(null) && spread(lefts) <= 1, `工具栏按钮位置 ${lefts}`)
@@ -74,7 +74,7 @@ export const cases = [
     id: 'review-dialog',
     title: '复习窗口切换标签时高度不变',
     async run(page, assert) {
-      await page.click('.workspace-topbar-btn[aria-label^="复习库"]')
+      await page.click('.workspace-rail [aria-label^="今日复习"]')
       await page.waitFor('.review-bank-dialog')
       await page.sleep(700)
       const count = await page.evaluate(() => document.querySelectorAll('.review-bank-dialog [role=tab]').length)
@@ -402,4 +402,87 @@ export const cases = [
       assert.equal(await page.evaluate(() => Boolean(document.querySelector('.settings-shell')?.getClientRects().length)), false)
     },
   })),
+  {
+    id: 'reader-toolbar',
+    title: '切换正文、思维导图和编辑状态时工具栏按钮不移动',
+    async run(page, assert) {
+      const lefts = () => {
+        const names = ['听要点', '阅读显示设置', '原文参照', 'AI 问答']
+        const all = [...document.querySelectorAll('.workspace-topbar .workspace-topbar-btn')]
+        const box = [document.querySelector('.workspace-topbar .topbar-mode'), ...names.map(name => all.find(item => item.getAttribute('aria-label') === name && item.getClientRects().length))]
+        return JSON.stringify(box.map(item => item ? Math.round(item.getBoundingClientRect().left) : null))
+      }
+      await page.waitFor('.topbar-mode')
+      assert.equal(await page.evaluate(() => document.querySelector('.workspace-topbar')?.textContent.includes('复习库')), false, '工具栏仍有复习库')
+      for (const [name, target] of [['打开思维导图', '.topbar-mode [aria-label="思维导图"]'], ['返回正文', '.topbar-mode button:first-of-type'], ['进入编辑', '[aria-label="进入编辑模式"]'], ['完成编辑', '[aria-label="退出编辑模式"]']]) {
+        const seen = await page.record(lefts, () => page.click(target), 700)
+        assert.equal(seen.length, 1, `${name}：${seen.join(' → ')}`)
+        assert.ok(!seen[0].includes('null'), `${name}后缺少按钮：${seen[0]}`)
+      }
+    },
+  },
+  {
+    id: 'reader-menu',
+    title: '工具栏“…”菜单包含生成设置、生成详情、导出和重命名',
+    async run(page, assert) {
+      const trigger = '.workspace-topbar [aria-label^="笔记操作"]'
+      const labels = () => page.evaluate(() => [...document.querySelectorAll('[role=menu] [role=menuitem]')].map(item => item.textContent.trim()))
+      await page.click(trigger)
+      assert.deepEqual(await labels(), ['生成设置', '生成详情', '导出', '重命名'])
+      for (const [index, title] of [[2, '导出'], [3, '重命名']]) {
+        if (!(await labels()).length) await page.click(trigger)
+        await page.evaluate(i => document.querySelectorAll('[role=menu] [role=menuitem]')[i].click(), index)
+        await page.waitFor('[role=dialog]')
+        assert.ok(await page.evaluate(text => document.querySelector('[role=dialog]').textContent.includes(text), title), `没有打开${title}窗口`)
+        await page.evaluate(() => [...document.querySelectorAll('[role=dialog] button')].find(item => ['取消', '关闭', 'Close'].includes(item.textContent.trim())).click())
+        await page.sleep(400)
+      }
+    },
+  },
+  {
+    id: 'outline-entry',
+    title: '目录按钮在正文左上角，面板在原处打开，关闭后焦点回到按钮',
+    async run(page, assert) {
+      const box = selector => page.evaluate(s => { const r = document.querySelector(s).getBoundingClientRect(); return { left: r.left, top: r.top } }, selector)
+      await page.waitFor('.reader-outline-button')
+      assert.equal(await page.evaluate(() => Boolean(document.querySelector('.workspace-topbar [aria-label="目录"]'))), false, '工具栏仍有目录按钮')
+      const layout = await box('.reader-content-layout')
+      const button = await box('.reader-outline-button')
+      assert.ok(button.left - layout.left < 20 && button.top - layout.top < 20, `按钮位置 ${JSON.stringify({ layout, button })}`)
+      await page.click('.reader-outline-button')
+      await page.sleep(600)
+      const panel = await box('.reading-outline-shell')
+      const moved = await box('.reader-content-layout')
+      assert.ok(Math.abs((panel.left - moved.left) - (button.left - layout.left)) < 12 && Math.abs((panel.top - moved.top) - (button.top - layout.top)) < 12, `面板位置 ${JSON.stringify({ panel, moved })}`)
+      assert.match(await page.evaluate(() => document.querySelector('.reading-outline-header').textContent), /已读 \d+%/)
+      await page.click('[aria-label="收起目录"]')
+      await page.sleep(400)
+      assert.equal(await page.evaluate(() => document.activeElement?.className), 'reader-outline-button', '焦点没有回到目录按钮')
+    },
+  },
+  {
+    id: 'edit-finish',
+    title: '点“完成”会保存正在编辑的一段，目录标重仍在',
+    async run(page, assert) {
+      await page.waitFor('.reading-outline-rail-marker')
+      await page.evaluate(() => document.querySelector('.reading-outline-rail-marker').focus())
+      await page.waitFor('.reading-outline-bookmark')
+      await page.evaluate(() => document.querySelector('.reading-outline-bookmark').click())
+      await page.waitFor('.reading-outline-bookmark-dot')
+      await page.click('[aria-label="进入编辑模式"]')
+      await page.sleep(300)
+      await page.evaluate(() => [...document.querySelectorAll('.note-p')].find(item => item.getClientRects().length).click())
+      await page.waitFor('.note-section textarea')
+      await page.evaluate(() => {
+        const input = document.querySelector('.note-section textarea')
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, input.value + '补充一句。')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await page.click('[aria-label="退出编辑模式"]')
+      await page.waitFor('[aria-label="进入编辑模式"]')
+      await page.sleep(500)
+      assert.equal(await page.evaluate(() => [...document.querySelectorAll('.note-p')].some(item => item.textContent.includes('补充一句。'))), true, '修改没有保存')
+      assert.equal(await page.evaluate(() => document.querySelectorAll('.reading-outline-bookmark-dot').length), 1, '目录标重消失')
+    },
+  },
 ]

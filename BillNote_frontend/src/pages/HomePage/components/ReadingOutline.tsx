@@ -3,8 +3,8 @@ import { ChevronRight, List, ListTree, X } from 'lucide-react'
 import { buildReadingOutline, type ReadingOutlineHeading } from '@/utils/readingOutline'
 import { formatSeconds, parseTimeSearchQuery } from '@/types/structuredNote'
 
-export default function ReadingOutline({ headings, activeId, onJump, onClose }: {
-  headings: ReadingOutlineHeading[]; activeId: string; onJump: (id: string) => void; onClose: () => void
+export default function ReadingOutline({ headings, activeId, progress, minutes, onJump, onClose }: {
+  headings: ReadingOutlineHeading[]; activeId: string; progress: number; minutes: number; onJump: (id: string) => void; onClose: () => void
 }) {
   const model = useMemo(() => buildReadingOutline(headings), [headings])
   const hasGroups = model.groups.some(group => group.items.length > 1)
@@ -40,7 +40,7 @@ export default function ReadingOutline({ headings, activeId, onJump, onClose }: 
     </button>
   }
   return <aside className="reading-outline-panel" aria-label="阅读目录">
-    <div className="reading-outline-header"><strong>目录</strong><span>{full || query || !hasGroups ? `${results.length} 项` : `${model.groups.length} 组`}</span><button type="button" onClick={onClose} aria-label="收起目录"><X size={15} /></button></div>
+    <div className="reading-outline-header"><strong>目录</strong><span>{full || query || !hasGroups ? `${results.length} 项` : `${model.groups.length} 组`} · <span className="reader-progress" title={`约 ${minutes} 分钟读完`}>已读 {progress}%</span></span><button type="button" onClick={onClose} aria-label="收起目录"><X size={15} /></button></div>
     <div className="reading-outline-modes" data-mode={full ? 'all' : 'grouped'} role="group" aria-label="目录显示方式">
       <span className="reading-outline-mode-indicator" aria-hidden="true" />
       <button type="button" aria-pressed={!full} title="按分类分组，展开查看章节" onClick={() => setFull(false)}><ListTree size={14} aria-hidden="true" />分组</button>

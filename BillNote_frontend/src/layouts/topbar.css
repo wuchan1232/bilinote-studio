@@ -64,9 +64,39 @@
   min-width: clamp(62px, 9cqi, 74px);
   height: 28px;
 }
-.workspace-topbar-group[data-expect-reader="true"]:empty {
-  min-width: 96px;
+/* 编辑时撤销、重做占用同一位置，宽度须一致 */
+.topbar-mode {
+  flex-shrink: 0;
+  width: 172px;
+  height: 30px;
+}
+.topbar-mode .codex-segmented-tab {
+  padding: 0 4px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.topbar-mode .codex-segmented-tab:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.topbar-edit-history {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  gap: 2px;
+}
+.topbar-display-slot {
+  min-width: 28px;
   height: 28px;
+}
+.topbar-display-slot[hidden] {
+  display: none;
+}
+.topbar-sep {
+  flex-shrink: 0;
+  width: 1px;
+  height: 16px;
+  background: var(--surface-border);
 }
 .workspace-topbar-status {
   display: flex;
@@ -176,9 +206,6 @@
   .workspace-topbar-btn .topbar-btn-label {
     transition: max-width 260ms var(--ease-spring), margin-left 260ms var(--ease-spring), opacity 180ms var(--ease-apple);
   }
-  .workspace-topbar .reader-progress {
-    transition: max-width 240ms var(--ease-spring), padding 240ms var(--ease-spring), opacity 180ms var(--ease-apple);
-  }
   .workspace-topbar-btn:active:not(:disabled) {
     transform: scale(0.96);
   }
@@ -227,22 +254,6 @@
 .workspace-topbar .reader-status-choice[data-slot="select-trigger"].choice-trigger:hover {
   background: var(--surface-hover);
 }
-.workspace-topbar .reader-progress {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-  max-width: 44px;
-  padding: 0 4px;
-  flex-shrink: 0;
-  overflow: hidden;
-  text-align: center;
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  color: var(--muted-foreground);
-  opacity: 0.72;
-}
 
 /* Container queries must only target descendants of .workspace-topbar. */
 @container workspace-topbar (max-width: 1160px) {
@@ -281,6 +292,12 @@
   .workspace-topbar .note-version-trigger {
     max-width: 108px;
   }
+  .topbar-mode {
+    width: 104px;
+  }
+  .topbar-mode-extra {
+    display: none;
+  }
 }
 @container workspace-topbar (max-width: 780px) {
   .workspace-topbar-status-pill {
@@ -306,13 +323,7 @@
     min-width: 58px;
     padding: 2px 6px;
   }
-  .workspace-topbar .reader-progress {
-    max-width: 0;
-    padding-inline: 0;
-    opacity: 0;
-    pointer-events: none;
-  }
 }
-html[data-reduced-motion=true] :is(.workspace-topbar-btn, .workspace-topbar-btn .topbar-btn-label, .workspace-topbar .reader-progress) {
+html[data-reduced-motion=true] :is(.workspace-topbar-btn, .workspace-topbar-btn .topbar-btn-label) {
   transition: none !important;
 }

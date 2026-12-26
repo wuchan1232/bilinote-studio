@@ -1,20 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
+import toast from 'react-hot-toast'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import type { Task } from '@/store/taskStore'
+import { useTaskStore, type Task } from '@/store/taskStore'
 import { noteTitle } from '@/utils/noteTitle'
 
 const MAX_CHARS = 80
 
 interface Props {
   task: Task
-  busy?: boolean
   onClose: () => void
-  onRename: (name: string) => void
-  onReset: () => void
 }
 
-const RenameNoteDialog = ({ task, busy, onClose, onRename, onReset }: Props) => {
+const RenameNoteDialog = ({ task, onClose }: Props) => {
+  const [busy, setBusy] = useState(false)
   const [name, setName] = useState(noteTitle(task, ''))
   const [error, setError] = useState<string | null>(null)
   const dirtyRef = useRef(false)
@@ -38,12 +37,19 @@ const RenameNoteDialog = ({ task, busy, onClose, onRename, onReset }: Props) => 
   const source = task.audioMeta?.title?.trim()
   const manual = task.note_title?.source === 'manual'
 
+  const submit = (request: Promise<unknown>, done: string) => {
+    setBusy(true)
+    void request
+      .then(() => { toast.success(done); onClose() })
+      .catch(error => { console.error('保存笔记名称失败', error); setBusy(false) })
+  }
+
   const save = () => {
     const value = name.replace(/\s+/g, ' ').trim()
     if (!value) return setError('名称不能为空')
     if (Array.from(value).length > MAX_CHARS) return setError(`名称最多 ${MAX_CHARS} 字`)
     setError(null)
-    onRename(value)
+    submit(useTaskStore.getState().renameTask(task.id, value), '已重命名')
   }
 
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose() }}>
@@ -64,7 +70,7 @@ const RenameNoteDialog = ({ task, busy, onClose, onRename, onReset }: Props) => 
         {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
       </form>
       <DialogFooter className="gap-2 sm:justify-between">
-        <Button variant="ghost" disabled={busy} onClick={onReset}>{manual ? '恢复自动命名' : '重新自动命名'}</Button>
+        <Button variant="ghost" disabled={busy} onClick={() => submit(useTaskStore.getState().resetTaskName(task.id), '已恢复自动命名')}>{manual ? '恢复自动命名' : '重新自动命名'}</Button>
         <div className="flex gap-2">
           <Button variant="outline" disabled={busy} onClick={onClose}>取消</Button>
           <Button disabled={busy} onClick={save}>{busy ? '保存中…' : '保存'}</Button>
