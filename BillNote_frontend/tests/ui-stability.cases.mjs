@@ -70,4 +70,59 @@ export const cases = [
       assert.ok(!lefts.includes(null) && spread(lefts) <= 1, `工具栏按钮位置 ${lefts}`)
     },
   },
+  {
+    id: 'review-dialog',
+    title: '复习窗口切换标签时高度不变',
+    async run(page, assert) {
+      await page.click('.workspace-topbar-btn[aria-label^="复习库"]')
+      await page.waitFor('.review-bank-dialog')
+      await page.sleep(700)
+      const count = await page.evaluate(() => document.querySelectorAll('.review-bank-dialog [role=tab]').length)
+      assert.ok(count >= 3, '复习窗口应有多个标签')
+      for (let index = count - 1; index >= 0; index -= 1) {
+        const boxes = await page.record(
+          () => { const r = document.querySelector('.review-bank-dialog').getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)] },
+          () => page.evaluate(i => {
+            const tab = document.querySelectorAll('.review-bank-dialog [role=tab]')[i]
+            tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+            tab.click()
+          }, index), 500)
+        assert.equal(boxes.length, 1, `第 ${index + 1} 个标签：[top, height] ${JSON.stringify(boxes)}`)
+      }
+    },
+  },
+  {
+    id: 'quiz-width',
+    title: '题目胶囊在切换界面、切换笔记时宽度不变',
+    async run(page, assert) {
+      const width = () => { const e = document.querySelector('.morph-quiz'); return e?.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' ? Math.round(e.getBoundingClientRect().width) : null }
+      await page.waitFor('.morph-quiz')
+      await page.sleep(500)
+      const base = await page.evaluate(width)
+      await page.click('[aria-label="知识助手"]')
+      await page.sleep(700)
+      const back = (await page.record(width, () => page.click('[aria-label*="笔记库"]'))).filter(value => value !== null)
+      assert.ok(back.every(value => Math.abs(value - base) <= 1), `从知识助手返回：${back}，应为 ${base}`)
+      await page.click('[data-note-select]:not([aria-current])')
+      await page.sleep(700)
+      const next = (await page.record(width, () => page.click('[data-note-select]:not([aria-current])'))).filter(value => value !== null)
+      assert.ok(next.every(value => value >= 60), `切换笔记：${next}`)
+    },
+  },
+  {
+    id: 'quiz-narrow',
+    title: '窄窗口开关问答时题目胶囊不收缩再展开',
+    width: 900,
+    height: 850,
+    async run(page, assert) {
+      const width = () => { const e = document.querySelector('.morph-quiz'); return e?.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' ? Math.round(e.getBoundingClientRect().width) : null }
+      await page.waitFor('.morph-quiz')
+      await page.sleep(500)
+      const base = await page.evaluate(width)
+      for (const step of ['打开', '关闭']) {
+        const widths = (await page.record(width, () => page.click(chatButton))).filter(value => value !== null)
+        assert.ok(widths.every(value => value >= base * 0.6), `${step}问答：${widths}，原宽 ${base}`)
+      }
+    },
+  },
 ]

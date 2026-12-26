@@ -80,8 +80,9 @@ function MorphingQuizCapsule({
 
   const syncDimensions = useCallback(() => {
     const slot = slotRef.current
-    if (!slot) return
-    const availW = slot.clientWidth || 440
+    // 切到其他界面时阅读区不渲染，此时量到的宽度是 0，保留上次结果
+    if (!slot?.clientWidth) return
+    const availW = slot.clientWidth
     const fontPx = parseFloat(getComputedStyle(slot).fontSize) || 15
     const targetFullW = Math.min(Math.round(fontPx * 30), availW)
     if (fullRef.current) {
@@ -191,6 +192,8 @@ function MorphingQuizCapsule({
         style={{
           width: boxStyle.width ? `${boxStyle.width}px` : undefined,
           height: boxStyle.height ? `${boxStyle.height}px` : '2.05em',
+          // 量出宽度前只有边框宽，先不显示
+          visibility: boxStyle.width ? undefined : 'hidden',
         }}
         onClick={event => {
           event.stopPropagation()

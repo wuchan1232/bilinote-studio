@@ -26,7 +26,8 @@ body { font-family:var(--ui-font); color:var(--foreground); background:var(--bac
 }
 html[data-reduced-motion=true] :is([data-slot=dialog-overlay], [data-slot=dialog-content]) { animation: none !important; }
 [data-slot=dialog-content] { background:var(--dialog-surface,var(--glass-bg-strong)) !important; color:var(--foreground) !important; backdrop-filter:var(--glass-blur); -webkit-backdrop-filter:var(--glass-blur); border:var(--glass-border) !important; box-shadow:var(--glass-shadow), var(--glass-highlight) !important; border-radius:22px !important; }
-.review-bank-dialog[data-slot=dialog-content] { min-height: min(380px, 72dvh); max-height: 84dvh; display: flex; flex-direction: column; gap: 12px; }
+/* 高度固定：各标签内容多少不一，随内容伸缩会让窗口上下跳 */
+.review-bank-dialog[data-slot=dialog-content] { height: min(680px, 84dvh); display: flex; flex-direction: column; gap: 12px; }
 .review-bank-panel { flex: 1 1 0%; min-height: 200px; display: flex; flex-direction: column; overflow-y: auto; }
 [data-slot=tooltip-content] { background:var(--glass-bg-strong) !important; color:var(--foreground) !important; backdrop-filter:var(--glass-blur); -webkit-backdrop-filter:var(--glass-blur); border:var(--glass-border) !important; box-shadow:var(--glass-shadow), var(--glass-highlight) !important; border-radius:10px !important; }
 .dark [data-slot=select-item][data-state=checked] { color:var(--text-emphasis) !important; }
