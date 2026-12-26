@@ -33,6 +33,8 @@ def report_stage_progress(fraction, message=None, *, force=False):
 
 
 class UniversalGPT(GPT):
+    max_request_bytes = 45 * 1024 * 1024  # Also available to lightweight __new__ fixtures.
+
     def __init__(self, client, model: str, temperature: float = 0.7, backend_identity: str = ""):
         self.client = client
         self.model = model
@@ -40,7 +42,7 @@ class UniversalGPT(GPT):
         self.backend_identity = backend_identity
         self.screenshot = False
         self.link = False
-        self.max_request_bytes = int(os.getenv("OPENAI_MAX_REQUEST_BYTES", str(45 * 1024 * 1024)))
+        self.max_request_bytes = int(os.getenv("OPENAI_MAX_REQUEST_BYTES", str(type(self).max_request_bytes)))
         # Local workload policies, not claims about any supplier's hard limits.
         self.max_chunk_seconds = max(1, int(os.getenv("OPENAI_NOTE_CHUNK_SECONDS", "1800")))
         self.max_chunk_text_chars = max(1, int(os.getenv("OPENAI_NOTE_CHUNK_TEXT_CHARS", "30000")))
@@ -742,18 +744,70 @@ class UniversalGPT(GPT):
         from app.models import structured_note
         return structured_note
 
+    @staticmethod
+    def _repair_item_floor(text: str, keys: tuple[str, ...]) -> int:
+        """Lower bound: direct object items of a named root array, even before EOF."""
+        # Read quoted strings as single tokens: JSON inside a claim, a title or a
+        # nested example is not evidence of another section/card. Stop at ambiguous
+        # string or container damage rather than guessing the remainder.
+        token_re = re.compile(r'[\[\]{},:"]|[^\s\[\]{},:"]+')
+        root = re.search(r'[\[{"\]]', text)
+        if root is None or root.group() != "{":
+            return 0
+        stack = []
+        p = root.start()
+        previous = before = None
+        count = floor = 0
+        while match := token_re.search(text, p):
+            token = match.group()
+            p = match.end()
+            if token == '"':
+                try:
+                    value, p = json.decoder.scanstring(text, p, False)
+                except ValueError:
+                    break
+                token = ("target" if stack == ["{"] and previous in ("{", ",")
+                         and value in keys else "value")
+            elif token == "[":
+                if stack == ["{"] and before == "target" and previous == ":":
+                    stack.append("items")
+                    count = 0
+                else:
+                    stack.append("[")
+            elif token == "{":
+                stack.append("{")
+            elif token in ("]", "}"):
+                if token == "}" and stack == ["{", "items", "{"] and previous == "{":
+                    count += 1  # A complete empty object is still an item.
+                    floor = max(floor, count)
+                if not stack or (token == "}") != (stack.pop() == "{"):
+                    break
+                if not stack:
+                    break
+            else:
+                # Keep punctuation separate from unquoted/invalid input tokens.
+                if token == ":" and stack == ["{", "items", "{"] and before == "{" and previous == "value":
+                    count += 1  # Only after a first field is identifiable; not a dangling '{'.
+                    floor = max(floor, count)
+                token = token if token in (":", ",") else "atom"
+            before, previous = previous, token
+        return floor
+
     def _repair_json_once(self, raw_text: str, schema_hint: str) -> str:
-        if getattr(self, '_http_attempt_count', 0) >= getattr(self, '_max_http_attempts', 64):
-            return raw_text
         prompt = (
             f"将下面内容无损整理为单个合法 JSON 对象（{schema_hint}），不要增删事实，不要输出任何额外说明或代码块围栏：\n\n"
-            + raw_text[:18000]
+            + raw_text
         )
+        messages = [{"role": "user", "content": prompt}]
+        if self._request_size(messages) > self.max_request_bytes:
+            raise ValueError("完整 JSON 修复请求超过本地请求预算，未截断或发送，请缩小来源范围后重试")
+        if getattr(self, '_http_attempt_count', 0) >= getattr(self, '_max_http_attempts', 64):
+            return raw_text
         prev_intermediate = getattr(self, '_intermediate_step', False)
         self._intermediate_step = True
         try:
             self._generation_context = dict(phase='summarize', node='json_repair', depth=0)
-            resp = self._chat_completion_create([{"role": "user", "content": prompt}])
+            resp = self._chat_completion_create(messages)
             return self._validated_response(resp, '格式整理')
         except Exception:
             return raw_text
@@ -778,6 +832,11 @@ class UniversalGPT(GPT):
             doc = sn.extract_structured_note_json(
                 repaired, fallback_title=source.title or "视频笔记", default_style=note_style
             )
+            if doc is not None:
+                expected = self._repair_item_floor(cleaned, ("sections", "chapters"))
+                actual = len(doc.get("sections") or [])
+                if actual < expected:
+                    raise ValueError(f"JSON 修复后章节减少（至少 {expected} 节，仅返回 {actual} 节），未采用")
         if doc is not None:
             return doc
         # Deterministic structured fallback so valid prose is never discarded,
@@ -830,6 +889,11 @@ class UniversalGPT(GPT):
         if not (isinstance(obj, dict) and isinstance(obj.get("cards"), list)):
             repaired = self._repair_json_once(cleaned, '格式为 {"cards": [...]}')
             obj = sn.extract_json_object(repaired)
+            expected = self._repair_item_floor(cleaned, ("cards",))
+            items = obj.get("cards") if isinstance(obj, dict) else None
+            actual = sum(isinstance(item, dict) for item in items) if isinstance(items, list) else 0
+            if actual < expected:
+                raise ValueError(f"JSON 修复后知识卡片减少（至少 {expected} 张，仅返回 {actual} 张），未采用")
         if isinstance(obj, dict) and isinstance(obj.get("cards"), list) and obj["cards"]:
             return [c for c in obj["cards"] if isinstance(c, dict)]
         start_s = self._format_time(segments[0].start) if segments else "00:00"
