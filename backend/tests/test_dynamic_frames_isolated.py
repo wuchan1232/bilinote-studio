@@ -310,16 +310,18 @@ class DynamicFrameTests(unittest.TestCase):
 
     def screenshot_generator(self, screenshot):
         tree = ast.parse((ROOT / 'app/services/note.py').read_text(encoding='utf-8-sig'))
-        method = next(method for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'NoteGenerator'
-                      for method in node.body if isinstance(method, ast.FunctionDef) and method.name == '_insert_screenshots')
-        module = ast.Module(body=[ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0), method], type_ignores=[])
-        namespace = dict(Path=Path, json=json, nearest_candidate=dynamic.nearest_candidate,
+        methods = [method for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'NoteGenerator'
+                   for method in node.body if isinstance(method, ast.FunctionDef)
+                   and method.name in ('_insert_screenshots', '_take_screenshot')]
+        module = ast.Module(body=[ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0), *methods], type_ignores=[])
+        namespace = dict(Path=Path, json=json, shutil=shutil, uuid=uuid, nearest_candidate=dynamic.nearest_candidate,
                          generate_screenshot=screenshot, logger=logging.getLogger('test'),
                          extract_screenshot_timestamps=lambda _: [('Screenshot-999:00', 59940)])
         exec(compile(ast.fix_missing_locations(module), 'screenshot_method', 'exec'), namespace)
         generator = types.SimpleNamespace(run_dir=self.root / 'run', video_duration=12,
                                          frame_evidence=[{'time': 9, 'score': 5}])
         generator.run_dir.mkdir()
+        generator._take_screenshot = types.MethodType(namespace['_take_screenshot'], generator)
         return generator, namespace['_insert_screenshots']
 
     def test_screenshot_snaps_in_bounds_and_records_actual_time(self):
@@ -345,6 +347,21 @@ class DynamicFrameTests(unittest.TestCase):
             insert(generator, 'Screenshot-999:00', self.root / 'video.mp4')
         manifest = json.loads((generator.run_dir / 'screenshot_evidence.json').read_text(encoding='utf-8'))
         self.assertFalse(manifest[0]['success'])
+
+
+    def test_a_frame_already_extracted_for_evidence_is_not_extracted_again(self):
+        def capture(*_args):
+            raise AssertionError('ffmpeg must not run again')
+        generator, insert = self.screenshot_generator(capture)
+        frame = generator.run_dir / 'frames' / 'frame_00_09_000.jpg'
+        frame.parent.mkdir()
+        frame.write_bytes(b'full size frame')
+        generator.frame_evidence[0]['path'] = str(frame)
+        markdown = insert(generator, 'Screenshot-999:00', self.root / 'video.mp4')
+        shot = json.loads((generator.run_dir / 'screenshot_evidence.json').read_text(encoding='utf-8'))[0]
+        self.assertIn(f"![视频截图 00:09.000]({shot['path']})", markdown)
+        self.assertEqual((generator.run_dir / shot['path']).read_bytes(), b'full size frame')
+        self.assertTrue(frame.is_file())
 
 
 class TailScreenshotTests(unittest.TestCase):
