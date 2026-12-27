@@ -10,7 +10,7 @@ import { createPortal } from 'react-dom'
 import { useTaskStore } from '@/store/taskStore'
 import { hasReadableContent } from '@/utils/readingStatus'
 import { ReaderToolbarContext, useToolbarFocusGroup, useWorkspaceTopbar } from '@/layouts/WorkspaceTopbarContext'
-import NoteActionsPopover from './NoteActionsPopover'
+import NoteActionsPopover, { type NoteAction } from './NoteActionsPopover'
 import '@/layouts/topbar.css'
 
 const GenerationDetailsDialog = lazy(() => import('./GenerationDetailsDialog'))
@@ -51,6 +51,8 @@ interface NoteHeaderProps {
   /** 编辑时替换“正文 / 思维导图” */
   editControls?: ReactNode
   readerActions?: ReactNode
+  /** 只在当前笔记适用时才出现的菜单项 */
+  extraActions?: NoteAction[]
   children?: ReactNode
 }
 
@@ -74,6 +76,7 @@ export function MarkdownHeader({
   setViewMode,
   editControls,
   readerActions,
+  extraActions = [],
   children,
 }: NoteHeaderProps) {
   const workspaceTopbar = useWorkspaceTopbar()
@@ -259,6 +262,7 @@ export function MarkdownHeader({
           { label: needsRecovery ? '诊断与恢复' : '生成详情', icon: <Info />, disabled: !task, onSelect: () => setDiagnosticsId(task?.id ?? null) },
           { label: '导出', icon: <Download />, disabled: !effectiveHasAnyReadable, onSelect: () => setMenuDialog('export') },
           { label: '重命名', icon: <Type />, disabled: task?.status !== 'SUCCESS', onSelect: () => setMenuDialog('rename') },
+          ...extraActions,
         ]}
       />
     </div>

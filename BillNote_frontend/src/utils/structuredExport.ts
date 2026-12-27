@@ -2,9 +2,13 @@ import {
   buildOriginTimeUrl,
   formatSeconds,
   spansPlainText,
+  STEP_FIELDS,
+  stepNumbers,
   type AnnotationKind,
   type InlineSpan,
   type StructuredNoteDocument,
+  type StructuredShot,
+  type StructuredStepsBlock,
 } from '../types/structuredNote.ts'
 
 import { encodeRelativeMediaPath, inlineImage, isWindowsReservedName, prepareExportMedia, type AssetInventory, type ExportMedia } from './exportMedia.ts'
@@ -16,13 +20,11 @@ export interface ExportRenderOptions {
   meta?: ExportNoteMetadata
 }
 
-type Shot = { timestamp: number; label?: string; caption?: string; image_url: string }
-
-function shotTitle(block: Shot): string {
+function shotTitle(block: StructuredShot): string {
   return [block.label || formatSeconds(block.timestamp), block.caption].filter(Boolean).join(' · ').replace(/\s+/g, ' ').trim()
 }
 
-function markdownShot(block: Shot, options: ExportRenderOptions, sync = false): string {
+function markdownShot(block: StructuredShot, options: ExportRenderOptions, sync = false): string {
   const rawTitle = shotTitle(block)
   const alt = rawTitle.replace(/[[\]\r\n]/g, ' ').trim()
   const asset = options.media?.assets.get(block.image_url)
@@ -112,6 +114,50 @@ function renderSpansHtml(spans: readonly InlineSpan[] | undefined): string {
     .join('')
 }
 
+interface StepMarkdown {
+  time: (seconds: number) => string
+  shot: (shot: StructuredShot) => string
+}
+
+function taskMarkdown({ task }: StructuredNoteDocument, render: StepMarkdown): string[] {
+  const lines: string[] = []
+  if (task?.goal) lines.push(`**做出来**：${task.goal}`, '')
+  if (task?.needs?.length) lines.push('**要准备**：', '', ...task.needs.map(item => `- ${item}`), '')
+  if (task?.image?.image_url) lines.push(render.shot(task.image), '')
+  return lines
+}
+
+function stepsMarkdown(block: StructuredStepsBlock, numbers: ReadonlyMap<string, number>, render: StepMarkdown): string[] {
+  const lines: string[] = block.variant ? [`**${block.variant}**`, ''] : []
+  for (const step of block.items) {
+    const marker = `${numbers.get(step.id)}. `
+    const pad = ' '.repeat(marker.length)
+    // 续行缩进到编号之后，代码和截图才留在这一步里
+    const nested = (text: string) => lines.push('', ...text.split('\n').map(line => line && pad + line))
+    lines.push(`${marker}${step.optional ? '（可选）' : ''}${renderSpansMd(step.action).trim()}${step.start == null ? '' : render.time(step.start)}`)
+    const details = STEP_FIELDS.flatMap(([field, label]) => {
+      const text = renderSpansMd(step[field]).trim()
+      return text ? [{ field, text: `${field === 'caution' ? `**${label}**` : label}：${text}` }] : []
+    })
+    const params = (step.params || []).map(({ name, value }) => `${name ? `${name}：` : ''}\`${value}\``)
+    for (const text of [
+      ...details.filter(item => item.field === 'caution').map(item => item.text),
+      ...params,
+      ...details.filter(item => item.field !== 'caution').map(item => item.text),
+      ...(step.check ? [`待核对：${step.check}`] : []),
+    ]) lines.push(`${pad}- ${text}`)
+    if (step.code?.code) nested(`\`\`\`${step.code.language || ''}\n${step.code.code}\n\`\`\``)
+    if (step.screenshot?.image_url) nested(render.shot(step.screenshot))
+    lines.push('')
+  }
+  return lines
+}
+
+function gapsMarkdown({ gaps }: StructuredNoteDocument, render: StepMarkdown): string[] {
+  if (!gaps?.length) return []
+  return ['> **可能漏了这些操作**', ...gaps.map(gap => `> -${render.time(gap.start)} ${gap.text}`.trimEnd()), '']
+}
+
 function sanitizeAnkiField(raw: string): string {
   // 先转义 HTML 特殊字符，再把制表符归一为空格、换行转为 <br>，确保单卡严格 1 行 3 列
   return escapeHtml(raw || '')
@@ -129,11 +175,14 @@ function sanitizeAnkiTag(raw: string): string {
 }
 
 export function renderEnhancedMarkdown(doc: StructuredNoteDocument, titleFallback: string, options: ExportRenderOptions = {}): string {
-  const lines: string[] = [`# ${doc.title || titleFallback}`, '']
+  const steps: StepMarkdown = { time: seconds => `（${formatSeconds(seconds)}）`, shot: shot => markdownShot(shot, options) }
+  const numbers = stepNumbers(doc.sections || [])
+  const lines: string[] = [`# ${doc.title || titleFallback}`, '', ...taskMarkdown(doc, steps)]
   for (const section of doc.sections || []) {
     const heading = section.level === 3 ? '###' : '##'
     const ts = (section.time_ranges || []).map(tr => tr.label || formatSeconds(tr.start)).filter(Boolean).join(' · ')
     lines.push(`${heading} ${section.title}${ts ? `（${ts}）` : ''}`, '')
+    if (section.outcome) lines.push(`做完后：${section.outcome}`, '')
 
     for (const tk of section.core_takeaways || []) {
       const text = renderSpansMd(tk.spans).trim()
@@ -144,6 +193,8 @@ export function renderEnhancedMarkdown(doc: StructuredNoteDocument, titleFallbac
     for (const block of section.blocks || []) {
       if (block.type === 'screenshot') {
         lines.push(markdownShot(block, options), '')
+      } else if (block.type === 'steps') {
+        lines.push(...stepsMarkdown(block, numbers, steps))
       } else if (block.type === 'paragraph') {
         lines.push(renderSpansMd(block.spans), '')
       } else if (block.type === 'table') {
@@ -191,6 +242,7 @@ export function renderEnhancedMarkdown(doc: StructuredNoteDocument, titleFallbac
       lines.push(`> - **答案**：${section.quiz.correct_key} — ${section.quiz.explanation}`, '')
     }
   }
+  lines.push(...gapsMarkdown(doc, steps))
   return lines.join('\n').trim() + '\n'
 }
 
@@ -234,7 +286,15 @@ export function renderObsidianMarkdown(
     return `${frontmatter.join('\n')}\n${(markdownFallback || '').trim()}\n`
   }
 
-  const lines: string[] = [...frontmatter, `# ${title}`, '']
+  const steps: StepMarkdown = {
+    time: seconds => {
+      const jumpUrl = buildOriginTimeUrl(platform, videoId, sourceUrl, seconds)
+      return jumpUrl ? ` [${formatSeconds(seconds)}](${jumpUrl})` : ` \`${formatSeconds(seconds)}\``
+    },
+    shot: shot => markdownShot(shot, options, true),
+  }
+  const numbers = stepNumbers(doc.sections || [])
+  const lines: string[] = [...frontmatter, `# ${title}`, '', ...taskMarkdown(doc, steps)]
 
   for (const section of doc.sections || []) {
     const heading = section.level === 3 ? '###' : '##'
@@ -246,6 +306,7 @@ export function renderObsidianMarkdown(
       })
       .filter(Boolean)
     lines.push(`${heading} ${section.title}${tsLinks.length ? ` · ${tsLinks.join(' / ')}` : ''}`, '')
+    if (section.outcome) lines.push(`做完后：${section.outcome}`, '')
 
     for (const tk of section.core_takeaways || []) {
       const text = renderSpansMd(tk.spans).trim()
@@ -256,6 +317,8 @@ export function renderObsidianMarkdown(
     for (const block of section.blocks || []) {
       if (block.type === 'screenshot') {
         lines.push(markdownShot(block, options, true), '')
+      } else if (block.type === 'steps') {
+        lines.push(...stepsMarkdown(block, numbers, steps))
       } else if (block.type === 'paragraph') {
         lines.push(renderSpansMd(block.spans), '')
       } else if (block.type === 'flow_chain') {
@@ -319,6 +382,7 @@ export function renderObsidianMarkdown(
       lines.push('')
     }
   }
+  lines.push(...gapsMarkdown(doc, steps))
 
   return lines.join('\n').trim() + '\n'
 }
@@ -430,17 +494,46 @@ export function renderInteractiveHtml(
   const sourceUrl = (doc?.source_url || options.meta?.sourceUrl || '').trim()
   const platform = doc?.platform || options.meta?.platform
   const videoId = doc?.video_id || options.meta?.videoId
+  const numbers = stepNumbers(doc?.sections || [])
+  const timeHtml = (seconds: number, text = formatSeconds(seconds)) => {
+    const label = escapeHtml(text)
+    const jumpUrl = buildOriginTimeUrl(platform, videoId, sourceUrl, seconds)
+    return jumpUrl
+      ? `<a class="ts-pill" href="${escapeHtml(jumpUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+      : `<span class="ts-pill">${label}</span>`
+  }
+  const shotHtml = (shot: StructuredShot) => {
+    const title = escapeHtml(shotTitle(shot))
+    const capText = shot.caption ? escapeHtml(shot.caption.replace(/\s+/g, ' ').trim()) : title
+    const asset = options.media?.assets.get(shot.image_url)
+    if (!asset) return '<p class="missing-shot">【截图缺失】' + title + '</p>'
+    return '<figure><img loading="eager" src="' + escapeHtml(inlineImage(asset)) +
+      '" alt="' + title + '"><figcaption>' + capText + '</figcaption></figure>'
+  }
+  const stepsHtml = (block: StructuredStepsBlock) => {
+    const items = block.items.map(step => {
+      const number = numbers.get(step.id)
+      const line = (label: string, body: string, kind = '') => body ? `<div class="step-line ${kind}"><b>${label}</b><span>${body}</span></div>` : ''
+      const params = (step.params || []).map(({ name, value }) => `<span>${escapeHtml(name || '')}<b>${escapeHtml(value)}</b></span>`).join('')
+      return `<li class="step"><button type="button" class="step-num" aria-pressed="false" aria-label="第 ${number} 步">${number}</button><div class="step-body">
+        <div class="step-action">${step.optional ? '<small>可选</small> ' : ''}${renderSpansHtml(step.action)} ${step.start == null ? '' : timeHtml(step.start)}</div>
+        ${line('注意', renderSpansHtml(step.caution), 'is-caution')}${params ? `<div class="step-params">${params}</div>` : ''}
+        ${step.code?.code ? `<pre><code>${escapeHtml(step.code.code)}</code></pre>` : ''}
+        ${line('应看到', renderSpansHtml(step.expect))}${line('没成功', renderSpansHtml(step.fallback))}${line('待核对', escapeHtml(step.check || ''))}
+        ${step.screenshot?.image_url ? shotHtml(step.screenshot) : ''}</div></li>`
+    }).join('')
+    return `${block.variant ? `<h4>${escapeHtml(block.variant)}</h4>` : ''}<ol class="steps">${items}</ol>`
+  }
+  const task = doc?.task
+  const taskHtml = task ? `<div class="task-card">${task.goal ? `<p><b>做出来</b> ${escapeHtml(task.goal)}</p>` : ''}${
+    task.needs?.length ? `<p><b>要准备</b> ${escapeHtml(task.needs.join('；'))}</p>` : ''}${task.image?.image_url ? shotHtml(task.image) : ''}</div>` : ''
+  const gapsHtml = doc?.gaps?.length
+    ? `<div class="gaps"><b>可能漏了这些操作</b>${doc.gaps.map(gap => `<p>${timeHtml(gap.start)} ${escapeHtml(gap.text)}</p>`).join('')}</div>` : ''
   const sectionsHtml = doc
     ? (doc.sections || [])
         .map((section, secIdx) => {
           const tsBadges = (section.time_ranges || [])
-            .map(tr => {
-              const label = escapeHtml(tr.label || formatSeconds(tr.start))
-              const jumpUrl = buildOriginTimeUrl(platform, videoId, sourceUrl, tr.start)
-              return jumpUrl
-                ? `<a class="ts-pill" href="${escapeHtml(jumpUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`
-                : `<span class="ts-pill">${label}</span>`
-            })
+            .map(tr => timeHtml(tr.start, tr.label || undefined))
             .join('')
           const takeaways = (section.core_takeaways || [])
             .map(tk => `<li><div class="takeaway-line">${renderSpansHtml(tk.spans)}</div></li>`)
@@ -448,14 +541,8 @@ export function renderInteractiveHtml(
 
           const blocks = (section.blocks || [])
             .map(block => {
-              if (block.type === 'screenshot') {
-                const title = escapeHtml(shotTitle(block))
-                const capText = block.caption ? escapeHtml(block.caption.replace(/\s+/g, ' ').trim()) : title
-                const asset = options.media?.assets.get(block.image_url)
-                if (!asset) return '<p class="missing-shot">【截图缺失】' + title + '</p>'
-                return '<figure><img loading="eager" src="' + escapeHtml(inlineImage(asset)) +
-                  '" alt="' + title + '"><figcaption>' + capText + '</figcaption></figure>'
-              }
+              if (block.type === 'screenshot') return shotHtml(block)
+              if (block.type === 'steps') return stepsHtml(block)
               if (block.type === 'paragraph') {
                 return `<p>${renderSpansHtml(block.spans)}</p>`
               }
@@ -508,6 +595,7 @@ export function renderInteractiveHtml(
 
           return `<section class="note-sec" id="sec-${secIdx}">
             <div class="sec-head"><h2>${escapeHtml(section.title)}</h2><div class="ts-group">${tsBadges}</div></div>
+            ${section.outcome ? `<p class="outcome">做完后：${escapeHtml(section.outcome)}</p>` : ''}
             ${takeaways ? `<ul class="takeaways">${takeaways}</ul>` : ''}
             ${blocks}
             ${annosHtml}
@@ -558,6 +646,25 @@ th { color: var(--muted); font-weight: 600; }
 .checklist { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; }
 .check-row { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
 .check-row input:checked + span { text-decoration: line-through; opacity: 0.55; }
+.task-card, .gaps { margin: 0 0 24px; padding: 14px 18px; border: 1px solid var(--hairline); border-radius: 14px; }
+.task-card p, .gaps p { margin: 4px 0; }
+.task-card b, .gaps b { font-weight: 600; margin-right: 8px; }
+.gaps { margin: 28px 0 0; border-style: dashed; color: var(--muted); font-size: 13.5px; }
+.outcome { margin: 0 0 8px; color: var(--muted); }
+.steps { list-style: none; margin: 0 0 14px; padding: 0; }
+.step { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 0 14px; padding: 13px 0; border-top: 1px solid var(--hairline); }
+.step-num { width: 28px; height: 28px; padding: 0; border: 1.5px solid color-mix(in srgb, var(--ink) 28%, transparent); border-radius: 50%; background: none; color: inherit; font: 600 13px/1 system-ui, sans-serif; cursor: pointer; }
+.step-num[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.step-num[aria-pressed=true] + .step-body .step-action { color: var(--muted); }
+.step-action { font-weight: 500; }
+.step-action small { padding: 1px 6px; border: 1px solid var(--hairline); border-radius: 6px; color: var(--muted); }
+.step-params { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 6px; font-size: 13.5px; }
+.step-params span { padding: 1px 9px; border: 1px solid var(--hairline); border-radius: 7px; color: var(--muted); }
+.step-params b { margin-left: 6px; color: var(--ink); font-family: ui-monospace, Menlo, Consolas, monospace; }
+.step-line { display: flex; gap: 8px; margin-top: 6px; color: var(--muted); font-size: 14px; }
+.step-line b { flex: none; color: var(--ink); font-weight: 600; }
+.step-line.is-caution { padding: 5px 10px; border-radius: 8px; background: color-mix(in srgb, #ff9f0a 14%, transparent); color: var(--ink); }
+@media print { .step { break-inside: avoid; } }
 .quiz-box { margin-top: 16px; padding: 16px; border-radius: 16px; border: 1px solid var(--hairline); background: color-mix(in srgb, var(--ink) 3%, transparent); }
 .quiz-head { font-size: 12px; color: var(--accent); font-weight: 600; margin-bottom: 6px; }
 .quiz-q { margin: 0 0 10px; font-weight: 500; }
@@ -577,9 +684,14 @@ figcaption, .missing-shot { color: var(--muted); font-size: .9em; }
 <body>
 <main>
 <h1>${title}</h1>
+${taskHtml}
 ${sectionsHtml}
+${gapsHtml}
 </main>
 <script>
+document.querySelectorAll('.step-num').forEach(btn => {
+  btn.addEventListener('click', () => btn.setAttribute('aria-pressed', String(btn.getAttribute('aria-pressed') !== 'true')));
+});
 document.querySelectorAll('.quiz-box').forEach(box => {
   const correct = box.dataset.correct;
   const opts = Array.from(box.querySelectorAll('.quiz-opt'));

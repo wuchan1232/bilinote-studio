@@ -48,6 +48,53 @@ export interface StructuredChecklistItem {
   checked?: boolean
 }
 
+export interface StructuredShot {
+  timestamp: number
+  label?: string
+  caption?: string
+  image_url: string
+}
+
+/** 教程里的一步。除操作外都是选填，原片没有就不出现。 */
+export interface StructuredStep {
+  /** 全篇唯一，编辑和补写后不变；勾选进度按它保存 */
+  id: string
+  action: InlineSpan[]
+  start: number | null
+  end: number | null
+  params?: { name: string; value: string }[]
+  code?: { language?: string; code: string }
+  caution?: InlineSpan[]
+  expect?: InlineSpan[]
+  fallback?: InlineSpan[]
+  screenshot?: StructuredShot
+  optional?: boolean
+  /** 原片没说清，或数值在字幕里对不上 */
+  check?: string
+}
+
+export interface StructuredStepsBlock {
+  type: 'steps'
+  /** 有几种做法时的名称，如“方案 A：…” */
+  variant?: string
+  items: StructuredStep[]
+}
+
+/** 开工卡 */
+export interface StructuredTask {
+  goal?: string
+  needs?: string[]
+  image?: StructuredShot
+}
+
+/** 字幕里有操作、但没有步骤覆盖的时间段 */
+export interface StructuredGap {
+  id: string
+  start: number
+  end: number
+  text: string
+}
+
 export type StructuredBlock =
   | { type: 'paragraph'; spans: InlineSpan[] }
   | {
@@ -61,13 +108,16 @@ export type StructuredBlock =
   | { type: 'list'; ordered: boolean; items: InlineSpan[][] }
   | { type: 'checklist'; title?: string; items: StructuredChecklistItem[] }
   | { type: 'code_block'; language?: string; code: string }
-  | { type: 'screenshot'; timestamp: number; label?: string; caption?: string; image_url: string }
+  | ({ type: 'screenshot' } & StructuredShot)
+  | StructuredStepsBlock
 
 export interface StructuredSection {
   id: string
   title: string
   level: 2 | 3
   time_ranges: TimeRange[]
+  /** 做完这一段后的样子 */
+  outcome?: string
   core_takeaways: StructuredTakeaway[]
   blocks: StructuredBlock[]
   annotations: StructuredAnnotation[]
@@ -81,6 +131,8 @@ export interface StructuredNoteDocument {
   source_url?: string
   platform?: string
   video_id?: string
+  task?: StructuredTask
+  gaps?: StructuredGap[]
   sections: StructuredSection[]
 }
 
@@ -209,6 +261,54 @@ export function spansPlainText(spans: readonly InlineSpan[] | undefined): string
   return spans.map(span => span.text || '').join('')
 }
 
+export const STEP_FIELDS = [['caution', '注意'], ['expect', '应看到'], ['fallback', '没成功']] as const
+
+export function stepPlainText(step: StructuredStep, number?: number): string {
+  const lines = [`${number ? `${number}. ` : ''}${step.optional ? '（可选）' : ''}${spansPlainText(step.action)}`]
+  if (step.params?.length) lines.push(step.params.map(param => param.name ? `${param.name}：${param.value}` : param.value).join('；'))
+  for (const [field, label] of STEP_FIELDS) {
+    const text = spansPlainText(step[field]).trim()
+    if (text) lines.push(`${label}：${text}`)
+  }
+  if (step.check) lines.push(`待核对：${step.check}`)
+  if (step.code?.code) lines.push(`\`\`\`${step.code.language || ''}\n${step.code.code}\n\`\`\``)
+  return lines.join('\n')
+}
+
+/** 全篇连续编号；同一处的方案 A、方案 B 从同一个数开始。规则与后端 step_numbers 相同。 */
+export function stepNumbers(sections: readonly StructuredSection[]): Map<string, number> {
+  const numbers = new Map<string, number>()
+  let last = 0
+  for (const section of sections) {
+    let base: number | null = null
+    for (const block of section.blocks || []) {
+      if (block.type !== 'steps') continue
+      let current = last
+      if (block.variant) current = base = base ?? last
+      else base = null
+      for (const step of block.items) numbers.set(step.id, ++current)
+      last = Math.max(last, current)
+    }
+  }
+  return numbers
+}
+
+/** 笔记里所有配图：成品图、章节截图、步骤截图。 */
+export function structuredShots(doc: StructuredNoteDocument | null): { shot: StructuredShot; sectionTitle: string }[] {
+  const shots: { shot: StructuredShot; sectionTitle: string }[] = []
+  if (doc?.task?.image?.image_url) shots.push({ shot: doc.task.image, sectionTitle: '成品图' })
+  for (const section of doc?.sections || []) {
+    const add = (shot?: StructuredShot) => {
+      if (typeof shot?.image_url === 'string') shots.push({ shot, sectionTitle: section.title || '未命名章节' })
+    }
+    for (const block of section.blocks || []) {
+      if (block.type === 'screenshot') add(block)
+      else if (block.type === 'steps') block.items.forEach(step => add(step.screenshot))
+    }
+  }
+  return shots
+}
+
 export function sectionPlainSummary(section: StructuredSection): string {
   const parts: string[] = []
   for (const tk of section.core_takeaways || []) {
@@ -228,6 +328,8 @@ export function sectionPlainSummary(section: StructuredSection): string {
     } else if (block.type === 'checklist') {
       const txt = (block.items || []).map(item => spansPlainText(item.spans).trim()).filter(Boolean).join('；')
       if (txt) parts.push(block.title ? `${block.title}：${txt}` : txt)
+    } else if (block.type === 'steps') {
+      parts.push([block.variant, ...block.items.map(step => stepPlainText(step))].filter(Boolean).join('\n'))
     }
   }
   return parts.join('\n').slice(0, 1200)
@@ -238,17 +340,20 @@ export interface StructuredSectionIds {
   /** 本节标题的编号 */
   start: number
   takeawayIds: string[]
+  /** 步骤块用第一步的编号 */
   blockIds: string[]
+  /** 与 blocks 对应；步骤块里每一步各有编号，其他块只有一个 */
+  stepIds: string[][]
 }
 
 /** 正文每一段的 data-note-block 编号，按渲染顺序连续递增；阅读页和思维导图共用。 */
 export function structuredBlockIds(doc: Pick<StructuredNoteDocument, 'sections'>): StructuredSectionIds[] {
   let counter = 0
   const next = () => `note-block-s-${counter++}`
-  return doc.sections.map((section, index) => ({
-    sectionId: section.id || `sec-${index + 1}`,
-    start: counter++,
-    takeawayIds: (section.core_takeaways || []).map(next),
-    blockIds: (section.blocks || []).map(next),
-  }))
+  return doc.sections.map((section, index) => {
+    const start = counter++
+    const takeawayIds = (section.core_takeaways || []).map(next)
+    const stepIds = (section.blocks || []).map(block => block.type === 'steps' && block.items.length ? block.items.map(next) : [next()])
+    return { sectionId: section.id || `sec-${index + 1}`, start, takeawayIds, blockIds: stepIds.map(ids => ids[0]), stepIds }
+  })
 }

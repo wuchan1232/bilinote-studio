@@ -1,4 +1,4 @@
-import { formatSeconds, spansPlainText, structuredBlockIds, type AnnotationKind, type InlineSpan, type StructuredNoteDocument, type TableKind } from '@/types/structuredNote'
+import { formatSeconds, spansPlainText, stepNumbers, stepPlainText, structuredBlockIds, type AnnotationKind, type InlineSpan, type StructuredNoteDocument, type TableKind } from '@/types/structuredNote'
 import { chapterKey, chapterLabel } from '@/utils/noteOutline'
 
 /** 节点对应的正文位置。结构化笔记按段落编号定位，旧版笔记按标题和原句查找。 */
@@ -110,10 +110,11 @@ function tableRows(columns: string[], rows: string[][], target?: MindmapTarget):
 
 export function structuredMindmap(doc: StructuredNoteDocument, title = ''): MindmapItem {
   const ids = structuredBlockIds(doc)
+  const numbers = stepNumbers(doc.sections)
   const root = node(title || doc.title || '笔记导图', title || doc.title || '')
   let chapter: MindmapItem | null = null
   doc.sections.forEach((section, sectionIndex) => {
-    const { sectionId, takeawayIds, blockIds } = ids[sectionIndex]
+    const { sectionId, takeawayIds, blockIds, stepIds } = ids[sectionIndex]
     const heading = tidy(section.title || '') || '未命名章节'
     const times = (section.time_ranges || []).map(range => range.label || formatSeconds(range.start)).join('、')
     const current = node(shortPhrase(heading), times ? `${heading}（${times}）` : heading, { chapter: true, target: { sectionId } })
@@ -128,7 +129,23 @@ export function structuredMindmap(doc: StructuredNoteDocument, title = ''): Mind
       const target = { sectionId, blockId }
       if (block.type === 'paragraph') add(spanItem(block.spans, blockId))
       else if (block.type === 'list') (block.items || []).forEach(item => add(spanItem(item, blockId)))
-      else if (block.type === 'flow_chain') {
+      else if (block.type === 'steps') {
+        const steps = block.items.map((step, stepIndex) => {
+          const number = numbers.get(step.id)
+          const at = { sectionId, blockId: stepIds[index][stepIndex] }
+          const params = (step.params || []).map(({ name, value }) => name ? `${name}：${value}` : value)
+          const caution = tidy(spansPlainText(step.caution))
+          return node(`${number}. ${spansPhrase(step.action, MAX_UNITS - 4)}`, stepPlainText(step, number), {
+            target: at,
+            children: [
+              ...(caution ? [node(shortPhrase(caution), caution, { tag: '注意', target: at })] : []),
+              ...params.map(text => node(shortPhrase(text), text, { target: at })),
+            ],
+          })
+        })
+        if (block.variant) add(node(shortPhrase(block.variant), block.variant, { target, children: steps }))
+        else steps.forEach(add)
+      } else if (block.type === 'flow_chain') {
         const steps = block.steps.map(step => tidy(spansPlainText(step))).filter(Boolean)
         const chain = steps.join(' → ')
         if (textUnits(chain) <= MAX_UNITS) add(node(chain, chain, { target }))

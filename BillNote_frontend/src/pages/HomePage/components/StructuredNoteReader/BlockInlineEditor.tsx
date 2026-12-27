@@ -2,14 +2,21 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEv
 import type { InlineSpan, StructuredBlock } from '@/types/structuredNote'
 import { inlineMarkupToSpans, spansToInlineMarkup } from '@/utils/structuredNoteEdit'
 
-export type InlineEditTarget =
+/** 几栏一起改的内容，用 FieldsInlineEditor */
+export type FieldsEditTarget =
+  | { kind: 'step'; sectionIndex: number; stepId: string }
+  | { kind: 'outcome'; sectionIndex: number }
+
+export type InlineEditTarget = TextEditTarget | FieldsEditTarget
+
+export type TextEditTarget =
   | { kind: 'title'; sectionIndex: number; initial: string }
   | { kind: 'takeaway'; sectionIndex: number; takeawayIndex: number; spans: InlineSpan[] }
   | { kind: 'block'; sectionIndex: number; blockIndex: number; block: StructuredBlock }
   | { kind: 'insert_paragraph'; sectionIndex: number; afterBlockIndex: number }
 
 interface Props {
-  target: InlineEditTarget
+  target: TextEditTarget
   saving: boolean
   onSave: (result:
     | { kind: 'title'; title: string }
@@ -21,7 +28,7 @@ interface Props {
   onDelete?: () => void
 }
 
-function initialTextForTarget(target: InlineEditTarget): string {
+function initialTextForTarget(target: TextEditTarget): string {
   if (target.kind === 'title') return target.initial
   if (target.kind === 'takeaway') return spansToInlineMarkup(target.spans)
   if (target.kind === 'insert_paragraph') return ''
@@ -33,7 +40,7 @@ function initialTextForTarget(target: InlineEditTarget): string {
   return ''
 }
 
-function initialTableForTarget(target: InlineEditTarget): string[][] {
+function initialTableForTarget(target: TextEditTarget): string[][] {
   if (target.kind === 'block' && target.block.type === 'table') {
     const colCount = target.block.columns.slice(0, 4).length
     return target.block.rows.map(row =>

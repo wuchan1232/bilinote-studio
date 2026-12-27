@@ -10,6 +10,7 @@ import { advanceGenerationFixture, fixtureDelay, generationScenario, generationT
 import { imageReaderContent } from './imageReaderFixture'
 import { diagnosticsEndpoint, diagnosticsPreview, diagnosticsTaskId } from './diagnosticsPreview'
 import { structuredPreviewDoc } from './structuredPreviewFixture'
+import { tutorialEndpoint, tutorialPreview, tutorialTasks } from './tutorialPreviewFixture'
 import { spansPlainText, type StructuredNoteDocument, type StructuredSection } from '@/types/structuredNote'
 import {
   cancelPreviewJob,
@@ -20,7 +21,7 @@ import {
 } from './previewJobsMock'
 
 const imageReaderPreview = new URLSearchParams(location.search).get('images') === '1'
-export const PREVIEW_STORAGE_KEY = diagnosticsPreview ? 'bilinote-diagnostics-synthetic-v1' : imageReaderPreview ? 'bilinote-image-reader-synthetic-v3' : generationScenario ? 'bilinote-generation-preview-synthetic-v1' : 'bilinote-ui-preview-synthetic-v3'
+export const PREVIEW_STORAGE_KEY = tutorialPreview ? 'bilinote-tutorial-preview-synthetic-v1' : diagnosticsPreview ? 'bilinote-diagnostics-synthetic-v1' : imageReaderPreview ? 'bilinote-image-reader-synthetic-v3' : generationScenario ? 'bilinote-generation-preview-synthetic-v1' : 'bilinote-ui-preview-synthetic-v3'
 export const PREVIEW_DEFAULTS_KEY = 'bilinote-preview-purpose-initialized-v1'
 export const PREVIEW_SETTINGS_KEY = 'bilinote-preview-settings-v1'
 export const PREVIEW_ORGANIZER_KEY = 'bilinote-organizer-preview-sessions-v1'
@@ -317,6 +318,10 @@ if (state.sample_version !== 6) {
 const persist = () => { try { localStorage.setItem(PREVIEW_STORAGE_KEY, JSON.stringify(state)) } catch { /* This tab remains usable without persistence. */ } }
 if (diagnosticsPreview && !state.tasks.some(task => task.id === diagnosticsTaskId)) {
   state.tasks.unshift({ ...syntheticTask(diagnosticsTaskId, '保存失败但正文可读（合成示例）'), status: 'FAILED', statusMessage: '合成示例：索引保存失败，正文已保留' })
+  persist()
+}
+if (tutorialPreview && !state.tasks.some(task => task.id === 'ui-tutorial-1')) {
+  state.tasks.unshift(...tutorialTasks())
   persist()
 }
 // Named models exercise the controls; requests still terminate in this mock adapter.
@@ -1073,6 +1078,7 @@ export const previewAdapter: AxiosAdapter = async config => {
       })
       data = { batch_id: batchId, enqueued, skipped }
     }
+    else if (tutorialPreview && /^\/notes\/[^/]+\/(?:fill-gap|upgrade-structured)$/.test(url)) { await new Promise(resolve => setTimeout(resolve, 600)); data = clone(tutorialEndpoint(url, method, body as Record<string, unknown>, state.tasks)) }
     else if (/^\/notes\/[^/]+\/upgrade-structured$/.test(url) && method === 'post') { const tid = decodeURIComponent(url.split('/')[2]); data = clone(state.tasks.find(item => item.id === tid) || state.tasks[0] || null) }
     else if (url.startsWith('/notes/')) {
       const [, , rawId, action] = url.split('/'); const id = decodeURIComponent(rawId)
@@ -1080,7 +1086,8 @@ export const previewAdapter: AxiosAdapter = async config => {
       if (action === 'archive' || action === 'restore') state.tasks = state.tasks.map(task => task.id === id ? { ...task, archived_at: action === 'archive' ? new Date().toISOString() : null } : task)
       if (action === 'content' && method === 'put') state.tasks = state.tasks.map(task => {
         if (task.id !== id || !Array.isArray(task.markdown)) return task
-        const saved = { ...task.markdown[0], ver_id: `edit-${Date.now()}`, created_at: new Date().toISOString(), ...(body.structured ? { structured: body.structured } : { content: body.markdown || '' }) }
+        const head = task.markdown[0]
+        const saved = { ...head, evidence: undefined, source: 'user_edit', base_ver_id: head.source === 'user_edit' ? head.base_ver_id : head.ver_id, ver_id: `edit-${Date.now()}`, created_at: new Date().toISOString(), ...(body.structured ? { structured: body.structured } : { content: body.markdown || '' }) }
         return { ...task, markdown: [saved, ...task.markdown] }
       })
       data = state.tasks.find(task => task.id === id) || null

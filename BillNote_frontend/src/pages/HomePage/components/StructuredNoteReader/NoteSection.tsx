@@ -13,34 +13,19 @@ import {
   type StructuredAnnotation,
   type StructuredBlock,
   type StructuredSection,
+  type StructuredShot,
 } from '@/types/structuredNote'
 import { AnnotationGlyph, UserNoteGlyph } from './AnnotationIcons'
-import { appendStudioToken } from '@/utils/studioAuth'
 import { localFlashcardPath } from '@/utils/imageOcclusion'
+import { updateOutcome, type SavedFrame } from '@/utils/tutorialSteps'
 import { KIND_LABELS } from './AnnotationPopover'
 import BlockInlineEditor, { type InlineEditTarget } from './BlockInlineEditor'
+import FieldsInlineEditor from './FieldsInlineEditor'
+import { resolveImageSrc } from './noteImageSrc'
+import NoteSteps, { type ApplyEdit } from './NoteSteps'
 import MorphingQuizCapsule, { type QuizAnswerPayload, type QuizAskPayload } from './MorphingQuizCapsule'
 
 const EMPTY_USER_ANNOS: readonly UserAnnotationRecord[] = []
-
-function resolveImageSrc(src: string, baseURL: string, resourceBase?: string): string {
-  if (!src) return ''
-  let resolved = src
-  if (resourceBase && !/^(?:[a-z][a-z\d+.-]*:|\/\/|\/)/i.test(src)) {
-    try {
-      resolved = new URL(src, new URL(baseURL + resourceBase, window.location.origin)).toString()
-    } catch {
-      resolved = src
-    }
-  } else if (src.startsWith('/')) {
-    resolved = baseURL + src
-  }
-  const api = String(import.meta.env.VITE_API_BASE_URL || '')
-  const origin = api.startsWith('/') ? window.location.origin : api || window.location.origin
-  const path = localFlashcardPath(resolved, origin)
-  if (!path) return resolved
-  return appendStudioToken(new URL(path, origin).toString())
-}
 
 function renderUnitAwareText(text: string, allowUnitNoWrap: boolean) {
   if (!allowUnitNoWrap) return text
@@ -118,6 +103,9 @@ export interface NoteSectionProps {
   onCancelEdit?: () => void
   onDeleteTakeaway?: (sectionIndex: number, takeawayIndex: number) => void
   onDeleteBlock?: (sectionIndex: number, blockIndex: number) => void
+  stepNumbers: ReadonlyMap<string, number>
+  frames: readonly SavedFrame[]
+  onApplyEdit: ApplyEdit
 }
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
@@ -157,14 +145,19 @@ function NoteSection({
   onAnswerQuiz,
   onRefineSection,
   canEdit = false,
-  activeEditTarget = null,
+  activeEditTarget: editTarget = null,
   savingEdit = false,
   onStartEdit,
   onSaveEdit,
   onCancelEdit,
   onDeleteTakeaway,
   onDeleteBlock,
+  stepNumbers,
+  frames,
+  onApplyEdit,
 }: NoteSectionProps) {
+  const fieldsTarget = editTarget?.kind === 'step' || editTarget?.kind === 'outcome' ? editTarget : null
+  const activeEditTarget = editTarget?.kind === 'step' || editTarget?.kind === 'outcome' ? null : editTarget
   const imageDimensions = useContext(NoteImageDimensionsContext)
   const annoById = useMemo(
     () => new Map((section.annotations || []).map(a => [a.id, a])),
@@ -270,12 +263,76 @@ function NoteSection({
     })
   }
 
+  const renderShot = (shot: StructuredShot) => {
+    const resolvedSrc = resolveImageSrc(shot.image_url, baseURL, resourceBase)
+    const imageUrl = localFlashcardPath(resolvedSrc, baseURL || window.location.origin)
+    const caption = shot.caption || `视频截图 ${shot.label || ''}`.trim()
+    const dims = resolveNoteImageDimensions(resolvedSrc, imageDimensions)
+    return (
+      <div
+        className="note-screenshot-frame"
+        data-sized={dims ? 'true' : 'false'}
+        style={dims ? { width: noteImageMaxWidthCss(dims) } : undefined}
+      >
+        <NoteImage src={resolvedSrc} alt={caption} intrinsicDimensions={dims} fillContainer={Boolean(dims)} />
+        {imageUrl && onCreateImageOcclusion && (
+          <button type="button" className="screenshot-occlusion-btn"
+            onClick={e => {
+              e.stopPropagation()
+              onCreateImageOcclusion({ sectionId, sectionTitle: section.title, imageUrl, resolvedImageUrl: resolvedSrc, caption })
+            }}>
+            制作遮挡卡
+          </button>
+        )}
+      </div>
+    )
+  }
+
   let blockCounter = startBlockIndex
   const headingId = `note-chapter-${sectionIndex + 1}`
   const HeadingTag = section.level === 3 ? 'h3' : 'h2'
   const headingBlockId = `note-block-s-${blockCounter++}`
 
   const renderBlock = (block: StructuredBlock, blockIndex: number) => {
+    if (block.type === 'steps' && block.items.length) {
+      const stepBlockIds = block.items.map(() => `note-block-s-${blockCounter++}`)
+      return (
+        <NoteSteps
+          key={stepBlockIds[0]}
+          block={block}
+          blockIds={stepBlockIds}
+          numbers={stepNumbers}
+          sectionId={sectionId}
+          checkedMap={sectionCheckedMap}
+          frames={frames}
+          canEdit={canEdit}
+          editingStepId={fieldsTarget?.kind === 'step' ? fieldsTarget.stepId : null}
+          saving={savingEdit}
+          renderSpans={spans => renderSpans(spans, true)}
+          renderPick={(id, label) => (
+            <button type="button" className="reading-block-pick" data-block-pick={id} aria-label={label} title="选择步骤，可加入 AI 问答">
+              <ReadingBlockPickIcon />
+            </button>
+          )}
+          renderUserAnnos={id => {
+            const annos = blockUserAnnos.get(id) || EMPTY_USER_ANNOS
+            return annos.length > 0 && (
+              <div className="section-user-annos">
+                <span className="section-user-annos-label">批注</span>
+                {annos.map(item => renderUserAnnoButton(item, `ua-${item.id}`))}
+              </div>
+            )
+          }}
+          renderShot={renderShot}
+          resolveSrc={src => resolveImageSrc(src, baseURL, resourceBase)}
+          onToggle={onToggleChecklistItem}
+          onTimeJump={onTriggerTimeJump}
+          onEdit={stepId => onStartEdit?.({ kind: 'step', sectionIndex, stepId })}
+          onApply={onApplyEdit}
+          onCancel={() => onCancelEdit?.()}
+        />
+      )
+    }
     const blockId = `note-block-s-${blockCounter++}`
     let noteText = ''
     let node: React.ReactNode = null
@@ -417,29 +474,11 @@ function NoteSection({
       )
     } else if (block.type === 'screenshot') {
       if (!block.image_url) return null
-      const resolvedSrc = resolveImageSrc(block.image_url, baseURL, resourceBase)
-      const imageUrl = localFlashcardPath(resolvedSrc, baseURL || window.location.origin)
       const caption = block.caption || `视频截图 ${block.label || ''}`.trim()
-      const dims = resolveNoteImageDimensions(resolvedSrc, imageDimensions)
       noteText = `![${caption}](${block.image_url})`
       node = (
         <figure className="note-screenshot-figure">
-          <div
-            className="note-screenshot-frame"
-            data-sized={dims ? 'true' : 'false'}
-            style={dims ? { width: noteImageMaxWidthCss(dims) } : undefined}
-          >
-            <NoteImage src={resolvedSrc} alt={caption} intrinsicDimensions={dims} fillContainer={Boolean(dims)} />
-            {imageUrl && onCreateImageOcclusion && (
-              <button type="button" className="screenshot-occlusion-btn"
-                onClick={e => {
-                  e.stopPropagation()
-                  onCreateImageOcclusion({ sectionId, sectionTitle: section.title, imageUrl, resolvedImageUrl: resolvedSrc, caption })
-                }}>
-                制作遮挡卡
-              </button>
-            )}
-          </div>
+          {renderShot(block)}
           {caption && <figcaption className="note-screenshot-caption">{caption}</figcaption>}
         </figure>
       )
@@ -643,6 +682,16 @@ function NoteSection({
         </div>
         )}
       </div>
+
+      {fieldsTarget?.kind === 'outcome' ? (
+        <FieldsInlineEditor label="编辑做完后的样子" fields={[{ key: 'outcome', label: '做完后' }]} initial={{ outcome: section.outcome || '' }} saving={savingEdit}
+          onSave={values => onApplyEdit(doc => updateOutcome(doc, sectionIndex, values.outcome))} onCancel={() => onCancelEdit?.()} />
+      ) : section.outcome && (
+        <p className={`note-outcome${canEdit ? ' is-editable' : ''}`} title={canEdit ? '点击编辑' : undefined}
+          onClick={canEdit ? event => { event.stopPropagation(); onStartEdit?.({ kind: 'outcome', sectionIndex }) } : undefined}>
+          做完后：{section.outcome}
+        </p>
+      )}
 
       {(section.core_takeaways || []).map((tk, tkIdx) => {
         const tkBlockId = `note-block-s-${blockCounter++}`

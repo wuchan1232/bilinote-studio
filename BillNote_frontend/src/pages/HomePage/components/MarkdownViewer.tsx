@@ -4,13 +4,14 @@ import { useSourceNavigationStore } from '@/store/sourceNavigationStore'
 import { usePlaybackClockStore } from '@/store/playbackClockStore'
 import { resolveQuoteTargets } from '@/utils/quoteSource'
 import { resolveSearchTarget, scrollToSearchMatch } from '@/utils/searchLocation'
-import { Play, Sparkles, Loader2, Link2 } from 'lucide-react'
+import { Play, Sparkles, Loader2, Link2, ListOrdered } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import {
   createUserAnnotation,
   deleteUserAnnotation,
+  fillNoteGap,
   getNoteLearningState,
   getNoteMediaInfo,
   noteMediaStreamUrl,
@@ -24,12 +25,13 @@ import {
 } from '@/services/note'
 import { findSegmentIndexForTime, resolveOnlineVideoEmbed, resolveTimestampAction } from '@/utils/mediaTranscriptSync'
 import type { MediaSeekCommand } from './MiniMediaPlayer'
-import { buildOriginTimeUrl } from '@/types/structuredNote'
+import { RegenerateConfirmDialog } from '@/components/RegenerateConfirmDialog'
+import { progressVersionId, savedFrames } from '@/utils/tutorialSteps'
 import { usePurposeModelStore } from '@/store/purposeModelStore'
 import { NoteImageChatContext, NoteImageDimensionsContext, type NoteImageChatTarget } from '@/components/NoteImageChatContext'
 import ReadingChatLayout from './ReadingChatLayout'
 import 'github-markdown-css/github-markdown-light.css'
-import { useTaskStore } from '@/store/taskStore'
+import { useTaskStore, type Task } from '@/store/taskStore'
 import { noteStyles } from '@/constant/note.ts'
 import { noteStyleLabel } from '@/utils/noteGeneration'
 import { isCollectionOverview } from '@/utils/collectionOverview'
@@ -45,7 +47,7 @@ import { findMindmapTarget, markdownMindmap, structuredMindmap, type MindmapTarg
 import ReadingSelection, { type SelectionAnnotationDraft } from './ReadingSelection'
 import type { AssistantAnnotationDraft } from './ChatPanel'
 import { useReadingAssistantStore, permanentSessionKey, type ReadingAttachment } from '@/store/readingAssistantStore'
-import { resolveStructuredNote, type StructuredNoteDocument } from '@/types/structuredNote'
+import { buildOriginTimeUrl, formatSeconds, resolveStructuredNote, type StructuredGap, type StructuredNoteDocument } from '@/types/structuredNote'
 import {
   loadEditHistory,
   pushEditHistory,
@@ -333,10 +335,42 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
     }).catch(() => undefined)
   }, [currentTaskId])
 
+  const targetProvider = defaultGenerationModel?.provider_id || refinementProvider
+  const targetModel = defaultGenerationModel?.model_name || modelName
+  const [costAction, setCostAction] = useState<{ taskId: string; gap?: StructuredGap } | null>(null)
+  const [fillingGap, setFillingGap] = useState<string | null>(null)
+  const askFillGap = useCallback((gap: StructuredGap) => setCostAction({ taskId: currentTaskId, gap }), [currentTaskId])
+  const taskVersions = currentTask?.markdown
+  const evidenceFrames = useMemo(() => savedFrames(Array.isArray(taskVersions) ? taskVersions : []), [taskVersions])
+
+  const applyNewVersion = (updated: Task) => {
+    useTaskStore.setState(state => ({
+      tasks: state.tasks.map(task => (task.id === updated.id ? updated : task)),
+    }))
+    if (Array.isArray(updated.markdown) && updated.markdown[0]?.ver_id) {
+      setCurrentVerId(updated.markdown[0].ver_id)
+    }
+  }
+
+  const handleFillGap = async (gap: StructuredGap) => {
+    if (!currentTask || fillingGap) return
+    setFillingGap(gap.id)
+    try {
+      const { task, added } = await fillNoteGap(currentTask.id, {
+        version_id: activeVersionId, gap_id: gap.id, provider_id: targetProvider, model_name: targetModel,
+      })
+      applyNewVersion(task)
+      toast.success(added ? `已补上 ${added} 步，存为新版本` : '这一段没有要补的步骤')
+    } catch (error) {
+      const e = error as { msg?: string; message?: string }
+      toast.error(e?.msg || e?.message || '没有补上，原笔记没有修改')
+    } finally {
+      setFillingGap(null)
+    }
+  }
+
   const handleUpgradeStructured = async () => {
     if (!currentTask || upgradingStructured) return
-    const targetProvider = defaultGenerationModel?.provider_id || refinementProvider
-    const targetModel = defaultGenerationModel?.model_name || modelName
     setUpgradingStructured(true)
     try {
       const updated = await upgradeNoteStructured(currentTask.id, {
@@ -344,13 +378,8 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
         model_name: targetModel || undefined,
         style: style === 'knowledge' ? 'knowledge' : 'tutorial',
       })
-      useTaskStore.setState(state => ({
-        tasks: state.tasks.map(task => (task.id === updated.id ? updated : task)),
-      }))
-      if (Array.isArray(updated.markdown) && updated.markdown[0]?.ver_id) {
-        setCurrentVerId(updated.markdown[0].ver_id)
-      }
-      toast.success('已升级为结构化笔记新版本，原有版本已保留')
+      applyNewVersion(updated)
+      toast.success(structuredNote ? '已换成步骤版，原有版本已保留' : '已升级为结构化笔记新版本，原有版本已保留')
     } catch (error) {
       const e = error as { msg?: string; message?: string }
       toast.error(e?.msg || e?.message || '升级失败，请检查模型配置或缓存字幕')
@@ -1049,6 +1078,20 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
       onStudying={next => setStudyTask(next ? currentTaskId || '' : '')}
     />
   )
+  // 旧的教程笔记逐篇换成步骤版；显示不会自动改变
+  const canConvertSteps = Boolean(structuredNote && structuredNote.note_style === 'tutorial' && isLatestEditableVersion && !isCollectionOverview(currentTask)
+    && !structuredNote.sections.some(section => section.blocks?.some(block => block.type === 'steps')))
+  const hasTimedTranscript = Boolean(currentTask.transcript?.segments?.some(segment => segment.end > 0))
+  const extraActions = canConvertSteps ? [{
+    label: upgradingStructured ? '正在换成步骤版…' : '换成步骤版',
+    icon: <ListOrdered />,
+    disabled: upgradingStructured || !hasTimedTranscript,
+    description: hasTimedTranscript ? undefined : '这篇笔记没有带时间的字幕，不能换成步骤版',
+    onSelect: () => setCostAction({ taskId: currentTask.id }),
+  }] : []
+  const canFillGap = isLatestEditableVersion && hasTimedTranscript
+  const costGap = costAction?.gap
+  const costRange = costGap ? `${formatSeconds(costGap.start)}–${formatSeconds(costGap.end)}` : ''
   const showProgressCanvas = !hasAnyReadableVersion && currentTask.status !== 'SUCCESS'
 
   return (
@@ -1078,6 +1121,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
       }}
       editControls={editControls}
       readerActions={readerActions}
+      extraActions={extraActions}
     >
       <ReadingChatLayout mode={layoutMode} dockKind={rightDockTab === 'transcript' ? 'transcript' : 'chat'} onCloseChat={handleCloseRightDock} reader={
         <div className="reading-note-column relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -1111,7 +1155,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
                       type="button"
                       className="legacy-upgrade-btn"
                       disabled={upgradingStructured}
-                      onClick={() => void handleUpgradeStructured()}
+                      onClick={() => setCostAction({ taskId: currentTask.id })}
                     >
                       {upgradingStructured ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} strokeWidth={1.7} />}
                       <span>{upgradingStructured ? '正在升级结构化…' : '一键升级结构化笔记'}</span>
@@ -1140,7 +1184,10 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
                       videoUrl={currentTask.formData?.video_url}
                       platform={currentTask.audioMeta?.platform || currentTask.formData?.platform}
                       videoId={currentTask.audioMeta?.video_id}
-                      checklistScopeKey={`${currentTask.id}:${activeVersionId}`}
+                      checklistScopeKey={`${currentTask.id}:${progressVersionId(Array.isArray(taskVersions) ? taskVersions : [], activeVersionId)}`}
+                      frames={evidenceFrames}
+                      fillingGap={fillingGap}
+                      onFillGap={canFillGap ? askFillGap : undefined}
                       initialQuizAnswers={quizAnswers}
                       userAnnotations={userAnnotations}
                       focusAnchor={structuredAnchor}
@@ -1359,6 +1406,17 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
             }} />
           </Suspense>
         )}
+        <RegenerateConfirmDialog
+          open={costAction?.taskId === currentTask.id}
+          onOpenChange={open => { if (!open) setCostAction(null) }}
+          disabled={!targetProvider || !targetModel}
+          title={costGap ? `补上 ${costRange}？` : structuredNote ? '换成步骤版？' : '升级为结构化笔记？'}
+          description={!targetProvider || !targetModel ? '还没有可用的生成模型，请先在设置里选择。'
+            : costGap ? `向 ${targetModel} 发送一次请求，会产生模型费用。只补这一段，已有步骤不变；结果存为新版本。`
+              : `用 ${targetModel} 按已保存的字幕重新生成，会产生模型费用，长视频会分几次请求。结果存为新版本，原有版本保留。`}
+          confirmLabel={costGap ? '补上' : '重新生成'}
+          onConfirm={() => { void (costGap ? handleFillGap(costGap) : handleUpgradeStructured()) }}
+        />
         {emptyDetailsOpen && (
           <Suspense fallback={null}>
             <GenerationDetailsDialog

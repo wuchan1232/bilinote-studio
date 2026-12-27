@@ -49,6 +49,9 @@ export interface Markdown {
   protocol?: 'openai-chat' | 'openai-responses' | 'anthropic' | 'gemini'
   source?: 'ai' | 'user_edit' | string
   base_ver_id?: string
+  /** 由“补上这一段”生成的版本 */
+  filled_gap?: { parent_version: string; start: number; end: number; added: number }
+  evidence?: { frames?: { time?: number; path?: string }[] }
   created_at: string
   updated_at?: string
   resource_base?: string

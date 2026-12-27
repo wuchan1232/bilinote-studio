@@ -1,4 +1,4 @@
-import type { StructuredNoteDocument } from '../types/structuredNote.ts'
+import { structuredShots, type StructuredNoteDocument } from '../types/structuredNote.ts'
 import { getStudioAuthHeaders } from './studioAuth.ts'
 
 export const MAX_EXPORT_IMAGE_BYTES = 8 * 1024 * 1024
@@ -70,11 +70,7 @@ export function controlledImageRef(value: unknown): value is string {
 }
 
 export function collectMediaRefs(doc: StructuredNoteDocument | null): string[] {
-  const refs = new Set<string>()
-  for (const section of doc?.sections || []) for (const block of section.blocks || []) {
-    if (block.type === 'screenshot' && typeof block.image_url === 'string') refs.add(block.image_url)
-  }
-  return [...refs]
+  return [...new Set(structuredShots(doc).map(({ shot }) => shot.image_url))]
 }
 
 export function collectShotLocations(doc: StructuredNoteDocument | null): Array<{
@@ -83,20 +79,12 @@ export function collectShotLocations(doc: StructuredNoteDocument | null): Array<
   label: string
   caption: string
 }> {
-  const list: Array<{ ref: string; sectionTitle: string; label: string; caption: string }> = []
-  for (const section of doc?.sections || []) {
-    for (const block of section.blocks || []) {
-      if (block.type === 'screenshot' && typeof block.image_url === 'string') {
-        list.push({
-          ref: block.image_url,
-          sectionTitle: section.title || '未命名章节',
-          label: block.label || '',
-          caption: (block.caption || '').trim(),
-        })
-      }
-    }
-  }
-  return list
+  return structuredShots(doc).map(({ shot, sectionTitle }) => ({
+    ref: shot.image_url,
+    sectionTitle,
+    label: shot.label || '',
+    caption: (shot.caption || '').trim(),
+  }))
 }
 
 export function encodeRelativeMediaPath(path: string): string {

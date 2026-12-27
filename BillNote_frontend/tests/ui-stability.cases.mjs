@@ -9,6 +9,14 @@ const mindmapNode = (page, text, part = 'circle') => page.evaluate((name, select
   const r = group.querySelector(selector).getBoundingClientRect()
   return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]
 }, text, part)
+/** 在左侧列表里点开一篇笔记 */
+const openNote = async (page, title) => {
+  await page.waitFor('.structured-note-shell, .markdown-body')
+  await page.clickAt(...await page.evaluate(name => {
+    const r = [...document.querySelectorAll('span')].find(item => item.textContent.startsWith(name)).getBoundingClientRect()
+    return [r.left + 20, r.top + r.height / 2]
+  }, title))
+}
 const chatButton = '.workspace-topbar-btn[aria-label="AI 问答"]'
 
 export const cases = [
@@ -804,6 +812,97 @@ export const cases = [
       await page.waitFor('[data-setting-target="general-caption-auto"] button')
       await page.sleep(400)
       assert.deepEqual(await page.evaluate(() => ['auto', 'language'].map(name => document.querySelector(`[data-setting-target="general-caption-${name}"] button`).textContent.trim())), ['260 句以内（默认）', '简体中文'])
+    },
+  },
+  {
+    id: 'tutorial-steps',
+    title: '教程步骤版：勾选、精简、改步骤、换图和补写',
+    query: '?tutorial=1',
+    async run(page, assert) {
+      const text = selector => page.evaluate(s => document.querySelector(s)?.textContent.trim() ?? null, selector)
+      const press = async (scope, name) => {
+        const point = await page.evaluate((s, label) => {
+          const button = [...document.querySelectorAll(`${s} button`)].find(item => item.textContent.trim() === label && !item.disabled)
+          button?.scrollIntoView({ block: 'nearest' })
+          const r = button?.getBoundingClientRect()
+          return r && [r.left + r.width / 2, r.top + r.height / 2]
+        }, scope, name)
+        assert.ok(point, `没有“${name}”按钮`)
+        await page.clickAt(...point)
+      }
+      const progress = () => text('.tutorial-bar > span')
+      await openNote(page, '教程步骤版')
+      await page.waitFor('.note-step')
+      assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.note-step-num')].map(item => item.textContent)), ['1', '2', '3', '4', '5', '6', '7', '8', '7'], '两种方案应从同一个数开始')
+      await page.click('.note-step-num')
+      assert.equal(await progress(), '已做 1 / 8')
+
+      await press('.tutorial-bar', '精简')
+      await page.sleep(200)
+      const shown = () => page.evaluate(() => ['.note-step-shot', '.is-expect', '.is-fallback', '.is-caution', '.is-check', '.note-step-params'].map(s => Boolean(document.querySelector(`.note-step ${s}`).getClientRects().length)))
+      assert.deepEqual(await shown(), [false, false, false, true, true, true], '精简应只留操作、参数、注意和待核对')
+      await press('.tutorial-bar', '详细')
+
+      // 编辑：点空白处不丢内容，保存后勾选还在
+      await page.click('[aria-label="进入编辑模式"]')
+      await page.click('.note-step .is-expect')
+      await page.waitFor('.fields-editor textarea:focus')
+      await page.type('并回车')
+      await page.click('.fields-editor-row:nth-child(4) > span')
+      await page.sleep(200)
+      assert.ok(await text('.fields-editor'), '点编辑框里的空白处不应退出')
+      const choices = await page.evaluate(() => [...document.querySelectorAll('.step-shot-choices button')].map(item => [item.textContent, item.getAttribute('aria-pressed')]))
+      assert.deepEqual(choices, [['不配图', 'false'], ['01:36', 'true'], ['01:22', 'false']])
+      await press('.step-shot-choices', '01:22')
+      await press('.fields-editor-actions', '保存')
+      for (let i = 0; i < 40 && await text('.fields-editor'); i += 1) await page.sleep(50)
+      const third = await page.evaluate(() => { const item = document.querySelectorAll('.note-step')[2]; return [item.querySelector('.note-step-action').textContent, item.querySelector('img').alt] })
+      assert.deepEqual(third, ['在左下角“添加柱体”面板填参数并回车01:20', '视频截图 01:22'])
+      assert.equal(await progress(), '已做 1 / 8', '编辑后勾选进度丢失')
+      await page.click('[aria-label="退出编辑模式"]')
+      await page.waitFor('[aria-label="进入编辑模式"]')
+
+      // 补写：先确认费用，取消时不请求
+      await press('.tutorial-gap', '补上这一段')
+      await page.waitFor('[role="alertdialog"]')
+      assert.match(await text('[role="alertdialog"]'), /补上 04:02–04:22？向 .+ 发送一次请求，会产生模型费用。/)
+      await press('[role="alertdialog"]', '取消')
+      await page.sleep(400)
+      assert.equal(await text('.tutorial-gap-action'), '补上这一段')
+      await press('.tutorial-gap', '补上这一段')
+      await page.waitFor('[role="alertdialog"]')
+      await press('[role="alertdialog"]', '补上')
+      for (let i = 0; i < 60 && await text('.tutorial-gap'); i += 1) await page.sleep(50)
+      assert.equal(await text('.tutorial-gap'), null, '补完后提示仍在')
+      assert.equal(await progress(), '已做 1 / 9', '补写后步数或勾选不对')
+    },
+  },
+  {
+    id: 'tutorial-convert',
+    title: '旧教程笔记原样显示，确认费用后才换成步骤版',
+    query: '?tutorial=1',
+    async run(page, assert) {
+      const exists = selector => page.evaluate(s => Boolean(document.querySelector(s)), selector)
+      const menu = async () => {
+        await page.click('.workspace-topbar-toolbar [aria-haspopup="menu"]')
+        await page.waitFor('[role="menu"]')
+        return page.evaluate(() => {
+          const item = [...document.querySelectorAll('[role="menu"] button')].find(button => button.textContent.includes('步骤版'))
+          const r = item?.getBoundingClientRect()
+          return r ? [r.left + r.width / 2, r.top + r.height / 2] : null
+        })
+      }
+      await openNote(page, '旧教程笔记')
+      await page.waitFor('.structured-note-shell .note-list')
+      assert.ok(!await exists('.note-step') && !await exists('.tutorial-bar'), '旧笔记的显示不应改变')
+      const point = await menu()
+      assert.ok(point, '菜单里没有“换成步骤版”')
+      await page.clickAt(...point)
+      await page.waitFor('[role="alertdialog"]')
+      assert.match(await page.evaluate(() => document.querySelector('[role="alertdialog"]').textContent), /换成步骤版？用 .+重新生成，会产生模型费用/)
+      await page.click('[role="alertdialog"] [data-slot="dialog-footer"] button:last-child')
+      await page.waitFor('.note-step')
+      assert.equal(await menu(), null, '已经是步骤版，不应再出现这一项')
     },
   },
 ]
