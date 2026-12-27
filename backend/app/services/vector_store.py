@@ -70,6 +70,11 @@ def _chunk_structured_note(structured: dict) -> list[dict]:
                 items = [s for s in items if s]
                 if items:
                     body_parts.append("\n".join(items))
+            elif btype == "steps":
+                from app.models.structured_note import steps_plain_text
+                txt = steps_plain_text(blk)
+                if txt:
+                    body_parts.append(txt)
             elif btype == "checklist":
                 items = [_spans_plain(item.get("spans")) for item in (blk.get("items") or []) if isinstance(item, dict)]
                 items = [s for s in items if s]

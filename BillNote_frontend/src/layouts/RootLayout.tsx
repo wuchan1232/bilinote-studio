@@ -39,7 +39,7 @@ const RootLayout: FC<RootLayoutProps> = ({ children, previewWindow = false }) =>
     root.style.setProperty('--custom-accent-dark', colors.dark)
   }, [accent, customColor])
   return (
-    <ThemeProvider attribute="class" defaultTheme="system" enableSystem storageKey="bilinote-theme">
+    <ThemeProvider attribute="class" themes={['light', 'dark', 'warm']} defaultTheme="system" enableSystem storageKey="bilinote-theme">
       <div className="min-h-screen bg-background font-sans text-foreground">
         <Toaster
           position="top-center" // 顶部居中显示

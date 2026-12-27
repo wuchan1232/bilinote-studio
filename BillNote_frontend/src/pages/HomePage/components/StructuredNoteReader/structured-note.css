@@ -8,8 +8,8 @@
   --ui-dim: #eef0f4;
   --ui-ink: #1d1d1f;
   --ui-muted: #5a5a60;
-  --ui-ok: #24a148;
-  --ui-err: #e5352b;
+  --ui-ok: #187a37;
+  --ui-err: #c9281f;
   --ui-err-soft: rgba(255, 59, 48, 0.1);
   --ui-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   color: var(--ui-ink);
@@ -28,6 +28,15 @@
   --ui-ok: #32d74b;
   --ui-err: #ff453a;
   --ui-err-soft: rgba(255, 69, 58, 0.18);
+}
+
+.warm .structured-note-shell {
+  --ui-bg: #fdfbf4;
+  --ui-dim: #ece7da;
+  --ui-ink: #332f23;
+  --ui-muted: #655f4f;
+  --ui-ok: #2f6b3a;
+  --ui-err: #b3261e;
 }
 
 .structured-note-shell :is(button, [role='button']):focus-visible {
@@ -167,7 +176,6 @@
 }
 
 .structured-note-shell .ts-pill-sep {
-  opacity: 0.65;
   margin: 0 0.12em;
 }
 
@@ -309,6 +317,11 @@
     0 2px 6px -1px rgba(15, 23, 42, 0.05);
 }
 
+.warm .structured-note-shell .glass-surface {
+  background: linear-gradient(145deg, rgba(255, 253, 247, 0.62) 0%, rgba(248, 244, 233, 0.52) 100%);
+  border-color: rgba(74, 60, 34, 0.15);
+}
+
 .dark .structured-note-shell .glass-surface {
   background: rgba(38, 41, 48, 0.46);
   backdrop-filter: blur(16px) saturate(190%);
@@ -380,6 +393,10 @@
   background: linear-gradient(155deg, rgba(255, 255, 255, 0.88) 0%, rgba(247, 249, 252, 0.82) 100%);
   backdrop-filter: blur(18px) saturate(195%);
   -webkit-backdrop-filter: blur(18px) saturate(195%);
+}
+
+.warm .structured-note-shell :is(.apple-popover.is-open, .morph-quiz.is-expanded) {
+  background: linear-gradient(155deg, rgba(255, 253, 247, 0.92) 0%, rgba(248, 244, 233, 0.88) 100%);
 }
 
 .dark .structured-note-shell .apple-popover.is-open {
@@ -659,6 +676,14 @@
     0 6px 18px -6px rgba(0, 0, 0, 0.1);
 }
 
+/* 题目是交互控件，不参与选字；正文继承 .select-text 仍可复制 */
+.structured-note-shell .morph-quiz,
+.structured-note-shell .morph-quiz *,
+.structured-note-shell .ts-pill-btn,
+.structured-note-shell .ts-pill-btn * {
+  user-select: none;
+}
+
 .structured-note-shell .morph-quiz.is-expanded {
   border-radius: 1.2em;
   cursor: default;
@@ -845,14 +870,15 @@
 }
 
 .structured-note-shell .quiz-opt.is-answer-right {
-  background: color-mix(in oklab, var(--app-accent) 14%, transparent);
-  border-color: var(--app-accent-mid);
+  background: color-mix(in oklab, var(--ui-ok) 13%, transparent);
+  border-color: color-mix(in oklab, var(--ui-ok) 38%, transparent);
 }
 
 .structured-note-shell .quiz-opt.is-answer-right .opt-key {
-  background: var(--app-accent-spot);
+  background: var(--ui-ok);
   color: #ffffff;
 }
+.dark .structured-note-shell .quiz-opt.is-answer-right .opt-key { color: #0d2412; }
 
 .structured-note-shell .quiz-opt.is-answer-right .opt-text {
   color: var(--ui-ink);
@@ -877,7 +903,7 @@
 .structured-note-shell .quiz-opt.is-crossed-out {
   background: transparent;
   border-color: transparent;
-  opacity: 0.38;
+  opacity: 0.6;
 }
 
 .structured-note-shell .quiz-opt.is-crossed-out .opt-text {
@@ -1032,7 +1058,7 @@
   border: 0;
   padding: 0.16em 0.28em;
   cursor: pointer;
-  opacity: 0.78;
+  opacity: 1;
   transition: opacity 0.16s ease, color 0.16s ease;
 }
 

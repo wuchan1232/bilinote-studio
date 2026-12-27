@@ -7,8 +7,8 @@ const BASE_BAR_WIDTH = 10
 const HOVER_BAR_WIDTHS = [22, 16, 12, BASE_BAR_WIDTH] as const
 
 /** Collapsed navigation: one marker per overview group, never per paragraph. */
-export default function ReadingOutlineRail({ headings, activeId, storageKey, active = true, onJump }: {
-  headings: ReadingOutlineHeading[]; activeId: string; storageKey: string; active?: boolean; onJump: (id: string) => void
+export default function ReadingOutlineRail({ headings, activeId, taskId, legacyKey, active = true, onJump }: {
+  headings: ReadingOutlineHeading[]; activeId: string; taskId: string; legacyKey: string; active?: boolean; onJump: (id: string) => void
 }) {
   const { groups } = useMemo(() => buildReadingOutline(headings), [headings])
   const [preview, setPreview] = useState<{ id: string; y: number } | null>(null)
@@ -76,10 +76,11 @@ export default function ReadingOutlineRail({ headings, activeId, storageKey, act
     }
   }, [active])
 
-  const bookmarkKey = `${storageKey}:outline-bookmarks`
+  const bookmarkKey = `bilinote-outline-bookmarks-v1:${taskId}`
   const [bookmarks, setBookmarks] = useState<string[]>(() => {
     try {
-      const saved: unknown = JSON.parse(localStorage.getItem(bookmarkKey) || '[]')
+      // 旧版按正文内容存储，编辑后就读不到
+      const saved: unknown = JSON.parse(localStorage.getItem(bookmarkKey) ?? localStorage.getItem(`${legacyKey}:outline-bookmarks`) ?? '[]')
       return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string').slice(0, 1000) : []
     } catch { return [] }
   })

@@ -75,7 +75,7 @@ html.dark .studio-window-controls {
 .studio-window-controls button:active:not(:disabled) { transform: scale(0.92); }
 .studio-window-controls .studio-window-close:hover { background: rgba(220, 56, 56, 0.88); color: #fff; }
 .studio-titlebar button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.studio-chrome--enabled .workspace, .studio-chrome--enabled .settings-shell, .studio-chrome--enabled .onboarding-screen { height: calc(100dvh - var(--studio-titlebar-height)); }
+.studio-chrome--enabled .workspace, .studio-chrome--enabled .startup-skeleton-shell, .studio-chrome--enabled .settings-shell, .studio-chrome--enabled .onboarding-screen { height: calc(100dvh - var(--studio-titlebar-height)); }
 .studio-chrome--enabled .startup-screen { min-height: calc(100dvh - var(--studio-titlebar-height)); }
 .studio-chrome--preview .preview-banner { display: none; }
 .studio-chrome--preview .preview-app :is(.workspace, .settings-shell, .onboarding-screen) { height: calc(100dvh - var(--studio-titlebar-height)); }

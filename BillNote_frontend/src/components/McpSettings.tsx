@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import toast from 'react-hot-toast'
-import ChoiceSelect from '@/components/ChoiceSelect'
 import { getMcpConfig, updateMcpConfig, type McpConfig } from '@/services/mcp'
+import { Switch } from '@/components/ui/switch'
 
 const knownTools = new Set([
   'search_video_notes',
@@ -62,13 +62,7 @@ export default function McpSettings() {
         <h2>允许外部 AI 触发视频入队</h2>
         <p>{cfg?.allow_enqueue ? '已开启：外部工具可按默认生成模型将公开链接加入本地队列。' : '默认关闭：外部工具仅能查询笔记与到期卡片。'}</p>
       </div>
-      <ChoiceSelect
-        label="允许外部 AI 触发视频入队"
-        disabled={busy || !cfg}
-        value={cfg?.allow_enqueue ? 'on' : 'off'}
-        options={[{ value: 'off', label: '关闭（仅只读）' }, { value: 'on', label: '开启入队' }]}
-        onChange={value => void toggleEnqueue(value === 'on')}
-      />
+      <Switch aria-label="允许外部 AI 触发视频入队" disabled={busy || !cfg} checked={Boolean(cfg?.allow_enqueue)} onCheckedChange={value => void toggleEnqueue(value)} />
     </div>
     {cfg && (
       <details className="settings-search-advanced">

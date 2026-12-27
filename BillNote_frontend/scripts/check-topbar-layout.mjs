@@ -27,7 +27,6 @@ button{appearance:none;border:0;padding:0;margin:0;background:transparent;color:
 .shrink-0{flex-shrink:0}
 .utility-select{display:flex;align-items:center;justify-content:space-between;border:1px solid transparent;white-space:nowrap}
 .utility-badge{display:inline-flex;align-items:center;width:fit-content;flex-shrink:0;border:1px solid #aaa;border-radius:6px;font-size:12px;font-weight:500;padding:2px 8px}
-.utility-count{display:inline-flex;align-items:center;justify-content:center;min-width:16px;margin-left:2px;padding:0 4px;font-size:10px;font-weight:600;line-height:15px;font-variant-numeric:tabular-nums}
 svg{width:16px;height:16px;flex-shrink:0}`
 
 const cases = {
@@ -35,6 +34,7 @@ const cases = {
   'first-failed-cancelled': { failed: true, cancelled: true },
   running: { running: true },
   'success-multi': { reader: true, multi: true },
+  editing: { reader: true, multi: true, editing: true },
   'failed-single': { reader: true, failed: true },
   'failed-multi': { reader: true, multi: true, failed: true },
   'failed-multi-archived': { reader: true, multi: true, failed: true, archived: true },
@@ -44,11 +44,11 @@ const cases = {
 
 const icon = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16v16H4z" fill="currentColor"/></svg>'
 const title = '这是用于验证长标题截断和顶栏各组按钮边界的示例笔记标题，一直延伸到允许的最大宽度'
-const button = (label, extra = '', disabled = false) =>
-  `<button data-control="${label || 'display'}" ${disabled ? 'disabled' : ''} aria-label="${label || '阅读显示'}" class="workspace-topbar-btn">${icon}${label ? `<span class="topbar-btn-label">${label}</span>` : ''}${extra}</button>`
+const button = (label, disabled = false) =>
+  `<button data-control="${label || 'display'}" ${disabled ? 'disabled' : ''} aria-label="${label || '阅读显示'}" class="workspace-topbar-btn">${icon}${label ? `<span class="topbar-btn-label">${label}</span>` : ''}</button>`
 
 function buildHtml(config, sidebar, font) {
-  const { reader, multi, failed, cancelled, archived, map, running } = config
+  const { reader, multi, failed, cancelled, archived, map, running, editing } = config
   const hasAnyReadable = Boolean(reader || map || multi)
   const showCompactPill = hasAnyReadable && Boolean(failed || running)
   const pillHtml = !showCompactPill
@@ -57,22 +57,20 @@ function buildHtml(config, sidebar, font) {
       ? `<button type="button" data-control="status-pill" class="workspace-topbar-status-pill is-failed" aria-label="${cancelled ? '已取消生成，诊断与恢复' : '本次生成未完成，诊断与恢复'}">${icon}<span class="topbar-pill-label"><span class="topbar-pill-extra">${cancelled ? '已取消 · ' : '生成未完成 · '}</span><span>恢复</span></span></button>`
       : `<button type="button" data-control="status-pill" class="workspace-topbar-status-pill is-running" aria-label="正在后台重新生成，查看进度与详情">${icon}<span class="topbar-pill-label">生成中…</span></button>`
 
-  const readerControls = reader
-    ? `${button('目录')}${button('')}<span class="reader-progress">100%</span>`
-    : ''
-  const primary = `<div role="group" class="workspace-topbar-group">
-    ${button(map ? '正文' : '思维导图', '', !hasAnyReadable)}
-    ${button('原文参照', '', !hasAnyReadable)}
-    ${button('AI 问答', '', !hasAnyReadable)}
-    ${button('复习库', '<span class="utility-count">99+</span>')}
-    ${button('生成设置')}
-  </div>`
+  const separator = '<span class="topbar-sep"></span>'
+  const mode = editing
+    ? `<div class="topbar-mode topbar-edit-history">${button('撤销')}${button('重做')}</div>`
+    : `<div class="codex-segmented topbar-mode"><span class="codex-segmented-thumb"></span><button data-control="正文" class="codex-segmented-tab">正文</button><button data-control="思维导图" class="codex-segmented-tab"><span><span class="topbar-mode-extra">思维</span>导图</span></button></div>`
+  const toolbar = `${mode}${separator}
+    <div role="group" class="workspace-topbar-group">${button(editing ? '完成' : '编辑', !reader)}${button('听要点', !reader)}<div class="topbar-display-slot">${button('', !reader)}</div></div>${separator}
+    <div role="group" class="workspace-topbar-group">${button('原文', !hasAnyReadable)}${button('问答', !hasAnyReadable)}</div>${separator}
+    <button data-control="more" class="workspace-topbar-btn">${icon}</button>`
 
   return `<!doctype html><meta charset="utf-8"><html lang="zh-CN" data-reduced-motion="true"><style>${reset}\n${css}\n.workspace{--ui-font-size:${font}px}</style><body><div id="root"><div class="workspace ${sidebar ? '' : 'workspace--collapsed'}">
     <nav class="workspace-rail"></nav><aside class="workspace-sidebar"></aside><main class="workspace-main"><header class="workspace-topbar" data-mode="read">
     <div class="workspace-tab"><span class="workspace-tab-label is-inactive">新建笔记</span><span class="workspace-tab-label is-active">${title}</span></div>
     <div class="workspace-topbar-left">${archived ? '<span data-control="archived" class="utility-badge shrink-0">已归档</span>' : ''}${multi ? `<button data-control="version" class="note-version-trigger utility-select" data-slot="select-trigger"><span class="truncate">版本 12 · 2024-11-25 21:30</span>${icon}</button>` : ''}<div class="workspace-topbar-status">${reader ? `<button data-control="status" class="reader-status-choice choice-trigger utility-select" data-slot="select-trigger"><span data-slot="select-value">阅读中</span>${icon}</button>` : ''}</div>${pillHtml}</div>
-    <div class="workspace-topbar-right"><div role="toolbar" class="workspace-topbar-toolbar"><div class="workspace-topbar-group" ${reader ? '' : 'hidden'}>${readerControls}</div>${primary}</div></div>
+    <div class="workspace-topbar-right"><div role="toolbar" class="workspace-topbar-toolbar">${toolbar}</div></div>
   </header></main></div></div>`
 }
 

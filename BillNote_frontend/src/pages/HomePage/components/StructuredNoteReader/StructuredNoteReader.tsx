@@ -2,8 +2,11 @@ import { lazy, Suspense, memo, useCallback, useEffect, useId, useMemo, useRef, u
 import type { UserAnnotationRecord } from '@/services/note'
 import {
   buildOriginTimeUrl,
+  stepNumbers,
+  structuredBlockIds,
   type InlineSpan,
   type StructuredBlock,
+  type StructuredGap,
   type StructuredNoteDocument,
 } from '@/types/structuredNote'
 import {
@@ -14,13 +17,19 @@ import {
   updateSectionTitle,
   updateTakeaway,
 } from '@/utils/structuredNoteEdit'
+import { scrollToChapter } from '@/utils/noteOutline'
+import { stepTickKey, type SavedFrame } from '@/utils/tutorialSteps'
 import { UserNoteGlyph } from './AnnotationIcons'
 import AnnotationPopover, { type PopoverEntry } from './AnnotationPopover'
 import type { InlineEditTarget } from './BlockInlineEditor'
 import HoverBubble, { type HoverBubbleHandle } from './HoverBubble'
 import type { QuizAnswerPayload, QuizAskPayload } from './MorphingQuizCapsule'
 import NoteSection from './NoteSection'
+import { resolveImageSrc } from './noteImageSrc'
+import type { ApplyEdit } from './NoteSteps'
+import { TutorialGaps, TutorialOverview, type StepView } from './TutorialOverview'
 import './structured-note.css'
+import './tutorial-steps.css'
 import type { OcclusionTarget } from '@/components/ImageOcclusionDialog'
 
 const ImageOcclusionDialog = lazy(() => import('@/components/ImageOcclusionDialog'))
@@ -29,6 +38,9 @@ export interface StructuredFocusAnchor {
   sectionId?: string
   quizId?: string
   annotationId?: string
+  blockId?: string
+  /** 阅读页刚打开时直接到位，不滚动过去 */
+  instant?: boolean
   nonce: number
 }
 
@@ -42,6 +54,10 @@ interface Props {
   platform?: string
   videoId?: string
   checklistScopeKey?: string
+  /** 换图时可选的已保存画面 */
+  frames?: readonly SavedFrame[]
+  fillingGap?: string | null
+  onFillGap?: (gap: StructuredGap) => void
   initialQuizAnswers?: Record<string, string>
   userAnnotations?: UserAnnotationRecord[]
   focusAnchor?: StructuredFocusAnchor | null
@@ -58,6 +74,16 @@ interface Props {
 const EMPTY_CHECKED_MAP: Readonly<Record<string, boolean>> = {}
 const EMPTY_BLOCK_USER_ANNOS: ReadonlyMap<string, readonly UserAnnotationRecord[]> = new Map()
 const EMPTY_USER_ANNOS: readonly UserAnnotationRecord[] = []
+const NO_FRAMES: readonly SavedFrame[] = []
+const STEP_VIEW_KEY = 'bilinote-step-view'
+
+function readStepView(): StepView {
+  try {
+    return window.localStorage.getItem(STEP_VIEW_KEY) === 'brief' ? 'brief' : 'full'
+  } catch {
+    return 'full'
+  }
+}
 
 function readChecklistStorage(scopeKey?: string): Record<string, boolean> {
   if (!scopeKey || typeof window === 'undefined') return {}
@@ -94,6 +120,9 @@ function StructuredNoteReader({
   platform,
   videoId,
   checklistScopeKey,
+  frames = NO_FRAMES,
+  fillingGap = null,
+  onFillGap,
   initialQuizAnswers,
   userAnnotations = EMPTY_USER_ANNOS as UserAnnotationRecord[],
   focusAnchor,
@@ -119,6 +148,7 @@ function StructuredNoteReader({
   const [expandedQuizId, setExpandedQuizId] = useState<string | null>(null)
   const [activeEditTarget, setActiveEditTarget] = useState<InlineEditTarget | null>(null)
   const [savingEdit, setSavingEdit] = useState(false)
+  const [stepView, setStepView] = useState(readStepView)
   const [checkedBySection, setCheckedBySection] = useState<Record<string, Record<string, boolean>>>(() =>
     partitionCheckedBySection(readChecklistStorage(checklistScopeKey)),
   )
@@ -182,29 +212,44 @@ function StructuredNoteReader({
     [checklistScopeKey],
   )
 
-  // 预计算每节 blockCounter 起始序号与合法 blockId，保证拆分后生成的 note-block-s-N 与原逻辑逐字一致
+  const changeStepView = useCallback((view: StepView) => {
+    setStepView(view)
+    try {
+      window.localStorage.setItem(STEP_VIEW_KEY, view)
+    } catch {
+      // 存不下时只影响下次打开的默认显示
+    }
+  }, [])
+
+  const numbers = useMemo(() => stepNumbers(doc.sections), [doc.sections])
+  const doneSteps = useMemo(() => {
+    const done = new Set<number>()
+    doc.sections.forEach((section, index) => {
+      const sectionId = section.id || `sec-${index + 1}`
+      for (const block of section.blocks || []) {
+        if (block.type !== 'steps') continue
+        for (const step of block.items) if (checkedBySection[sectionId]?.[stepTickKey(sectionId, step.id)]) done.add(numbers.get(step.id)!)
+      }
+    })
+    return done.size
+  }, [checkedBySection, doc.sections, numbers])
+
   const sectionLayoutMeta = useMemo(() => {
     const startCounters: number[] = []
     const sectionIds: string[] = []
     const validSectionIds = new Set<string>()
     const blockToSection = new Map<string, string>()
 
-    let counter = 0
-    doc.sections.forEach((sec, idx) => {
-      const secId = sec.id || `sec-${idx + 1}`
+    structuredBlockIds(doc).forEach(({ sectionId: secId, start, takeawayIds, stepIds }, idx) => {
       sectionIds.push(secId)
       validSectionIds.add(secId)
-      startCounters.push(counter)
+      startCounters.push(start)
 
-      blockToSection.set(`note-block-s-${counter++}`, secId)
-      ;(sec.core_takeaways || []).forEach(() => {
-        blockToSection.set(`note-block-s-${counter++}`, secId)
-      })
-      ;(sec.blocks || []).forEach(blk => {
-        const bid = `note-block-s-${counter++}`
+      ;[`note-block-s-${start}`, ...takeawayIds].forEach(id => blockToSection.set(id, secId))
+      ;(doc.sections[idx].blocks || []).forEach((blk, blockIndex) => {
         if (blk.type === 'checklist' && !(blk.items || []).length) return
         if (blk.type === 'screenshot' && !blk.image_url) return
-        blockToSection.set(bid, secId)
+        stepIds[blockIndex].forEach(id => blockToSection.set(id, secId))
       })
     })
     return { startCounters, sectionIds, validSectionIds, blockToSection }
@@ -412,6 +457,12 @@ function StructuredNoteReader({
     [commitDocument],
   )
 
+  const handleApplyEdit = useCallback<ApplyEdit>(async apply => {
+    const nextDoc = apply(docRef.current)
+    if (nextDoc === docRef.current) setActiveEditTarget(null)
+    else await commitDocument(nextDoc)
+  }, [commitDocument])
+
   const handleDeleteTakeaway = useCallback(
     (sectionIndex: number, takeawayIndex: number) => {
       const current = docRef.current
@@ -436,7 +487,7 @@ function StructuredNoteReader({
     const stage = stageRef.current
     if (!stage) return
 
-    const timer = window.setTimeout(() => {
+    const reveal = () => {
       let targetEl: HTMLElement | null = null
       const annoKey = focusAnchor.sectionId && focusAnchor.annotationId
         ? `${focusAnchor.sectionId}:${focusAnchor.annotationId}`
@@ -448,14 +499,23 @@ function StructuredNoteReader({
         targetEl = stage.querySelector<HTMLElement>(`[data-annotation-id="${CSS.escape(focusAnchor.annotationId)}"]`)
       } else if (focusAnchor.quizId) {
         targetEl = stage.querySelector<HTMLElement>(`[data-quiz-id="${CSS.escape(focusAnchor.quizId)}"]`)
+      } else if (focusAnchor.blockId) {
+        targetEl = stage.querySelector<HTMLElement>(`[data-note-block="${CSS.escape(focusAnchor.blockId)}"]`)
       } else if (focusAnchor.sectionId) {
         targetEl = stage.querySelector<HTMLElement>(`[data-section-id="${CSS.escape(focusAnchor.sectionId)}"]`)
       }
 
       if (!targetEl) return
-      const reduced = document.documentElement.dataset.reducedMotion === 'true'
+      const viewport = stage.closest<HTMLElement>('[data-testid="reader-viewport"]')
+      const heading = targetEl.closest('.note-section')?.querySelector<HTMLElement>('[data-note-heading]')
+      // 让阅读位置的自动恢复停下，否则图片载入后会被拉回原处
+      viewport?.dispatchEvent(new CustomEvent('note-chapter-jump', { detail: { id: heading?.id } }))
+      const reduced = focusAnchor.instant || document.documentElement.dataset.reducedMotion === 'true'
         || window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      targetEl.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+      const behavior = reduced ? 'auto' : 'smooth'
+      // 一节比窗口还高时居中会看不到标题
+      if (heading && viewport && targetEl.offsetHeight > viewport.clientHeight * 0.8) scrollToChapter(heading, behavior)
+      else targetEl.scrollIntoView({ behavior, block: 'center' })
 
       const highlightNode = targetEl.closest<HTMLElement>('.reading-block, .note-quiz-anchor, .note-section') || targetEl
       highlightNode.classList.remove('anchor-pulse-highlight')
@@ -475,15 +535,19 @@ function StructuredNoteReader({
         setActiveAnnoKey(null)
         setExpandedQuizId(focusAnchor.quizId)
       }
-    }, 80)
-
+    }
+    if (focusAnchor.instant) {
+      const frame = requestAnimationFrame(reveal)
+      return () => cancelAnimationFrame(frame)
+    }
+    const timer = window.setTimeout(reveal, 80)
     return () => window.clearTimeout(timer)
   }, [focusAnchor, annotationMap])
 
   const activeUserAnnoSection = activeAnnoKey ? userAnnotationsByPlacement.userKeyToSection.get(activeAnnoKey) : undefined
 
   return (
-    <div className={`structured-note-shell${canEdit ? ' is-edit-mode' : ''}`}>
+    <div className={`structured-note-shell${canEdit ? ' is-edit-mode' : ''}`} data-step-view={numbers.size ? stepView : undefined}>
       <div
         className="stage-wrap"
         ref={stageRef}
@@ -496,6 +560,20 @@ function StructuredNoteReader({
         }}
       >
         <div className="main-column">
+          {numbers.size > 0 && (
+            <TutorialOverview
+              task={doc.task}
+              sectionCount={doc.sections.filter(section => section.blocks?.some(block => block.type === 'steps')).length}
+              total={new Set(numbers.values()).size}
+              done={doneSteps}
+              view={stepView}
+              onView={changeStepView}
+              resolveSrc={src => resolveImageSrc(src, baseURL, resourceBase)}
+              canEdit={canEdit}
+              saving={savingEdit}
+              onApply={handleApplyEdit}
+            />
+          )}
           {doc.sections.map((section, sIdx) => {
             const sectionId = sectionLayoutMeta.sectionIds[sIdx]
             const sectionActiveAnnoKey =
@@ -540,9 +618,16 @@ function StructuredNoteReader({
                 onCancelEdit={canEdit ? handleCancelEdit : undefined}
                 onDeleteTakeaway={canEdit ? handleDeleteTakeaway : undefined}
                 onDeleteBlock={canEdit ? handleDeleteBlock : undefined}
+                stepNumbers={numbers}
+                frames={frames}
+                onApplyEdit={handleApplyEdit}
               />
             )
           })}
+          {doc.gaps && doc.gaps.length > 0 && (
+            <TutorialGaps gaps={doc.gaps} filling={fillingGap} onFill={onFillGap} onTimeJump={handleTriggerTimeJump}
+              canEdit={canEdit} saving={savingEdit} onApply={handleApplyEdit} />
+          )}
           {userAnnotationsByPlacement.orphan.length > 0 && (
             <div className="section-user-annos" aria-label="其他个人批注">
               <span className="section-user-annos-label">个人批注</span>

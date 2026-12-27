@@ -111,16 +111,15 @@ def generate_structured_prompt(title, segment_text, tags, _format=None, style=No
         prompt += '\n' + lang_rule
     if 'screenshot' in (_format or []):
         screenshot_rules = getattr(_prompt_mod, 'STRUCTURED_SCREENSHOT_RULES', '')
-        if normalized_style == 'knowledge':
-            screenshot_rules = getattr(_prompt_mod, 'KNOWLEDGE_SCREENSHOT_RULES', screenshot_rules)
+        name = 'KNOWLEDGE_SCREENSHOT_RULES' if normalized_style == 'knowledge' else 'TUTORIAL_SCREENSHOT_RULES'
+        screenshot_rules = getattr(_prompt_mod, name, screenshot_rules)
         if screenshot_rules:
             prompt += '\n' + screenshot_rules
     prompt += '\n' + get_style_format(normalized_style)
     if normalized_style == 'tutorial':
         prompt += (
             '\n教程组织约束：严格保持原片实操步骤的先后顺序，确保界面与状态连贯；'
-            '若后文纠正前文错误，直接采用最终正确做法并将避坑原因前置提醒或挂入 pit 详注。'
-            '若原片明确交代前置环境、软件版本、依赖或权限准备，可在对应准备章节使用 checklist 块归纳自查项。'
+            '若后文纠正前文错误，直接采用最终正确做法，并在那一步的 caution 里提醒原来的错误。'
         )
     else:
         prompt += (

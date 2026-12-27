@@ -278,7 +278,7 @@ export default function TopicQuizDialog({
               <button
                 type="button"
                 disabled={loading}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--reading-accent,var(--primary))] px-4 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--action-primary-bg)] px-4 text-xs font-medium text-[var(--action-primary-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
                 onClick={() => void startQuiz()}
               >
                 {loading ? <Loader2 size={13} className="animate-spin" /> : <Play size={12} />}
@@ -350,7 +350,7 @@ export default function TopicQuizDialog({
               {currentAnswer && (
                 <button
                   type="button"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--reading-accent,var(--primary))] px-4 text-xs font-medium text-white hover:opacity-90"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--action-primary-bg)] px-4 text-xs font-medium text-[var(--action-primary-fg)] hover:opacity-90"
                   onClick={goNext}
                 >
                   <span>{currentIndex + 1 < questions.length ? '下一题' : '查看总结'}</span>

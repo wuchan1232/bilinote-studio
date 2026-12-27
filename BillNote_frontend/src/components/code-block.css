@@ -1,0 +1,39 @@
+/* 代码配色随主题切换；底色是 --muted，各色与它的对比度都在 4.5:1 以上 */
+.code-highlight {
+  --code-comment: #5d6673;
+  --code-keyword: #8a2aa0;
+  --code-string: #2f6b1f;
+  --code-number: #8a4b00;
+  --code-function: #1f55b8;
+  --code-tag: #b3261e;
+  margin: 0;
+  padding: 1rem;
+  overflow-x: auto;
+  background: transparent;
+  color: var(--foreground);
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 0.9rem;
+  line-height: 1.625;
+  white-space: pre;
+}
+.warm .code-highlight {
+  --code-comment: #655f4f;
+  --code-keyword: #7d3a86;
+  --code-string: #3c661f;
+  --code-number: #8a4b00;
+  --code-function: #2c5a96;
+}
+.dark .code-highlight {
+  --code-comment: #969daa;
+  --code-keyword: #cba6f7;
+  --code-string: #9bd48a;
+  --code-number: #f3b373;
+  --code-function: #8ab8ff;
+  --code-tag: #ff9a94;
+}
+.code-highlight :is(.token.comment, .token.prolog, .token.doctype, .token.cdata) { color: var(--code-comment); }
+.code-highlight :is(.token.keyword, .token.atrule, .token.important, .token.builtin) { color: var(--code-keyword); }
+.code-highlight :is(.token.string, .token.char, .token.attr-value, .token.regex, .token.inserted) { color: var(--code-string); }
+.code-highlight :is(.token.number, .token.boolean, .token.constant, .token.symbol) { color: var(--code-number); }
+.code-highlight :is(.token.function, .token.class-name, .token.property, .token.attr-name) { color: var(--code-function); }
+.code-highlight :is(.token.tag, .token.selector, .token.deleted) { color: var(--code-tag); }

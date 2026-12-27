@@ -12,6 +12,7 @@ import request from '@/utils/request'
 import type { StructuredNoteDocument } from '@/types/structuredNote'
 
 const requests: Array<{ method: string; url: string; data?: Record<string, unknown> }> = []
+let failContentSave = false
 let nextGenerateBehavior: 'ok' | 'network_unknown' = 'ok'
 let saveRecoveryAvailable = true
 
@@ -70,6 +71,7 @@ request.defaults.adapter = async config => {
     return { data: { code: 0, data: { items: [], total: 0, due_total: 0 } }, status: 200, statusText: 'OK', headers: {}, config }
   }
   if (url.startsWith('/notes/') && url.endsWith('/content') && method === 'PUT') {
+    if (failContentSave) return { data: { code: 500, msg: '模拟保存失败', data: null }, status: 200, statusText: 'OK', headers: {}, config }
     const task = useTaskStore.getState().tasks.find(item => item.id === url.split('/')[2])!
     const versions = Array.isArray(task.markdown) ? task.markdown : []
     const saved = { ...versions[0], ver_id: `${versions[0].ver_id}-saved`, structured: data?.structured as StructuredNoteDocument }
@@ -223,8 +225,8 @@ async function runSuite() {
   assert(findButton('思维导图')?.disabled === true, '无正文时思维导图按钮禁用')
   assert(findButton('原文参照')?.disabled === true, '无原文时原文参照按钮禁用')
   assert(findButton('AI 问答')?.disabled === true, '无正文且无原文时 AI 问答按钮禁用')
-  assert(findButton('复习库')?.disabled === false, '复习库保持可用')
-  assert(findButton('生成设置')?.disabled === false, '生成设置保持可用')
+  assert(findButton('进入编辑模式')?.disabled === true, '无正文时编辑按钮禁用')
+  assert(Boolean(document.querySelector('.workspace-topbar [aria-label^="笔记操作"]:not(:disabled)')), '更多操作保持可用')
 
   // Transition same mounted instance to FAILED (cancelled: true first)
   useTaskStore.getState().updateTaskContent('t-flow', {
@@ -459,6 +461,23 @@ async function runSuite() {
   await sleep(200)
   assert(document.querySelector('[data-testid="reader-viewport"]') === editedView, '保存修改不重建阅读页')
   assert(editedView.scrollTop === editScrollTop, `保存修改保持滚动位置 (${editedView.scrollTop} vs ${editScrollTop})`)
+
+  // 点“完成”时保存失败：留在编辑状态，输入的文字还在
+  failContentSave = true
+  Array.from(document.querySelectorAll<HTMLElement>('.structured-note-shell p')).find(node => node.textContent === '修改后的段落内容。')!.click()
+  await waitFor(() => Boolean(document.querySelector('[aria-label="编辑正文块"]')), '再次打开正文编辑框')
+  const failing = document.querySelector<HTMLTextAreaElement>('[aria-label="编辑正文块"]')!
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(failing, '没有保存成功的文字')
+  failing.dispatchEvent(new Event('input', { bubbles: true }))
+  await sleep()
+  findButton('退出编辑模式')!.focus()
+  findButton('退出编辑模式')!.click()
+  await sleep(200)
+  assert(Boolean(findButton('退出编辑模式')), '保存失败时仍在编辑状态')
+  assert(document.querySelector<HTMLTextAreaElement>('[aria-label="编辑正文块"]')?.value === '没有保存成功的文字', '保存失败时文字保留')
+  failContentSave = false
+  findButton('退出编辑模式')!.click()
+  await waitFor(() => Boolean(findButton('进入编辑模式')), '再次点击可以退出')
 
   useTaskStore.setState({
     tasks: [

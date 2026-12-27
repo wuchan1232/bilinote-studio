@@ -30,6 +30,7 @@ class JsonRepairTests(unittest.TestCase):
         self.gpt = UniversalGPT.__new__(UniversalGPT)
         self.gpt._structured_module = lambda: SimpleNamespace(
             extract_json_object=extract, extract_structured_note_json=extract,
+            insert_missing_brackets=lambda _text: None,
         )
         self.src = SimpleNamespace(title="fixture", segment=[])
         self.reply = "{}"

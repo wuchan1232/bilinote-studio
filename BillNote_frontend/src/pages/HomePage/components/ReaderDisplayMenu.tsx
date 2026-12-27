@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Expand, Type } from 'lucide-react'
+import Segmented from '@/components/ui/segmented'
 
 const SIZES = [14, 16, 18, 20, 22]
 
@@ -51,16 +52,11 @@ export default function ReaderDisplayMenu({ fontSize, onFontSize, wide, onWide, 
     {position && createPortal(<div ref={panel} role="dialog" aria-label="阅读显示设置" className="reader-display-menu" style={position}>
       <div className="reader-display-group">
         <span>字号</span>
-        <div className="reader-display-segment" role="group" aria-label="阅读字号">
-          {SIZES.map(size => <button key={size} type="button" aria-pressed={fontSize === size} onClick={() => onFontSize(size)}>{size}</button>)}
-        </div>
+        <Segmented label="阅读字号" className="codex-segmented--compact tabular-nums" value={String(fontSize)} onChange={value => onFontSize(Number(value))} options={SIZES.map(size => ({ value: String(size), label: size }))} />
       </div>
       <div className="reader-display-group">
         <span>宽度</span>
-        <div className="reader-display-segment" role="group" aria-label="阅读宽度">
-          <button type="button" aria-pressed={!wide} onClick={() => onWide(false)}>舒适</button>
-          <button type="button" aria-pressed={wide} onClick={() => onWide(true)}>铺满</button>
-        </div>
+        <Segmented label="阅读宽度" className="codex-segmented--compact" value={wide ? 'wide' : 'comfort'} onChange={value => onWide(value === 'wide')} options={[{ value: 'comfort', label: '舒适' }, { value: 'wide', label: '铺满' }]} />
       </div>
       <button type="button" className="reader-display-focus" onClick={() => { setPosition(null); onFocus() }}>
         <Expand className="h-3.5 w-3.5" />专注阅读<kbd>Esc 退出</kbd>

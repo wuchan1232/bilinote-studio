@@ -1,20 +1,21 @@
-import { lazy, useRef, Suspense, useState, useEffect, useMemo, useCallback, memo, FC } from 'react'
+import { lazy, useRef, Suspense, useState, useEffect, useMemo, useCallback, memo, FC, type RefObject } from 'react'
+import { preloadable } from '@/utils/preloadable'
 import { useSourceNavigationStore } from '@/store/sourceNavigationStore'
 import { usePlaybackClockStore } from '@/store/playbackClockStore'
 import { resolveQuoteTargets } from '@/utils/quoteSource'
 import { resolveSearchTarget, scrollToSearchMatch } from '@/utils/searchLocation'
-import { Play, Headphones, Sparkles, Loader2, Pencil, Undo2, Redo2, X, Link2 } from 'lucide-react'
+import { Play, Sparkles, Loader2, Link2, ListOrdered } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import {
   createUserAnnotation,
   deleteUserAnnotation,
+  fillNoteGap,
   getNoteLearningState,
   getNoteMediaInfo,
   noteMediaStreamUrl,
   relinkNoteMedia,
-  translateNoteCaptions,
   updateNoteContent,
   updateNoteLearningState,
   updateUserAnnotation,
@@ -24,25 +25,29 @@ import {
 } from '@/services/note'
 import { findSegmentIndexForTime, resolveOnlineVideoEmbed, resolveTimestampAction } from '@/utils/mediaTranscriptSync'
 import type { MediaSeekCommand } from './MiniMediaPlayer'
-import { buildOriginTimeUrl } from '@/types/structuredNote'
+import { RegenerateConfirmDialog } from '@/components/RegenerateConfirmDialog'
+import { progressVersionId, savedFrames } from '@/utils/tutorialSteps'
 import { usePurposeModelStore } from '@/store/purposeModelStore'
 import { NoteImageChatContext, NoteImageDimensionsContext, type NoteImageChatTarget } from '@/components/NoteImageChatContext'
 import ReadingChatLayout from './ReadingChatLayout'
 import 'github-markdown-css/github-markdown-light.css'
-import { useTaskStore } from '@/store/taskStore'
+import { useTaskStore, type Task } from '@/store/taskStore'
 import { noteStyles } from '@/constant/note.ts'
 import { noteStyleLabel } from '@/utils/noteGeneration'
 import { isCollectionOverview } from '@/utils/collectionOverview'
 import { MarkdownHeader } from '@/pages/HomePage/components/MarkdownHeader.tsx'
+import { ReaderActions, ReaderEditHistory } from './ReaderActions'
 import { scrollMotion } from '@/utils/motion'
 import { freezeReaderWidth } from '@/utils/freezeReaderWidth'
 import VideoBanner from '@/pages/HomePage/components/VideoBanner.tsx'
 import ReaderPane from '@/pages/HomePage/components/ReaderPane'
 import { scrollToChapter } from '@/utils/noteOutline'
+import { useCaptionTranslationSync } from '@/hooks/useCaptionTranslationSync'
+import { findMindmapTarget, markdownMindmap, structuredMindmap, type MindmapTarget } from '@/utils/mindmap'
 import ReadingSelection, { type SelectionAnnotationDraft } from './ReadingSelection'
 import type { AssistantAnnotationDraft } from './ChatPanel'
 import { useReadingAssistantStore, permanentSessionKey, type ReadingAttachment } from '@/store/readingAssistantStore'
-import { resolveStructuredNote, structuredNoteToMindmapMarkdown, type StructuredNoteDocument } from '@/types/structuredNote'
+import { buildOriginTimeUrl, formatSeconds, resolveStructuredNote, type StructuredGap, type StructuredNoteDocument } from '@/types/structuredNote'
 import {
   loadEditHistory,
   pushEditHistory,
@@ -56,27 +61,32 @@ import StructuredNoteReader, { type StructuredFocusAnchor } from './StructuredNo
 import type { QuizAnswerPayload, QuizAskPayload } from './StructuredNoteReader/MorphingQuizCapsule'
 import { noteTitle } from '@/utils/noteTitle'
 import { useUnchanged } from '@/hooks/useUnchanged'
+import { PanelSkeleton, ReaderBodySkeleton } from '@/components/skeletons'
 
 const Idle = lazy(() => import('@/components/Lottie/Idle.tsx'))
 const GenerationProgress = lazy(() => import('./GenerationProgress'))
-const MarkmapEditor = lazy(() => import('@/pages/HomePage/components/MarkmapComponent.tsx'))
+const MindmapView = lazy(() => import('@/pages/HomePage/components/MarkmapComponent.tsx'))
 const RefineNoteDialog = lazy(() => import('./RefineNoteDialog'))
 const GenerationDetailsDialog = lazy(() => import('./GenerationDetailsDialog'))
-const ChatPanel = lazy(() => import('@/pages/HomePage/components/ChatPanel.tsx'))
-const TranscriptViewer = lazy(() => import('@/pages/HomePage/components/transcriptViewer.tsx'))
+const ChatPanel = preloadable(() => import('@/pages/HomePage/components/ChatPanel.tsx'))
+const TranscriptViewer = preloadable(() => import('@/pages/HomePage/components/transcriptViewer.tsx'))
 const SelectionAnnotationDialog = lazy(() => import('./SelectionAnnotationDialog'))
 const RelatedNotesSection = lazy(() => import('./RelatedNotesSection'))
 const AudioStudyBar = lazy(() => import('@/components/AudioStudyBar'))
-const LegacyMarkdownBody = lazy(() => import('./LegacyMarkdownBody'))
+const LegacyMarkdownBody = preloadable(() => import('./LegacyMarkdownBody'))
 const MiniMediaPlayer = lazy(() => import('./MiniMediaPlayer'))
+
+export type ReaderDockTab = 'chat' | 'transcript' | null
 
 interface MarkdownViewerProps {
   status: 'idle' | 'loading' | 'success' | 'failed'
+  /** 每篇笔记各自挂载一个阅读区，由外层记住打开的面板，切换笔记时沿用。 */
+  dock?: RefObject<ReaderDockTab>
 }
 
 const EMPTY_TRANSCRIPT_SEGMENTS: never[] = []
 
-const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
+const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
   const source = useSourceNavigationStore(state => state.source)
   const [versionSelection, setVersionSelection] = useState({ taskId: '', versionId: '' })
   const [refinement, setRefinement] = useState<{ taskId: string; versionId: string; texts: string[]; sectionIds?: string[] } | null>(null)
@@ -129,10 +139,6 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const canUseTranscript = hasTranscript
   const canUseChat = hasReadableBody || hasTranscript
   const [emptyDetailsOpen, setEmptyDetailsOpen] = useState(false)
-  const mindmapMarkdown = useMemo(
-    () => (structuredNote ? structuredNoteToMindmapMarkdown(structuredNote) : selectedContent),
-    [structuredNote, selectedContent],
-  )
   const workspaceTopbar = useWorkspaceTopbar()
   const viewerActive = !workspaceTopbar || workspaceTopbar.active
   const modelName = selectedVersion?.model_name || currentTask?.formData?.model_name || ''
@@ -141,7 +147,27 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const styleLabel = noteStyles.find(v => v.value === style)?.label || (style ? noteStyleLabel(style) : '')
   const createTime = selectedVersion?.created_at || currentTask?.createdAt || ''
   const resourceBase = selectedVersion?.resource_base || currentTask?.resource_base
-  const [rightDockTab, setRightDockTab] = useState<'chat' | 'transcript' | null>(null)
+  const [rightDockTab, setRightDockTab] = useState<ReaderDockTab>(() => {
+    const previous = dock?.current ?? null
+    // 窄窗口里面板会盖住正文，换笔记后应先看到正文
+    if (document.querySelector('[data-chat-layout-narrow=true]')) return null
+    return (previous === 'chat' ? canUseChat : canUseTranscript) ? previous : null
+  })
+  const recordedDockTab = useRef(rightDockTab)
+  useEffect(() => {
+    // 笔记缺少原文等原因没能沿用时不改记录，换到下一篇仍可恢复
+    if (!dock || recordedDockTab.current === rightDockTab) return
+    recordedDockTab.current = rightDockTab
+    dock.current = rightDockTab
+  }, [dock, rightDockTab])
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void LegacyMarkdownBody.preload()
+      void ChatPanel.preload()
+      void TranscriptViewer.preload()
+    }, 800)
+    return () => window.clearTimeout(timer)
+  }, [])
   const [chatLayoutMode, setChatLayoutMode] = useState<'half' | 'full'>('half')
   const [transcriptJumpTime, setTranscriptJumpTime] = useState<number | null>(null)
   const [mediaRecord, setMediaRecord] = useState<{ taskId: string; info: NoteMediaInfo } | null>(null)
@@ -162,6 +188,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const [upgradingStructured, setUpgradingStructured] = useState(false)
   const [noteEditMode, setNoteEditMode] = useState(false)
   const [savingNoteEdit, setSavingNoteEdit] = useState(false)
+  const pendingEdit = useRef<Promise<boolean>>(Promise.resolve(true))
   const [structuredHistory, setStructuredHistory] = useState<PersistedEditHistory<StructuredNoteDocument> | null>(null)
   const [markdownHistory, setMarkdownHistory] = useState<PersistedEditHistory<string> | null>(null)
   const historyBusyRef = useRef(false)
@@ -308,10 +335,42 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     }).catch(() => undefined)
   }, [currentTaskId])
 
+  const targetProvider = defaultGenerationModel?.provider_id || refinementProvider
+  const targetModel = defaultGenerationModel?.model_name || modelName
+  const [costAction, setCostAction] = useState<{ taskId: string; gap?: StructuredGap } | null>(null)
+  const [fillingGap, setFillingGap] = useState<string | null>(null)
+  const askFillGap = useCallback((gap: StructuredGap) => setCostAction({ taskId: currentTaskId, gap }), [currentTaskId])
+  const taskVersions = currentTask?.markdown
+  const evidenceFrames = useMemo(() => savedFrames(Array.isArray(taskVersions) ? taskVersions : []), [taskVersions])
+
+  const applyNewVersion = (updated: Task) => {
+    useTaskStore.setState(state => ({
+      tasks: state.tasks.map(task => (task.id === updated.id ? updated : task)),
+    }))
+    if (Array.isArray(updated.markdown) && updated.markdown[0]?.ver_id) {
+      setCurrentVerId(updated.markdown[0].ver_id)
+    }
+  }
+
+  const handleFillGap = async (gap: StructuredGap) => {
+    if (!currentTask || fillingGap) return
+    setFillingGap(gap.id)
+    try {
+      const { task, added } = await fillNoteGap(currentTask.id, {
+        version_id: activeVersionId, gap_id: gap.id, provider_id: targetProvider, model_name: targetModel,
+      })
+      applyNewVersion(task)
+      toast.success(added ? `已补上 ${added} 步，存为新版本` : '这一段没有要补的步骤')
+    } catch (error) {
+      const e = error as { msg?: string; message?: string }
+      toast.error(e?.msg || e?.message || '没有补上，原笔记没有修改')
+    } finally {
+      setFillingGap(null)
+    }
+  }
+
   const handleUpgradeStructured = async () => {
     if (!currentTask || upgradingStructured) return
-    const targetProvider = defaultGenerationModel?.provider_id || refinementProvider
-    const targetModel = defaultGenerationModel?.model_name || modelName
     setUpgradingStructured(true)
     try {
       const updated = await upgradeNoteStructured(currentTask.id, {
@@ -319,13 +378,8 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
         model_name: targetModel || undefined,
         style: style === 'knowledge' ? 'knowledge' : 'tutorial',
       })
-      useTaskStore.setState(state => ({
-        tasks: state.tasks.map(task => (task.id === updated.id ? updated : task)),
-      }))
-      if (Array.isArray(updated.markdown) && updated.markdown[0]?.ver_id) {
-        setCurrentVerId(updated.markdown[0].ver_id)
-      }
-      toast.success('已升级为结构化笔记新版本，原有版本已保留')
+      applyNewVersion(updated)
+      toast.success(structuredNote ? '已换成步骤版，原有版本已保留' : '已升级为结构化笔记新版本，原有版本已保留')
     } catch (error) {
       const e = error as { msg?: string; message?: string }
       toast.error(e?.msg || e?.message || '升级失败，请检查模型配置或缓存字幕')
@@ -405,13 +459,48 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     if (openChat) {
       freezeForRightDock(false)
       setRightDockTab('chat')
-      requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-reading-chat-panel] textarea')?.focus())
+      requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-reading-chat-panel] textarea')?.focus({ preventScroll: true }))
     } else {
       toast.success('已加入对话引用')
     }
     return true
   }, [currentTaskId, freezeForRightDock])
   const [viewMode, setViewMode] = useState<'map' | 'preview'>('preview')
+  const mindmapTitle = noteTitle(currentTask, '')
+  const mindmapRoot = useMemo(
+    () => (viewMode !== 'map' || !hasReadableBody ? null : structuredNote ? structuredMindmap(structuredNote, mindmapTitle) : markdownMindmap(selectedContent, mindmapTitle)),
+    [viewMode, hasReadableBody, structuredNote, selectedContent, mindmapTitle],
+  )
+  const [mindmapJump, setMindmapJump] = useState<MindmapTarget | null>(null)
+  const openMindmapNode = useCallback((target: MindmapTarget) => {
+    setViewMode('preview')
+    if (target.sectionId) setStructuredAnchor({ sectionId: target.sectionId, blockId: target.blockId, annotationId: target.annotationId, instant: true, nonce: Date.now() })
+    else setMindmapJump(target)
+  }, [])
+  // 旧版笔记的正文是延后载入的，等它出现再定位
+  useEffect(() => {
+    if (!mindmapJump || viewMode !== 'preview') return
+    const started = performance.now()
+    let frame = 0
+    const locate = () => {
+      const body = Array.from(document.querySelectorAll<HTMLElement>('[data-note-task]')).find(item => item.dataset.noteTask === currentTaskId)
+      if (!body?.querySelector('[data-note-block]')) {
+        if (performance.now() - started < 3000) frame = requestAnimationFrame(locate)
+        else setMindmapJump(null)
+        return
+      }
+      const target = findMindmapTarget(body, mindmapJump)
+      if (target) {
+        scrollToChapter(target, 'auto')
+        const block = target.closest('.reading-block') || target
+        block.classList.add('reading-block--flash')
+        setTimeout(() => block.classList.remove('reading-block--flash'), 2400)
+      }
+      setMindmapJump(null)
+    }
+    frame = requestAnimationFrame(locate)
+    return () => cancelAnimationFrame(frame)
+  }, [mindmapJump, viewMode, currentTaskId])
   const [mountedDockTabs, setMountedDockTabs] = useState<{ chat: boolean; transcript: boolean }>({ chat: false, transcript: false })
   useEffect(() => {
     if (!canUseMindmap && viewMode === 'map') {
@@ -437,6 +526,8 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   const savedReader = useRef({ identity: '', key: '' })
   const readerVersion = `${currentTaskId}:${activeVersionId}`
   const readerIdentity = savedReader.current.identity === readerVersion ? savedReader.current.key : readerVersion
+  const [mindmapVisited, setMindmapVisited] = useState('')
+  useEffect(() => { setMindmapVisited('') }, [currentTaskId])
 
   useEffect(() => {
     if (source?.note_id === currentTaskId && source.version_id) {
@@ -550,47 +641,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     addQuotes([attachment], true)
   }, [activeVersionId, addQuotes, currentTaskId, currentTaskTitle])
 
-  const [translatingCaptions, setTranslatingCaptions] = useState(false)
-
-  const handleTranslateCaptions = useCallback(async (options?: { force?: boolean }) => {
-    if (!currentTaskId || translatingCaptions) return
-    const force = Boolean(options?.force)
-    setTranslatingCaptions(true)
-    try {
-      const res = await translateNoteCaptions(currentTaskId, { force })
-      if (Array.isArray(res?.segments) && res.segments.length > 0) {
-        useTaskStore.setState(state => ({
-          tasks: state.tasks.map(t =>
-            t.id === currentTaskId
-              ? {
-                  ...t,
-                  transcript: {
-                    ...(t.transcript || { full_text: '', language: '', raw: null, segments: [] }),
-                    segments: res.segments,
-                  },
-                }
-              : t,
-          ),
-        }))
-        if (force) {
-          toast.success(
-            res.missing_count && res.missing_count > 0
-              ? `已重译 ${res.translated_count ?? 0}/${res.total_count ?? res.segments.length} 句字幕（剩余可再次补译）`
-              : '已重新翻译全部字幕',
-          )
-        } else if (res.missing_count && res.missing_count > 0) {
-          toast.success(`已翻译 ${res.translated_count ?? 0}/${res.total_count ?? res.segments.length} 句字幕（剩余可再次点击补译）`)
-        } else {
-          toast.success(res.cached ? '已加载字幕中文译文' : '字幕已翻译为中英双语')
-        }
-      }
-    } catch (err) {
-      const detail = (err as { response?: { data?: { detail?: string } }; msg?: string; message?: string })
-      toast.error(detail?.response?.data?.detail || detail?.msg || detail?.message || '字幕翻译失败，请稍后重试')
-    } finally {
-      setTranslatingCaptions(false)
-    }
-  }, [currentTaskId, translatingCaptions])
+  useCaptionTranslationSync(currentTask?.status === 'SUCCESS' && currentTask.transcript?.segments?.length ? currentTaskId : null)
 
   const mediaSpliceSegments = useMemo(() => {
     if (Array.isArray(mediaInfo?.concat_segments) && mediaInfo.concat_segments.length >= 2) {
@@ -880,7 +931,9 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
 
   const handleSaveStructuredDocument = useCallback(async (nextDoc: StructuredNoteDocument) => {
     if (!currentTask || !isLatestEditableVersion) return
-    const result = await persistStructuredUpdate(nextDoc, 'edit')
+    const request = persistStructuredUpdate(nextDoc, 'edit')
+    pendingEdit.current = request.then(() => true, () => false)
+    const result = await request
     if (!result) return
     const base = structuredHistory ?? loadEditHistory(currentTask.id, 'structured', structuredNote || result.savedDoc)
     const nextHistory = pushEditHistory(currentTask.id, 'structured', base, result.savedDoc)
@@ -891,7 +944,9 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
 
   const handleSaveLegacyMarkdown = useCallback(async (nextMarkdown: string) => {
     if (!currentTask || !isLatestEditableVersion || savingNoteEdit) return
-    const result = await persistMarkdownUpdate(nextMarkdown, 'edit')
+    const request = persistMarkdownUpdate(nextMarkdown, 'edit')
+    pendingEdit.current = request.then(() => true, () => false)
+    const result = await request
     if (!result) return
     const base = markdownHistory ?? loadEditHistory(currentTask.id, 'markdown', selectedContent)
     const nextHistory = pushEditHistory(currentTask.id, 'markdown', base, result.savedMarkdown)
@@ -899,6 +954,15 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
     setMarkdownHistory(nextHistory)
     applySavedTask(result.updated)
   }, [applySavedTask, currentTask, isLatestEditableVersion, markdownHistory, persistMarkdownUpdate, savingNoteEdit, selectedContent])
+
+  // 点“完成”时正在编辑的一段会先保存；保存失败则留在编辑状态，文字不丢
+  const handleEditing = useCallback(async (editing: boolean) => {
+    if (!editing && !await pendingEdit.current) {
+      pendingEdit.current = Promise.resolve(true)
+      return
+    }
+    setNoteEditMode(editing)
+  }, [])
 
   const handleStepEditHistory = useCallback(async (delta: -1 | 1) => {
     if (!currentTask || !isLatestEditableVersion || historyBusyRef.current || savingNoteEdit) return
@@ -1000,6 +1064,34 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
   }
 
   const effectiveViewMode = canUseMindmap ? viewMode : 'preview'
+  const readingActive = hasReadableBody && effectiveViewMode === 'preview'
+  const editControls = noteEditMode && isLatestEditableVersion && readingActive && (
+    <ReaderEditHistory canUndo={canUndoEdit} canRedo={canRedoEdit} saving={savingNoteEdit} onStep={delta => void handleStepEditHistory(delta)} />
+  )
+  const readerActions = (
+    <ReaderActions
+      disabled={!readingActive}
+      editable={isLatestEditableVersion}
+      editing={noteEditMode && readingActive}
+      onEditing={next => void handleEditing(next)}
+      studying={readingActive && studyTask === currentTaskId}
+      onStudying={next => setStudyTask(next ? currentTaskId || '' : '')}
+    />
+  )
+  // 旧的教程笔记逐篇换成步骤版；显示不会自动改变
+  const canConvertSteps = Boolean(structuredNote && structuredNote.note_style === 'tutorial' && isLatestEditableVersion && !isCollectionOverview(currentTask)
+    && !structuredNote.sections.some(section => section.blocks?.some(block => block.type === 'steps')))
+  const hasTimedTranscript = Boolean(currentTask.transcript?.segments?.some(segment => segment.end > 0))
+  const extraActions = canConvertSteps ? [{
+    label: upgradingStructured ? '正在换成步骤版…' : '换成步骤版',
+    icon: <ListOrdered />,
+    disabled: upgradingStructured || !hasTimedTranscript,
+    description: hasTimedTranscript ? undefined : '这篇笔记没有带时间的字幕，不能换成步骤版',
+    onSelect: () => setCostAction({ taskId: currentTask.id }),
+  }] : []
+  const canFillGap = isLatestEditableVersion && hasTimedTranscript
+  const costGap = costAction?.gap
+  const costRange = costGap ? `${formatSeconds(costGap.start)}–${formatSeconds(costGap.end)}` : ''
   const showProgressCanvas = !hasAnyReadableVersion && currentTask.status !== 'SUCCESS'
 
   return (
@@ -1023,80 +1115,26 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
       viewMode={effectiveViewMode}
       setViewMode={next => {
         if (next === 'map' && !canUseMindmap) return
+        // 再回到正文时停在离开的位置，不重复上一次定位
+        if (next === 'map') { setStructuredAnchor(null); setMindmapVisited(readerIdentity) }
         setViewMode(next)
       }}
+      editControls={editControls}
+      readerActions={readerActions}
+      extraActions={extraActions}
     >
       <ReadingChatLayout mode={layoutMode} dockKind={rightDockTab === 'transcript' ? 'transcript' : 'chat'} onCloseChat={handleCloseRightDock} reader={
         <div className="reading-note-column relative flex min-h-0 min-w-0 flex-1 flex-col">
         {hasReadableBody ? (
           effectiveViewMode === 'map' ? (
             <div className="flex w-full flex-1 overflow-hidden bg-background">
-              <div className={'w-full'}>
-                <Suspense fallback={<div className="flex h-full w-full items-center justify-center text-sm text-muted-foreground">正在加载思维导图…</div>}>
-                  <MarkmapEditor
-                    value={mindmapMarkdown}
-                    onChange={() => {}}
-                    height="100%"
-                    title={noteTitle(currentTask, '思维导图')}
-                  />
-                </Suspense>
-              </div>
+              <Suspense fallback={<PanelSkeleton label="正在加载思维导图" />}>
+                {mindmapRoot && <MindmapView root={mindmapRoot} viewKey={currentTask.id} title={noteTitle(currentTask, '思维导图')} onOpenNode={openMindmapNode} />}
+              </Suspense>
             </div>
           ) : (
             <div className="flex flex-1 overflow-hidden bg-background">
-              <ReaderPane key={readerIdentity} taskId={currentTask.id} versionId={activeVersionId} content={selectedContent || structuredNote?.title || ''} title={noteTitle(currentTask, '笔记')}>
-                <div className="reader-study-entry">
-                  {isLatestEditableVersion && (
-                    noteEditMode ? (
-                      <div className="reader-edit-pill" role="toolbar" aria-label="编辑历史控制">
-                        <button
-                          type="button"
-                          className="reader-edit-pill-btn"
-                          disabled={!canUndoEdit || savingNoteEdit}
-                          aria-label="撤销"
-                          title="后退撤销 (Ctrl+Z)"
-                          onClick={() => void handleStepEditHistory(-1)}
-                        >
-                          <Undo2 size={14} strokeWidth={1.8} aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          className="reader-edit-pill-btn"
-                          disabled={!canRedoEdit || savingNoteEdit}
-                          aria-label="重做"
-                          title="前进重做 (Ctrl+Y)"
-                          onClick={() => void handleStepEditHistory(1)}
-                        >
-                          <Redo2 size={14} strokeWidth={1.8} aria-hidden="true" />
-                        </button>
-                        <span className="reader-edit-pill-sep" aria-hidden="true" />
-                        <button
-                          type="button"
-                          className="reader-edit-pill-btn is-close"
-                          aria-label="退出编辑模式"
-                          title="退出编辑 (Esc)"
-                          onClick={() => setNoteEditMode(false)}
-                        >
-                          <X size={14} strokeWidth={1.85} aria-hidden="true" />
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className="reader-edit-trigger"
-                        aria-label="进入编辑模式"
-                        title="编辑笔记（点击任意段落修改）"
-                        onClick={() => setNoteEditMode(true)}
-                      >
-                        <Pencil size={13.5} strokeWidth={1.8} aria-hidden="true" />
-                      </button>
-                    )
-                  )}
-                  <button type="button" className="reader-study-chip" aria-expanded={studyTask === currentTaskId}
-                    onClick={() => setStudyTask(old => old === currentTaskId ? '' : currentTaskId)}>
-                    <Headphones size={14} aria-hidden="true" />听要点
-                  </button>
-                </div>
+              <ReaderPane key={readerIdentity} resume={mindmapVisited === readerIdentity} taskId={currentTask.id} versionId={activeVersionId} content={selectedContent || structuredNote?.title || ''} title={noteTitle(currentTask, '笔记')} actions={<>{editControls}{readerActions}</>}>
                 {studyTask === currentTaskId && (
                   <Suspense fallback={null}>
                     <AudioStudyBar open scope="note" taskId={currentTaskId} title={currentTaskTitle}
@@ -1117,7 +1155,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                       type="button"
                       className="legacy-upgrade-btn"
                       disabled={upgradingStructured}
-                      onClick={() => void handleUpgradeStructured()}
+                      onClick={() => setCostAction({ taskId: currentTask.id })}
                     >
                       {upgradingStructured ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} strokeWidth={1.7} />}
                       <span>{upgradingStructured ? '正在升级结构化…' : '一键升级结构化笔记'}</span>
@@ -1146,7 +1184,10 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                       videoUrl={currentTask.formData?.video_url}
                       platform={currentTask.audioMeta?.platform || currentTask.formData?.platform}
                       videoId={currentTask.audioMeta?.video_id}
-                      checklistScopeKey={`${currentTask.id}:${activeVersionId}`}
+                      checklistScopeKey={`${currentTask.id}:${progressVersionId(Array.isArray(taskVersions) ? taskVersions : [], activeVersionId)}`}
+                      frames={evidenceFrames}
+                      fillingGap={fillingGap}
+                      onFillGap={canFillGap ? askFillGap : undefined}
                       initialQuizAnswers={quizAnswers}
                       userAnnotations={userAnnotations}
                       focusAnchor={structuredAnchor}
@@ -1161,7 +1202,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
                     />
                   ) : (
                     <>
-                      <Suspense fallback={<div className="py-6 text-xs text-muted-foreground">正在加载正文…</div>}>
+                      <Suspense fallback={<ReaderBodySkeleton />}>
                         <LegacyMarkdownBody
                           content={selectedContent}
                           baseURL={baseURL}
@@ -1234,7 +1275,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
           </div>
         ) : showProgressCanvas ? (
           <div className="flex flex-1 overflow-hidden bg-background">
-            <Suspense fallback={<div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">正在加载生成进度…</div>}>
+            <Suspense fallback={<PanelSkeleton label="正在加载生成进度" />}>
               <GenerationProgress
                 task={currentTask}
                 onRetry={() => retryTask(currentTask.id)}
@@ -1312,7 +1353,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
           <div className="reading-dock-panes">
             <div className="reading-dock-pane" hidden={rightDockTab !== 'chat'}>
               {(rightDockTab === 'chat' || mountedDockTabs.chat) && (
-                <Suspense fallback={<div className="flex h-full items-center justify-center text-xs text-muted-foreground">正在加载阅读助手…</div>}>
+                <Suspense fallback={<PanelSkeleton label="正在加载阅读助手" />}>
                   <ChatPanel
                     key={currentTask.id}
                     taskId={currentTask.id}
@@ -1327,15 +1368,13 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
             </div>
             <div className="reading-dock-pane" hidden={rightDockTab !== 'transcript'}>
               {(rightDockTab === 'transcript' || mountedDockTabs.transcript) && (
-                <Suspense fallback={<div className="flex h-full items-center justify-center text-xs text-muted-foreground">正在加载原文参照…</div>}>
+                <Suspense fallback={<PanelSkeleton label="正在加载原文参照" />}>
                   <TranscriptViewer
                     taskId={currentTask.id}
                     baseURL={baseURL}
                     highlightTime={transcriptJumpTime}
                     mediaAvailable={playerAvailable}
                     playerOpen={miniPlayerOpen}
-                    translatingCaptions={translatingCaptions}
-                    onTranslateCaptions={handleTranslateCaptions}
                     onSeekTime={handleTranscriptSeekTime}
                     onTogglePlayer={handleTranscriptTogglePlayer}
                     onClose={handleCloseRightDock}
@@ -1367,6 +1406,17 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status }) => {
             }} />
           </Suspense>
         )}
+        <RegenerateConfirmDialog
+          open={costAction?.taskId === currentTask.id}
+          onOpenChange={open => { if (!open) setCostAction(null) }}
+          disabled={!targetProvider || !targetModel}
+          title={costGap ? `补上 ${costRange}？` : structuredNote ? '换成步骤版？' : '升级为结构化笔记？'}
+          description={!targetProvider || !targetModel ? '还没有可用的生成模型，请先在设置里选择。'
+            : costGap ? `向 ${targetModel} 发送一次请求，会产生模型费用。只补这一段，已有步骤不变；结果存为新版本。`
+              : `用 ${targetModel} 按已保存的字幕重新生成，会产生模型费用，长视频会分几次请求。结果存为新版本，原有版本保留。`}
+          confirmLabel={costGap ? '补上' : '重新生成'}
+          onConfirm={() => { void (costGap ? handleFillGap(costGap) : handleUpgradeStructured()) }}
+        />
         {emptyDetailsOpen && (
           <Suspense fallback={null}>
             <GenerationDetailsDialog

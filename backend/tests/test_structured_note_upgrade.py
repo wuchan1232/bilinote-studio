@@ -182,12 +182,13 @@ class StructuredNoteSchemaTests(unittest.TestCase):
         self.assertIn('- [ ] 准备测试视频素材', md)
         self.assertIn('> **[高频避坑 · 原片 00:25]** Node 18 缺少原生 fetch 特性会导致构建失败。', md)
 
-    def test_structured_prompt_differentiates_tutorial_and_knowledge_checklist_rules(self):
+    def test_structured_prompt_puts_tutorial_prerequisites_in_the_task_card(self):
         from app.gpt import prompt_builder
         tutorial_prompt = prompt_builder.generate_structured_prompt('安装教程', '00:10 - 安装 Node 22', '', ['link'], 'tutorial')
         knowledge_prompt = prompt_builder.generate_structured_prompt('架构原理', '00:10 - 讲解锁机制', '', ['link'], 'knowledge')
-        self.assertIn('checklist', tutorial_prompt)
-        self.assertIn('归纳自查项', tutorial_prompt)
+        # 前置条件改写进开工卡 task.needs，不再另列自查清单
+        self.assertNotIn('checklist', tutorial_prompt)
+        self.assertIn('"needs"', tutorial_prompt)
         self.assertIn('不要生成 checklist 块', knowledge_prompt)
 
 

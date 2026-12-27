@@ -6,6 +6,7 @@ import { CancelGenerationDialog, RegenerateConfirmDialog } from '@/components/Re
 import { useDistillQueueStore } from '@/store/distillQueueStore'
 import { openNoteSource } from '@/utils/openNoteSource'
 import type { DistillJobRecord, DistillNotificationMode, JobKind } from '@/utils/distillNotifications'
+import Segmented from '@/components/ui/segmented'
 import './distill-queue.css'
 
 interface DistillQueuePanelProps {
@@ -174,21 +175,7 @@ export default function DistillQueuePanel({
         </div>
 
         <div className="distill-queue-header-actions">
-          <div className="distill-notify-switch" role="radiogroup" aria-label="完成提醒方式">
-            {NOTIFY_OPTIONS.map(option => (
-              <button
-                key={option.value}
-                type="button"
-                role="radio"
-                aria-checked={notificationMode === option.value}
-                title={option.title}
-                className="distill-notify-option"
-                onClick={() => setNotificationMode(option.value)}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
+          <Segmented kind="radio" label="完成提醒方式" className="codex-segmented--compact" value={notificationMode} onChange={setNotificationMode} options={NOTIFY_OPTIONS} />
 
           {variant === 'popover' && onClose && (
             <button

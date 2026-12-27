@@ -90,16 +90,6 @@ assert.equal(mod.resolveStructuredNote({ structured: sampleDoc }, '# markdown')?
 assert.equal(mod.resolveStructuredNote(null, JSON.stringify(sampleDoc))?.title, '测试标题')
 assert.equal(mod.resolveStructuredNote(null, '# 纯文本标题\n\n正文'), null)
 assert.equal(mod.sectionPlainSummary(sampleDoc.sections[0]), '核心结论\n主干内容。\n连接数过高 → 上下文切换雪崩\n环境准备自查：安装 Node.js 22')
-const sampleMindmap = mod.structuredNoteToMindmapMarkdown(sampleDoc)
-assert(
-  sampleMindmap.includes('# 测试标题')
-  && sampleMindmap.includes('## 第一节 (00:10)')
-  && sampleMindmap.includes('- **核心结论**')
-  && sampleMindmap.includes('- 因果链：连接数过高 → 上下文切换雪崩')
-  && sampleMindmap.includes('- [自查] 安装 Node.js 22')
-  && sampleMindmap.includes('- 高频避坑')
-  && sampleMindmap.includes('  - [避坑] maxLifetime 必须短于 wait_timeout'),
-)
 
 const accentBundled = await build({
   entryPoints: [fileURLToPath(new URL('../src/store/accentStore.ts', import.meta.url))],

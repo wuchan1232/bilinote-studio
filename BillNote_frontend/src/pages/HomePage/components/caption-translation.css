@@ -1,0 +1,14 @@
+.caption-bar { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 40px; padding: 5px 10px; border-bottom: 1px solid var(--surface-hairline); font-size: 12px; }
+.caption-bar-message { flex: 1 1 110px; min-width: 0; color: var(--muted-foreground); line-height: 1.45; font-variant-numeric: tabular-nums; }
+.caption-bar-message.is-error { color: var(--destructive); }
+.caption-bar > button, .caption-bar-confirm button { flex-shrink: 0; height: 26px; padding: 0 10px; border-radius: 8px; color: var(--foreground); background: var(--surface-hover); transition: background-color 140ms var(--ease-apple); }
+.caption-bar > button:hover:not(:disabled), .caption-bar-confirm button:hover { background: var(--surface-selected); }
+.caption-bar > button:disabled { opacity: .5; }
+.caption-bar button.is-primary { background: var(--action-primary-bg, var(--primary)); color: var(--action-primary-fg, var(--primary-foreground)); }
+.caption-bar button.is-primary:hover:not(:disabled) { background: var(--action-primary-bg, var(--primary)); filter: brightness(1.06); }
+.caption-bar button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.caption-bar-confirm { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 6px; }
+.caption-bar-confirm span { flex: 1 1 160px; line-height: 1.45; }
+.caption-bar-progress { position: absolute; left: 0; bottom: -1px; height: 2px; background: var(--primary); transition: width 300ms var(--ease-apple); }
+html[data-reduced-motion=true] .caption-bar-progress { transition: none; }
+@media (prefers-reduced-motion: reduce) { .caption-bar-progress { transition: none; } }

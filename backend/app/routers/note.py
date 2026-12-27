@@ -234,6 +234,9 @@ def run_note_task(task_id: str, video_url: str, platform: str, quality: Download
             if versions and isinstance(versions[0], dict):
                 recorder.bind_version(versions[0].get('ver_id'))
             recorder.finish('succeeded')
+        # 笔记已保存，翻译在后台进行；先登记再报告完成，界面打开笔记时就能看到进度
+        from app.services.caption_translation import auto_start
+        auto_start(task_id, output_language)
         NoteGenerator._update_status(task_id, TaskStatus.SUCCESS)
         note_storage.complete_save_recovery(task_id)
         try:
@@ -1061,6 +1064,38 @@ def upgrade_note_structured(task_id: str, data: UpgradeStructuredRequest):
     except Exception:
         logger.exception("存量笔记升级结构化版本失败 task_id=%s", task_id)
         return R.error("升级未完成，原笔记内容未修改，请检查模型配置后重试", code=500)
+
+
+class FillGapRequest(BaseModel):
+    version_id: str = Field(min_length=1, max_length=100)
+    gap_id: str = Field(min_length=1, max_length=40)
+    provider_id: str = Field(min_length=1, max_length=100)
+    model_name: str = Field(min_length=1, max_length=200)
+    protocol: Optional[Literal['openai-chat', 'openai-responses', 'anthropic', 'gemini']] = None
+
+
+@router.post("/notes/{task_id}/fill-gap")
+def fill_note_gap(task_id: str, data: FillGapRequest):
+    from app.services.note_upgrade import fill_gap
+    from app.utils.ai_errors import SafeAIError
+    try:
+        note_storage.valid_id(task_id)
+        with _active_lock:
+            if task_id in _active_tasks or _queued_job(task_id) is not None:
+                return R.error("此笔记正在生成，请等待完成后再补", code=409)
+            _active_tasks.add(task_id)
+        try:
+            return R.success(fill_gap(task_id, **data.model_dump()))
+        finally:
+            with _active_lock:
+                _active_tasks.discard(task_id)
+    except SafeAIError as exc:
+        return R.error(str(exc), code=502, data={'details': exc.details})
+    except (ValueError, FileNotFoundError) as exc:
+        return R.error(str(exc), code=400)
+    except Exception:
+        logger.exception("补写漏掉的步骤失败 task_id=%s", task_id)
+        return R.error("没有补上，原笔记没有修改，请检查模型后重试", code=500)
 
 
 # 媒体流与学习状态路由已独立拆分至 app/domains/media/router.py 与 app/domains/learning/router.py，

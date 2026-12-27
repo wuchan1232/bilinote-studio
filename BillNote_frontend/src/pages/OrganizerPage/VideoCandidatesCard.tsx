@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { AlertTriangle, CheckCircle2, ExternalLink, Film, Loader2, Play, Sparkles, X } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ChevronDown, ExternalLink, Film, Loader2, Play, Sparkles, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import PurposeModelPicker from '@/components/PurposeModelPicker'
 import ChoiceSelect from '@/components/ChoiceSelect'
@@ -45,6 +45,9 @@ function safeVideoHref(raw: string): string | undefined {
   return undefined
 }
 
+// 默认只露出前几条，避免候选列表把回答挤出视野
+const COLLAPSED_COUNT = 3
+
 const JOB_STATUS_LABELS: Record<string, string> = {
   QUEUED: '排队中',
   PARSING: '解析链接',
@@ -84,6 +87,7 @@ export default function VideoCandidatesCard({
   const [outputLanguage, setOutputLanguage] = useState<string>(defaultOutputLanguage)
   const [targetFolderId, setTargetFolderId] = useState<string>('default')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [expanded, setExpanded] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
 
@@ -192,6 +196,11 @@ export default function VideoCandidatesCard({
   const bilibiliBlocked = meta?.platform_status?.bilibili?.code === 'cookie_required'
   const canSubmit = validSelectedIds.length > 0 && Boolean(genModel?.provider_id && genModel?.model_name) && !submitting && !disabled
 
+  const visibleCandidates = expanded
+    ? candidates
+    : candidates.filter((cand, index) => index < COLLAPSED_COUNT || validSelectedIds.includes(cand.candidate_id))
+  const hiddenCount = candidates.length - visibleCandidates.length
+
   if (!candidates.length && !warnings.length) return null
 
   return (
@@ -201,6 +210,12 @@ export default function VideoCandidatesCard({
           <Film size={14} aria-hidden="true" />
           <span>发现候选视频 · {candidates.length} 条</span>
         </div>
+        {(hiddenCount > 0 || expanded) && candidates.length > COLLAPSED_COUNT && (
+          <button type="button" className="video-candidates-more" aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>
+            {expanded ? '收起' : `展开其余 ${hiddenCount} 条`}
+            <ChevronDown size={13} aria-hidden="true" />
+          </button>
+        )}
         {selectableIds.length > 0 && (
           <button
             type="button"
@@ -229,7 +244,7 @@ export default function VideoCandidatesCard({
 
       {candidates.length > 0 && (
         <div className="video-candidates-list" role="group" aria-label="勾选要蒸馏的视频">
-          {candidates.map(cand => {
+          {visibleCandidates.map(cand => {
             const cbId = `${baseId}-${cand.candidate_id}`
             const job = getCandidateJob(cand)
             const jobActive = job ? isJobActiveStatus(job.status) : false
@@ -239,10 +254,11 @@ export default function VideoCandidatesCard({
             const checked = validSelectedIds.includes(cand.candidate_id)
             const href = safeVideoHref(cand.url)
             const duration = formatDuration(cand.duration_seconds)
+            const hasStatus = cand.already_imported || Boolean(job) || Boolean(cand.enqueued_task_id)
             const platformLabel = cand.platform === 'bilibili' ? 'B 站' : cand.platform === 'youtube' ? 'YouTube' : cand.platform
 
             return (
-              <article className={`video-cand-card${checked ? ' is-checked' : ''}`} key={cand.candidate_id}>
+              <article className={`video-cand-card${checked ? ' is-checked' : ''}`} key={cand.candidate_id} title={cand.summary || undefined}>
                 <div className="video-cand-check">
                   {selectable ? (
                     <label className="video-cand-checkbox-label" htmlFor={cbId}>
@@ -277,12 +293,12 @@ export default function VideoCandidatesCard({
                   <div className="video-cand-title-row">
                     <span className={`video-cand-platform is-${cand.platform}`}>{platformLabel}</span>
                     {href ? (
-                      <a className="video-cand-title" href={href} target="_blank" rel="noopener noreferrer">
-                        {cand.title}
+                      <a className="video-cand-title" href={href} title={cand.title} target="_blank" rel="noopener noreferrer">
+                        <span>{cand.title}</span>
                         <ExternalLink size={11} aria-hidden="true" />
                       </a>
                     ) : (
-                      <strong className="video-cand-title">{cand.title}</strong>
+                      <strong className="video-cand-title" title={cand.title}><span>{cand.title}</span></strong>
                     )}
                   </div>
 
@@ -292,9 +308,7 @@ export default function VideoCandidatesCard({
                     {cand.published_at && <span>{cand.published_at}</span>}
                   </div>
 
-                  {cand.summary && <p className="video-cand-summary">{cand.summary}</p>}
-
-                  <div className="video-cand-status-row">
+                  {hasStatus && <div className="video-cand-status-row">
                     {cand.already_imported && cand.existing_task_id && (
                       <>
                         <span className="video-cand-badge is-imported">已入库</span>
@@ -349,7 +363,7 @@ export default function VideoCandidatesCard({
                         </button>
                       </div>
                     )}
-                  </div>
+                  </div>}
                 </div>
               </article>
             )
@@ -357,7 +371,7 @@ export default function VideoCandidatesCard({
         </div>
       )}
 
-      {candidates.length > 0 && (
+      {validSelectedIds.length > 0 && (
         <footer className="video-candidates-footer">
           <div className="video-candidates-controls">
             <PurposeModelPicker
@@ -373,6 +387,8 @@ export default function VideoCandidatesCard({
             />
             <ChoiceSelect
               label="笔记风格"
+              className="choice-compact"
+              menuClassName="choice-menu-compact"
               value={style}
               disabled={submitting || disabled}
               onChange={setStyle}
@@ -380,6 +396,8 @@ export default function VideoCandidatesCard({
             />
             <ChoiceSelect
               label="输出语言"
+              className="choice-compact"
+              menuClassName="choice-menu-compact"
               value={outputLanguage}
               disabled={submitting || disabled}
               onChange={setOutputLanguage}
@@ -390,6 +408,8 @@ export default function VideoCandidatesCard({
             />
             <ChoiceSelect
               label="目标文件夹"
+              className="choice-compact"
+              menuClassName="choice-menu-compact"
               value={targetFolderId}
               disabled={submitting || disabled}
               onChange={setTargetFolderId}
@@ -410,9 +430,7 @@ export default function VideoCandidatesCard({
               </p>
             ) : (
               <p className="video-candidates-cost-hint">
-                {validSelectedIds.length > 0
-                  ? `将调用「${genModel.model_name}」依次蒸馏 ${validSelectedIds.length} 条视频（按所选生成模型计费）`
-                  : `默认使用「${genModel.model_name}」生成笔记，请先勾选上方视频`}
+                将调用「{genModel.model_name}」依次蒸馏 {validSelectedIds.length} 条视频（按所选生成模型计费）
               </p>
             )}
 
@@ -423,7 +441,7 @@ export default function VideoCandidatesCard({
               onClick={() => void handleEnqueue()}
             >
               {submitting ? <Loader2 size={13} className="organizer-spin" aria-hidden="true" /> : <Sparkles size={13} aria-hidden="true" />}
-              {validSelectedIds.length > 0 ? `批量生成笔记（${validSelectedIds.length}）` : '批量生成笔记'}
+              生成笔记（{validSelectedIds.length}）
             </button>
           </div>
 

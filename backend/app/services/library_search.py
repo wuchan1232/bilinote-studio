@@ -155,6 +155,13 @@ def _structured_sections(doc):
                     joined = '\n'.join(lines)
                     parts.append(joined)
                     body_parts.append(joined)
+            elif btype == 'steps':
+                from app.models.structured_note import steps_plain_text
+                txt = steps_plain_text(blk)
+                if txt:
+                    categories.add('body')
+                    parts.append(txt)
+                    body_parts.append(txt)
             elif btype == 'checklist':
                 items = [_spans_text(item.get('spans') if isinstance(item, dict) else None) for item in blk.get('items') or []]
                 items = [s for s in items if s]

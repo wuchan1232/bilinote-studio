@@ -351,6 +351,30 @@ class OrganizerSessionsTest(unittest.TestCase):
         self.assertTrue(cands[1]['already_imported'])
         self.assertEqual(cands[1]['existing_task_id'], 'a')
 
+    def test_video_candidates_are_capped_per_turn(self):
+        """一轮内多次搜索最多登记并返回 8 条；满额后不再请求搜索，模型也看不到界面上没有的视频。"""
+        limits = []
+
+        def fake_search(query, platforms=None, limit=6):
+            limits.append(limit)
+            return {'query': query, 'warnings': [], 'platform_status': {}, 'candidates': [
+                {'platform': 'youtube', 'video_id': f'{query}{i}', 'url': f'https://www.youtube.com/watch?v={query}{i}',
+                 'title': f'{query} {i}', 'author': '', 'duration_seconds': 60, 'published_at': '', 'thumbnail': '',
+                 'summary': '', 'already_imported': False, 'existing_task_id': None}
+                for i in range(limit)]}
+
+        registry, sink = {}, []
+        with patch.object(video_search, 'search_videos', side_effect=fake_search):
+            first = organizer._run_video_search_tool({'query': 'a'}, registry, sink)
+            second = organizer._run_video_search_tool({'query': 'b', 'limit': 10}, registry, sink)
+            third = organizer._run_video_search_tool({'query': 'c'}, registry, sink)
+
+        self.assertEqual(limits, [6, 8])
+        self.assertEqual([len(r['candidates']) for r in (first, second, third)], [6, 2, 0])
+        self.assertTrue(third['limit_reached'])
+        self.assertEqual(len(sink), 8)
+        self.assertEqual(set(registry), {c['candidate_id'] for c in sink})
+
     def test_unsupported_tool_calling_returns_clear_guidance(self):
         """上游模型不支持原生 tools 时：整理/搜视频给出清晰切换引导；普通问答降级首轮关键词预检。"""
         from app.utils.ai_errors import SafeAIError

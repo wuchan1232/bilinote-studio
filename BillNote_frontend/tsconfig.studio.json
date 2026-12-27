@@ -38,6 +38,8 @@
     "src/components/McpSettings.tsx",
     "src/pages/HomePage/components/LibrarySearch.tsx",
     "src/pages/HomePage/components/NoteHistory.tsx",
+    "src/pages/HomePage/components/MarkmapComponent.tsx",
+    "src/pages/HomePage/components/mindmapExport.ts",
     "src/pages/HomePage/components/RenameNoteDialog.tsx",
     "src/pages/HomePage/components/StructuredNoteReader/**/*.ts",
     "src/pages/HomePage/components/StructuredNoteReader/**/*.tsx",

@@ -1,14 +1,16 @@
+import { captionPreviewEndpoint } from './captionPreview'
 import type { AxiosAdapter } from 'axios'
 import type { Task } from '@/store/taskStore'
 import type { NoteLibraryEntry } from '@/services/noteLibrary'
 import type { ChatMessage } from '@/services/chat'
 import { estimateLocalContext } from '@/utils/aiSettings'
-import type { OrganizerOperation, OrganizerPlan, OrganizerScope, OrganizerRetentionPreview } from '@/services/organizer'
+import type { OrganizerOperation, OrganizerPlan, OrganizerScope, OrganizerRetentionPreview, VideoCandidate } from '@/services/organizer'
 import type { GroqConnection } from '@/services/transcriber'
 import { advanceGenerationFixture, fixtureDelay, generationScenario, generationTransportFailure, hasGenerationFixture, startGenerationFixture } from './generationPreview'
 import { imageReaderContent } from './imageReaderFixture'
 import { diagnosticsEndpoint, diagnosticsPreview, diagnosticsTaskId } from './diagnosticsPreview'
 import { structuredPreviewDoc } from './structuredPreviewFixture'
+import { tutorialEndpoint, tutorialPreview, tutorialTasks } from './tutorialPreviewFixture'
 import { spansPlainText, type StructuredNoteDocument, type StructuredSection } from '@/types/structuredNote'
 import {
   cancelPreviewJob,
@@ -19,7 +21,7 @@ import {
 } from './previewJobsMock'
 
 const imageReaderPreview = new URLSearchParams(location.search).get('images') === '1'
-export const PREVIEW_STORAGE_KEY = diagnosticsPreview ? 'bilinote-diagnostics-synthetic-v1' : imageReaderPreview ? 'bilinote-image-reader-synthetic-v3' : generationScenario ? 'bilinote-generation-preview-synthetic-v1' : 'bilinote-ui-preview-synthetic-v3'
+export const PREVIEW_STORAGE_KEY = tutorialPreview ? 'bilinote-tutorial-preview-synthetic-v1' : diagnosticsPreview ? 'bilinote-diagnostics-synthetic-v1' : imageReaderPreview ? 'bilinote-image-reader-synthetic-v3' : generationScenario ? 'bilinote-generation-preview-synthetic-v1' : 'bilinote-ui-preview-synthetic-v3'
 export const PREVIEW_DEFAULTS_KEY = 'bilinote-preview-purpose-initialized-v1'
 export const PREVIEW_SETTINGS_KEY = 'bilinote-preview-settings-v1'
 export const PREVIEW_ORGANIZER_KEY = 'bilinote-organizer-preview-sessions-v1'
@@ -43,7 +45,7 @@ interface PreviewBody {
   id?: string; base_url?: string; api_key?: string; type?: string; logo?: string; enabled?: number | boolean; url?: string; cookie?: string;
   section_id?: string; annotation_id?: string; selected_key?: string; mastered?: boolean;
   question?: string; context_mode?: string; attachments?: { type: string; name: string; text?: string; data_url?: string }[];
-  tasks?: Task[]; video_url?: string; platform?: string; quality?: string; style?: string;
+  structured?: StructuredNoteDocument; markdown?: string; tasks?: Task[]; video_url?: string; platform?: string; quality?: string; style?: string;
   transcriber_type?: string; groq_model?: string; groq_connection?: GroqConnection; whisper_model_size?: string; mlx_whisper_model_size?: string; model_size?: string; target?: string
 }
 interface PreviewSettings { groq_model: string; transcriber_type: string; whisper_model_size: string; mlx_whisper_model_size: string; custom: Record<string, string>; downloaded: string[] }
@@ -260,6 +262,7 @@ ${sample.practice}
 ## 05 · 记录与回顾
 
 记录本次练习的结果、遇到的问题和下一步。下次复习时先回答问题，再回看资料。`
+const previewCover = (text: string, hue: number) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="hsl(${hue} 45% 38%)"/><text x="160" y="100" fill="#fff" font-size="26" font-family="sans-serif" text-anchor="middle">${text}</text></svg>`)}`
 const syntheticTask = (id: string, title: string, modelName = sampleModel): Task => {
   const sample = sampleForTitle(title)
   const useStructured = !imageReaderPreview && id === 'ui-general-1'
@@ -267,12 +270,12 @@ const syntheticTask = (id: string, title: string, modelName = sampleModel): Task
   id, status: 'SUCCESS', createdAt: new Date().toISOString(), archived_at: null,
   markdown: [{ ver_id: 'preview-v1', content: imageReaderPreview && id === 'ui-general-1' ? imageReaderContent : sampleContent(sample), ...(useStructured ? { structured: structuredPreviewDoc } : {}), style: useStructured ? 'knowledge' : 'tutorial', model_name: modelName, created_at: new Date().toISOString() }],
   transcript: { full_text: `模拟原文：${sample.overview}${sample.steps.join('')}`, language: 'zh', raw: null, segments: [{ start: 0, end: 15, text: sample.overview }, { start: 15, end: 30, text: sample.steps.join('') }, ...(useStructured ? [{ start: 728, end: 760, text: '12:08 讲解数据库连接池核心原理：单核同一时刻只能跑单线程，连接数超过并发上限会引发上下文切换雪崩。' }, { start: 840, end: 870, text: '14:05 实测对比：8 核机器把连接数从 20 拉到 200 后 TPS 从 4500 暴跌到 1100。' }, { start: 1300, end: 1360, text: '21:40 慢查询未命中索引触发全表扫描锁，80 ms 单次查询在高并发下照样阻塞队列。' }, { start: 2055, end: 2100, text: '34:15 补坑提示：客户端 maxLifetime 必须比数据库 wait_timeout 短 60 秒以上。' }] : [])] },
-  audioMeta: { title, cover_url: '', duration: useStructured ? 2700 : 720, file_path: '', platform: 'local', raw_info: null, video_id: 'sample' },
+  audioMeta: { title, cover_url: useStructured ? previewCover('示例封面', 215) : '', duration: useStructured ? 2700 : 720, file_path: '', platform: 'local', raw_info: useStructured ? { cover_strategy: 'ten-percent', uploader: '示例讲师' } : null, video_id: 'sample' },
   formData: { video_url: '/sample.mp4', platform: 'local', quality: 'medium', model_name: modelName, provider_id: 'preview-1', style: useStructured ? 'knowledge' : 'tutorial', link: false, screenshot: false },
   }
 }
 const initialState = (): PreviewState => ({
-  sample_version: 5,
+  sample_version: 6,
   tasks: new URLSearchParams(location.search).get('empty') === '1' ? [] : samples.map((sample, index) => ({ ...syntheticTask(`ui-general-${index + 1}`, sample.title), ...(index === 6 ? { status: 'FAILED', markdown: '' } : {}), archived_at: index === 7 ? '2026-10-01T00:00:00Z' : null })),
   folders: [{ id: 'default', name: '默认文件夹' }, { id: 'office', name: '办公效率' }, { id: 'learning', name: '学习方法' }],
   assignments: { 'ui-general-1': 'learning', 'ui-general-2': 'office', 'ui-general-9': 'office' },
@@ -295,25 +298,30 @@ try {
   }
 } catch { /* Corrupt preview state falls back to synthetic examples. */ }
 // Add the new fixture once, without replacing any existing notes, folders or settings.
-if (state.sample_version !== 5) {
+if (state.sample_version !== 6) {
   if (state.tasks.length && !state.tasks.some(task => task.id === 'ui-general-9')) {
     state.tasks.push(syntheticTask('ui-general-9', samples[8].title))
     state.assignments['ui-general-9'] = 'office'
     if (!state.entries['ui-general-2']) state.entries['ui-general-2'] = { ...blankEntry(), favorite: true }
   }
   const firstTask = state.tasks.find(task => task.id === 'ui-general-1')
+  if (firstTask && !firstTask.audioMeta.cover_url) firstTask.audioMeta = syntheticTask('ui-general-1', firstTask.audioMeta.title).audioMeta
   if (firstTask && !imageReaderPreview && Array.isArray(firstTask.markdown) && firstTask.markdown[0]) {
     const firstVersion = firstTask.markdown[0] as { structured?: StructuredNoteDocument }
     if ((firstVersion.structured?.sections?.length ?? 0) < structuredPreviewDoc.sections.length) {
       firstVersion.structured = clone(structuredPreviewDoc)
     }
   }
-  state.sample_version = 5
+  state.sample_version = 6
   try { localStorage.setItem(PREVIEW_STORAGE_KEY, JSON.stringify(state)) } catch { /* Migration remains usable in this tab. */ }
 }
 const persist = () => { try { localStorage.setItem(PREVIEW_STORAGE_KEY, JSON.stringify(state)) } catch { /* This tab remains usable without persistence. */ } }
 if (diagnosticsPreview && !state.tasks.some(task => task.id === diagnosticsTaskId)) {
   state.tasks.unshift({ ...syntheticTask(diagnosticsTaskId, '保存失败但正文可读（合成示例）'), status: 'FAILED', statusMessage: '合成示例：索引保存失败，正文已保留' })
+  persist()
+}
+if (tutorialPreview && !state.tasks.some(task => task.id === 'ui-tutorial-1')) {
+  state.tasks.unshift(...tutorialTasks())
   persist()
 }
 // Named models exercise the controls; requests still terminate in this mock adapter.
@@ -543,11 +551,17 @@ const retentionEndpoint = (url: string, method: string, body: PreviewBody) => {
   evictSessions(preview); retentionState.limit = body.limit
   const result = retentionInfo(); saveRetentionReceipt(body, signature, result); return result
 }
-const sessionHistory = (session: PreviewSession, role: string, content: string) => {
-  const message = { id: crypto.randomUUID(), role, content, created_at: Date.now() / 1000 }
+const sessionHistory = (session: PreviewSession, role: string, content: string, planId?: string, extra: { video_candidates?: VideoCandidate[] } = {}) => {
+  const message = { id: crypto.randomUUID(), role, content, created_at: Date.now() / 1000, ...(planId ? { plan_id: planId } : {}), ...extra }
   session.history.push(message)
   session.messages = session.history.map(item => ({ id: item.id, role: item.role, text: item.content }))
 }
+const previewVideos = (): VideoCandidate[] => ['连接池参数怎么定', '慢查询排查实战', '行锁等待与死锁分析', '索引设计常见误区', '线上压测完整流程', '事务隔离级别讲解', '读写分离落地经验', '缓存与数据库一致性'].map((title, index) => ({
+  candidate_id: `vc_preview_${index}`, platform: index % 2 ? 'youtube' : 'bilibili', video_id: `preview${index}`,
+  url: `https://example.invalid/video/${index}`, title: `【示例】${title}：从原理到上线检查的完整讲解`, author: `示例频道 ${index + 1}`,
+  duration_seconds: 420 + index * 187, published_at: `2026-0${index + 1}-12`, thumbnail: index === 2 ? '' : previewCover(`示例 ${index + 1}`, index * 45),
+  summary: '仅用于预览的合成视频信息。', already_imported: index === 1, existing_task_id: index === 1 ? 'ui-general-1' : null,
+}))
 const sessionEndpoint = (url: string, method: string, body: PreviewBody): unknown => {
   if (url === '/organizer/sessions') {
     if (method === 'get') return { sessions: [...organizerSessions.values()].map(record => clone(record.snapshot)).sort((a, b) => b.updated_at - a.updated_at), retention: retentionInfo() }
@@ -607,7 +621,10 @@ const sessionEndpoint = (url: string, method: string, body: PreviewBody): unknow
     session.scope.folder_name = state.folders.find(item => item.id === session.scope.folder_id)?.name || ''
     session.target_summary = { count: targets.length, note_ids: targets.map(task => task.id), folder_name: state.folders.find(item => item.id === session.scope.folder_id)?.name || null, exclude_favorites: session.scope.exclude_favorites, authorized: session.scope.authorized }
     let answer: string
-    if (/不要.*归档|先解释|先说明|不执行/u.test(instruction)) { session.status = 'completed'; answer = '【模拟解释】归档只修改元数据，不删除笔记；当前仅解释，没有写入计划。' }
+    let extra: Parameters<typeof sessionHistory>[4]
+    if (/视频/u.test(instruction) && /搜|找|推荐/u.test(instruction)) { session.status = 'completed'; answer = '【模拟搜索】找到 8 条相关视频，前 3 条与连接池配置最相关。'; extra = { video_candidates: previewVideos() } }
+    else if (/总结|要点/u.test(instruction)) { session.status = 'completed'; answer = '【模拟回答】三个要点：\n\n1. **连接数不是越大越好**：超过数据库能同时处理的数量后，等待和切换的开销会抵消并发收益。\n2. **先量再调**：用压测找到吞吐不再上升的位置，再留出余量，不要直接套用别人的参数。\n3. **回收要早于服务端超时**：连接存活时间短于数据库的空闲超时，才不会拿到已经断开的连接。' }
+    else if (/不要.*归档|先解释|先说明|不执行/u.test(instruction)) { session.status = 'completed'; answer = '【模拟解释】归档只修改元数据，不删除笔记；当前仅解释，没有写入计划。' }
     else if (/删除|正文|本地文件|磁盘|脚本/u.test(instruction)) { session.status = 'refused'; answer = '【模拟拒绝】不支持删除笔记、改正文或访问文件。已保留明确的目标范围，可以改为归档。' }
     else if (!session.scope.authorized) { session.status = 'clarification'; answer = '【模拟澄清】请指定文件夹、选择笔记，或明确说明所有笔记；当前不会默认操作全库。' }
     else if (!targets.length) { session.status = 'completed'; answer = '【模拟空集】筛选后没有目标笔记，请调整范围；不会回退为全库。' }
@@ -619,7 +636,7 @@ const sessionEndpoint = (url: string, method: string, body: PreviewBody): unknow
       session.pending_plan_id = plan.operations.length ? plan.plan_id : null
       answer = plan.explanation
     }
-    sessionHistory(session, 'assistant', answer)
+    sessionHistory(session, 'assistant', answer, session.plan?.plan_id, extra)
   } else if (action === 'approve') {
     const journal = record.journal
     if (session.status !== 'awaiting_approval' || !journal || body.plan_id !== session.pending_plan_id) throw new Error('确认对应的计划已失效，请审阅当前计划。')
@@ -658,6 +675,9 @@ export const previewAdapter: AxiosAdapter = async config => {
   let error: string | undefined
   let errorCode = 1
   let errorData: unknown = null
+  // 查看骨架屏用：sessionStorage.setItem('bilinote-preview-latency', '1500')
+  const latency = typeof sessionStorage === 'undefined' ? 0 : Number(sessionStorage.getItem('bilinote-preview-latency'))
+  if (latency) await new Promise(resolve => setTimeout(resolve, latency))
   try {
     refreshGenerationTasks()
     const diagnosticResponse = await diagnosticsEndpoint(config, state.tasks)
@@ -851,6 +871,12 @@ export const previewAdapter: AxiosAdapter = async config => {
       }
     }
     else if (url === '/ai_purposes') data = previewDefaultModels
+    else if (/^\/learning\/notes\/[^/]+\/concepts$/.test(url) && method === 'get') {
+      const taskId = decodeURIComponent(url.split('/')[3])
+      const mentions = state.tasks.filter(task => task.id !== taskId && !task.archived_at).slice(0, 4)
+        .map(task => ({ task_id: task.id, title: task.audioMeta.title, section_title: '示例章节', snippet: '与当前笔记共同提到这一概念的示例摘要。' }))
+      data = { task_id: taskId, concepts: ['连接池', '慢查询', '排队延迟'].map((term, index) => ({ term_key: `concept-${index}`, term, mentions })) }
+    }
     else if (url === '/learning/review-bank' && method === 'get') {
       const reqKind = String(config.params?.kind || 'all')
       const reqStatus = String(config.params?.status || 'pending')
@@ -1052,11 +1078,18 @@ export const previewAdapter: AxiosAdapter = async config => {
       })
       data = { batch_id: batchId, enqueued, skipped }
     }
+    else if (tutorialPreview && /^\/notes\/[^/]+\/(?:fill-gap|upgrade-structured)$/.test(url)) { await new Promise(resolve => setTimeout(resolve, 600)); data = clone(tutorialEndpoint(url, method, body as Record<string, unknown>, state.tasks)) }
     else if (/^\/notes\/[^/]+\/upgrade-structured$/.test(url) && method === 'post') { const tid = decodeURIComponent(url.split('/')[2]); data = clone(state.tasks.find(item => item.id === tid) || state.tasks[0] || null) }
     else if (url.startsWith('/notes/')) {
       const [, , rawId, action] = url.split('/'); const id = decodeURIComponent(rawId)
       if (method === 'delete') state.tasks = state.tasks.filter(task => task.id !== id)
       if (action === 'archive' || action === 'restore') state.tasks = state.tasks.map(task => task.id === id ? { ...task, archived_at: action === 'archive' ? new Date().toISOString() : null } : task)
+      if (action === 'content' && method === 'put') state.tasks = state.tasks.map(task => {
+        if (task.id !== id || !Array.isArray(task.markdown)) return task
+        const head = task.markdown[0]
+        const saved = { ...head, evidence: undefined, source: 'user_edit', base_ver_id: head.source === 'user_edit' ? head.base_ver_id : head.ver_id, ver_id: `edit-${Date.now()}`, created_at: new Date().toISOString(), ...(body.structured ? { structured: body.structured } : { content: body.markdown || '' }) }
+        return { ...task, markdown: [saved, ...task.markdown] }
+      })
       data = state.tasks.find(task => task.id === id) || null
     } else if (url.startsWith('/note_folders')) {
       const id = decodeURIComponent(url.split('/')[2] || '')
@@ -1205,6 +1238,8 @@ export const previewAdapter: AxiosAdapter = async config => {
       state.tasks = [...state.tasks.filter(item => item.id !== id), task]
       if (generationScenario) { persist(); await fixtureDelay(2000, config.signal) }
       data = { task_id: id, request_id: body.request_id, status: 'PENDING', simulated: true }
+    } else if (url === '/caption_translation/settings' || url === '/preview/foreign-captions' || /^\/media\/[^/]+\/captions(\/|$)/.test(url)) {
+      data = captionPreviewEndpoint(url, method, body as Record<string, unknown>, config.params, state.tasks)
     } else if (url.startsWith('/media/') && url.endsWith('/info') && method === 'get') {
       const taskId = decodeURIComponent(url.slice('/media/'.length, -'/info'.length))
       const hasSyntheticMedia = taskId === 'ui-general-1'
@@ -1280,6 +1315,10 @@ export const previewAdapter: AxiosAdapter = async config => {
       persistSettings()
       data = { simulated: true, message: '仅将合成模型标记为已下载，未联网或写入模型文件。' }
     } else if (url === '/transcriber_models_status') data = { whisper: previewModelNames().map(name => ({ model_size: name, downloaded: settings.downloaded.includes(name), downloading: false, failed: false })), mlx_whisper: [], mlx_available: false, simulated: true }
+    else if (url === '/system/storage' && method === 'get') {
+      const sizes = [['temp_media', '临时音视频', 734003200, 12], ['note_results', '笔记', 9437184, 5], ['screenshots', '截图', 62914560, 148], ['uploads', '上传文件', 209715200, 3], ['vector_db', '检索索引', 31457280, 6], ['database', '数据库', 2097152, 1]] as const
+      data = { total_bytes: sizes.reduce((sum, item) => sum + item[2], 0), categories: sizes.map(([id, label, bytes, files]) => ({ id, label, bytes, files, clearable: id === 'temp_media' })), playback_cache: { enabled: false, retention_days: 30, max_size_mb: 2048 } }
+    }
     else if (url === '/deploy_status') data = { backend: { status: '模拟运行中（未探测真实服务）', port: 0 }, cuda: { available: false, torch_installed: false, version: null, gpu_name: null }, whisper: { model_size: `${settings.whisper_model_size}（模拟）`, transcriber_type: settings.transcriber_type, downloaded: settings.downloaded.includes(settings.whisper_model_size) }, ffmpeg: { available: true }, simulated: true }
     else if (url === '/sys_health') data = { backend: 'ok', ffmpeg: 'ok', db: 'ok', whisper_model: { size: settings.whisper_model_size, type: settings.transcriber_type, downloaded: settings.downloaded.includes(settings.whisper_model_size), checked: false }, simulated: true }
     else throw new Error('该功能未提供模拟接口；本预览不会连接真实后端。')

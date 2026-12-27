@@ -48,7 +48,8 @@ class NoteDiagnosticsRouteTests(unittest.TestCase):
         services.note_storage = self.storage
         services.note_diagnostics = self.diagnostics
         modules = patch.dict(sys.modules, {'app': types.ModuleType('app'), 'app.services': services,
-            'app.services.note_storage': self.storage, 'app.services.note_diagnostics': self.diagnostics})
+            'app.services.note_storage': self.storage, 'app.services.note_diagnostics': self.diagnostics,
+            'app.services.caption_translation': types.SimpleNamespace(auto_start=lambda *_args: None)})
         modules.start()
         self.addCleanup(modules.stop)
         self.model = Mock(side_effect=AssertionError('retry-save must not construct a model/generator'))

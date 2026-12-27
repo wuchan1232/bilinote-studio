@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -10,7 +11,7 @@ import pytest
 from app.gpt.universal_gpt import UniversalGPT
 from app.models.generation_options import GenerationOptions
 from app.routers import note as note_router
-from app.services import note as note_service, note_storage, transcript_translator
+from app.services import note as note_service, note_storage
 
 SRT = "1\n00:00:00,000 --> 00:00:04,000\n第一句字幕内容\n\n2\n00:00:04,000 --> 00:00:09,000\n第二句字幕内容\n"
 
@@ -88,35 +89,16 @@ def test_result_is_not_reused_for_other_settings_or_forever(pipeline):
         assert model.calls == 3
 
 
-def segments(count):
-    return [{"start": n, "end": n + 1, "text": f"sentence number {n}"} for n in range(count)]
+def test_caption_translation_is_registered_before_the_note_is_reported_done(pipeline, monkeypatch):
+    # 界面看到“完成”就读取一次翻译状态；登记晚了会显示成没有自动翻译
+    from app.services import caption_translation
 
-
-def translate(monkeypatch, failing, *, count=3, force=False, items=None):
-    monkeypatch.setattr(transcript_translator, "_BATCH_SIZE", 1)
-    calls = []
-
-    def batch(_gpt, rows, target_lang):
-        calls.append(rows[0][0])
-        if rows[0][0] in failing:
-            raise TimeoutError("timed out")
-        return {index: f"译{index}" for index, _text in rows}
-
-    monkeypatch.setattr(transcript_translator, "_call_translation_batch", batch)
-    result, missing = transcript_translator._translate_segments(
-        items or segments(count), object(), target_lang="zh-CN", force=force)
-    return [item.get("translated_text") for item in result], missing, calls
-
-
-def test_one_failed_caption_batch_keeps_the_translated_ones(monkeypatch):
-    assert translate(monkeypatch, {1}) == (["译0", None, "译2"], 1, [0, 1, 2])
-    assert translate(monkeypatch, {2}) == (["译0", "译1", None], 1, [0, 1, 2])
-    # Two failures in a row mean quota or network trouble: stop spending.
-    assert translate(monkeypatch, {1, 2, 3}, count=5) == (["译0", None, None, None, None], 4, [0, 1, 2])
-    with pytest.raises(TimeoutError):
-        translate(monkeypatch, {0, 1, 2})
-
-
-def test_failed_retranslation_keeps_the_old_text(monkeypatch):
-    items = [dict(item, translated_text="旧") for item in segments(2)]
-    assert translate(monkeypatch, {1}, force=True, items=items) == (["译0", "旧"], 1, [0, 1])
+    Path("lesson.srt").write_text("1\n00:00:00,000 --> 00:00:04,000\nWelcome back to the workshop\n", encoding="utf-8")
+    events = []
+    update = note_service.NoteGenerator._update_status
+    monkeypatch.setattr(caption_translation, "start", lambda _task_id: events.append("translation"))
+    monkeypatch.setattr(note_service.NoteGenerator, "_update_status", staticmethod(
+        lambda task_id, status, *args, **kwargs: (events.append(getattr(status, "value", status)), update(task_id, status, *args, **kwargs))))
+    generate, _model = pipeline
+    assert generate("r1")["status"] == "SUCCESS"
+    assert events[-2:] == ["translation", "SUCCESS"]

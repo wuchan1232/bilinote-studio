@@ -1,0 +1,25 @@
+/* 载入很快时不出现：先留好位置，过 150ms 才淡入 */
+.skeleton-area { min-width: 0; animation: skeleton-appear 180ms ease-out 150ms both; }
+.skeleton-area > [aria-hidden] { min-width: 0; }
+.skeleton { display: block; flex-shrink: 0; max-width: 100%; }
+.skeleton-text::before { border-radius: 6px; }
+.skeleton, .skeleton-text::before {
+  background: color-mix(in srgb, var(--surface-text, var(--foreground)) 9%, transparent);
+  animation: skeleton-pulse 1.6s ease-in-out infinite;
+}
+/* 占一行文字的高度，字号变化时仍与正式文字等高 */
+.skeleton-text { position: relative; display: inline-block; max-width: 100%; vertical-align: top; }
+.skeleton-text::before { content: ''; position: absolute; inset: 0.22em 0; }
+@keyframes skeleton-appear { from { opacity: 0; } }
+@keyframes skeleton-pulse { 50% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { .skeleton, .skeleton-text::before { animation: none; } }
+
+.reader-skeleton { padding: 11px 36px 0; line-height: 1.85; }
+.reader-skeleton-section + .reader-skeleton-section { margin-top: 1.55em; padding-top: 1.45em; border-top: 1px solid var(--surface-hairline); }
+.reader-skeleton-heading { margin-bottom: 16px; font-size: 1.36em; line-height: 1.6; }
+.reader-skeleton-text { display: flex; flex-direction: column; margin-bottom: 0.78em; }
+.reader-skeleton-block { height: 124px; margin: 0.6em 0; border-radius: 14px; }
+@media (max-width: 640px) { .reader-skeleton { padding-inline: 12px; } }
+.reader-skeleton-source { padding-inline: 36px; }
+/* 左侧 50px 是正文旁的目录栏 */
+.reader-skeleton-frame { width: 100%; height: 100%; padding-left: 50px; overflow: hidden; }

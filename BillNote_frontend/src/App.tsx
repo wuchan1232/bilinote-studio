@@ -7,6 +7,7 @@ import { useQuickCapture } from '@/hooks/useQuickCapture'
 import { systemCheck } from '@/services/system.ts'
 import { usePurposeModelStore } from '@/store/purposeModelStore'
 import BackendInitDialog from '@/components/BackendInitDialog'
+import StartupSkeleton from '@/components/StartupSkeleton'
 import StartupBanner from '@/components/SystemDiagnostic/StartupBanner'
 import BackendHealthIndicator from '@/components/BackendHealth/BackendHealthIndicator'
 import Index from '@/pages/Index.tsx'
@@ -34,7 +35,6 @@ const AboutPage = lazy(() => import('@/pages/SettingPage/about.tsx'))
 const StoragePage = lazy(() => import('@/pages/SettingPage/Storage.tsx'))
 const Integrations = lazy(() => import('@/pages/SettingPage/Integrations'))
 const CommandPalette = lazy(() => import('@/components/CommandPalette'))
-const Monitor = lazy(() => import('@/pages/SettingPage/Monitor.tsx'))
 const Downloader = lazy(() => import('@/pages/SettingPage/Downloader.tsx'))
 const DownloaderForm = lazy(() => import('@/components/Form/DownloaderForm/Form.tsx'))
 const TranscriberPage = lazy(() => import('@/pages/SettingPage/transcriber.tsx'))
@@ -94,7 +94,7 @@ function App() {
       <StartupBanner />
       <BackendHealthIndicator />
       <Router>
-        <Suspense fallback={<main className="startup-screen"><div className="startup-card"><h1 className="startup-title">正在打开工作台</h1></div></main>}>
+        <Suspense fallback={<StartupSkeleton label="正在打开工作台" />}>
           <Routes>
             <Route path="/onboarding" element={isQuickEdition ? <Navigate to="/" replace /> : <Onboarding />} />
             <Route path="/" element={<OnboardingGuard><Index /></OnboardingGuard>}>
@@ -114,7 +114,7 @@ function App() {
                   <Route path=":id" element={<DownloaderForm />} />
                 </Route>
                 <Route path="transcriber" element={<TranscriberPage />} />
-                <Route path="monitor" element={<Monitor />}></Route>
+                <Route path="monitor" element={<Navigate to="/settings/about" replace />} />
                 <Route path="integrations" element={<Integrations />} />
                 <Route path="storage" element={<StoragePage />}></Route>
                 <Route path="about" element={<AboutPage />}></Route>
@@ -124,7 +124,9 @@ function App() {
             </Route>
           </Routes>
           {paletteOpen && (
-            <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+            <Suspense fallback={null}>
+              <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+            </Suspense>
           )}
         </Suspense>
       </Router>

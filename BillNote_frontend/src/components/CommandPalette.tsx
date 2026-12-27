@@ -204,7 +204,6 @@ export default function CommandPalette({ open, onOpenChange }: Props) {
         icon: <BookMarked size={14} strokeWidth={1.7} />,
         run: () => {
           close()
-          navigate('/?view=read')
           window.setTimeout(() => window.dispatchEvent(new CustomEvent('bilinote-open-review-bank')), 40)
         },
       },

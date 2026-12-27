@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArchiveRestore, Download, Loader2, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import ChoiceSelect from '@/components/ChoiceSelect'
+import { Switch } from '@/components/ui/switch'
+import { SettingsRowsSkeleton } from '@/components/skeletons'
+import { Skeleton, SkeletonArea, SkeletonText } from '@/components/ui/skeleton'
 import {
   clearTempMediaCache,
   downloadLibraryBackup,
@@ -197,10 +200,17 @@ export default function StoragePage() {
       <h2 className="settings-section-title">本地空间占用</h2>
       <section className="settings-card" data-setting-target="storage-usage">
         {loading && !summary ? (
-          <div className="flex items-center gap-2 p-4 text-xs text-muted-foreground">
-            <Loader2 size={14} className="animate-spin" />
-            <span>正在统计本地空间…</span>
-          </div>
+          <>
+            <SkeletonArea label="正在统计本地空间" className="flex flex-col gap-3 border-b border-[var(--surface-hairline)] py-4">
+              <div>
+                <h2 className="text-[length:var(--ui-font-size)] font-medium"><SkeletonText width={64} /></h2>
+                <p className="mt-0.5 text-[12px]"><SkeletonText width="46%" /></p>
+              </div>
+              <Skeleton className="h-3 w-full rounded-full" />
+              <div className="text-[11px]"><SkeletonText width="72%" /></div>
+            </SkeletonArea>
+            <SettingsRowsSkeleton rows={7} label="正在读取各类占用" />
+          </>
         ) : summary ? (
           <>
             <div className="flex flex-col gap-3 border-b border-[var(--surface-hairline)] py-4">
@@ -269,7 +279,7 @@ export default function StoragePage() {
                         aria-hidden="true"
                       />
                       <span>{cat.label}</span>
-                      <span className="tabular-nums opacity-75">{formatShare(cat.bytes, totalBytes)}</span>
+                      <span className="tabular-nums">{formatShare(cat.bytes, totalBytes)}</span>
                     </button>
                   )
                 })}
@@ -298,7 +308,7 @@ export default function StoragePage() {
                   </div>
                   <span className="text-xs font-medium tabular-nums text-muted-foreground">
                     {formatBytes(cat.bytes)}
-                    <span className="ml-1.5 opacity-70">{formatShare(cat.bytes, totalBytes)}</span>
+                    <span className="ml-1.5">{formatShare(cat.bytes, totalBytes)}</span>
                   </span>
                 </div>
               )
@@ -341,7 +351,7 @@ export default function StoragePage() {
               )}
             </div>
           </>
-        ) : null}
+        ) : <div className="settings-row"><p>未能读取占用，请点“刷新统计”重试。</p></div>}
       </section>
 
       <h2 className="settings-section-title">回看缓存策略</h2>
@@ -354,14 +364,7 @@ export default function StoragePage() {
           {playbackError ? (
             <button type="button" className="settings-button" onClick={() => void loadPlaybackPolicy()}>重新读取</button>
           ) : (
-            <ChoiceSelect
-              label="低码率回看缓存"
-              disabled={playbackBusy || !playbackPolicy}
-              value={playbackPolicy?.enabled ? 'on' : 'off'}
-              displayValue={!playbackPolicy ? '读取中…' : undefined}
-              onChange={value => void savePlaybackPolicy({ enabled: value === 'on' })}
-              options={[{ value: 'off', label: '关闭（默认）' }, { value: 'on', label: '开启' }]}
-            />
+            <Switch aria-label="低码率回看缓存" disabled={playbackBusy || !playbackPolicy} checked={Boolean(playbackPolicy?.enabled)} onCheckedChange={value => void savePlaybackPolicy({ enabled: value })} />
           )}
         </div>
         {playbackPolicy?.enabled && (
@@ -419,7 +422,7 @@ export default function StoragePage() {
             type="button"
             disabled={exporting}
             onClick={() => void handleExportBackup()}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--reading-accent,var(--primary))] px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-55"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--action-primary-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--action-primary-fg)] hover:opacity-90 disabled:opacity-55"
           >
             {exporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
             <span>{exporting ? '正在导出…' : '导出备份'}</span>
@@ -476,7 +479,7 @@ export default function StoragePage() {
               <button
                 type="button"
                 disabled={restoring}
-                className="inline-flex items-center gap-1 rounded-full bg-[var(--reading-accent,var(--primary))] px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--action-primary-bg)] px-3 py-1 text-xs font-medium text-[var(--action-primary-fg)] disabled:opacity-50"
                 onClick={() => void handleRestoreConfirm()}
               >
                 {restoring && <Loader2 size={12} className="animate-spin" />}

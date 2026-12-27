@@ -16,10 +16,12 @@ router = APIRouter(tags=["media"])
 
 
 class TranslateCaptionsRequest(BaseModel):
-    target_lang: str = "zh-CN"
-    force: bool = False
-    provider_id: Optional[str] = None
-    model_name: Optional[str] = None
+    restart: bool = False
+
+
+class CaptionSettingsRequest(BaseModel):
+    auto: Optional[str] = None
+    target_lang: Optional[str] = None
 
 
 class RelinkMediaRequest(BaseModel):
@@ -117,28 +119,54 @@ def relink_note_media_endpoint(task_id: str, req: RelinkMediaRequest):
     })
 
 
-@router.post("/media/{task_id}/translate-captions")
-@router.post("/notes/{task_id}/translate-captions")
-def translate_note_captions_endpoint(task_id: str, req: Optional[TranslateCaptionsRequest] = None):
-    """按需将外语视频转写字幕翻译为简体中文并写入笔记本地永久缓存。"""
-    from app.services.transcript_translator import translate_note_captions
+def _captions(action):
+    from app.services.note_storage import UnreadableNoteError
 
-    body = req or TranslateCaptionsRequest()
     try:
-        result = translate_note_captions(
-            task_id,
-            target_lang=body.target_lang,
-            force=body.force,
-            provider_id=body.provider_id,
-            model_name=body.model_name,
-        )
-        return R.success(result)
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        return R.success(action())
+    except FileNotFoundError:
+        return R.error("笔记不存在", code=404)
+    except UnreadableNoteError as exc:
+        return R.error(str(exc), code=409)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"字幕翻译失败：{exc}")
+        return R.error(str(exc), code=400)
+
+
+@router.get("/caption_translation/settings")
+def get_caption_settings():
+    from app.services import caption_translation
+
+    return R.success(caption_translation.read_settings())
+
+
+@router.put("/caption_translation/settings")
+def save_caption_settings(req: CaptionSettingsRequest):
+    from app.services import caption_translation
+
+    return _captions(lambda: caption_translation.write_settings(req.model_dump(exclude_none=True)))
+
+
+@router.get("/media/{task_id}/captions")
+def get_caption_translation(task_id: str, rev: Optional[int] = None):
+    """翻译进度；传入已有的 rev 且没有新译文时不再返回译文。"""
+    from app.services import caption_translation
+
+    return _captions(lambda: caption_translation.get_state(task_id, rev))
+
+
+@router.post("/media/{task_id}/captions/translate")
+def translate_captions(task_id: str, req: Optional[TranslateCaptionsRequest] = None):
+    """在后台开始或继续翻译，立即返回进度。"""
+    from app.services import caption_translation
+
+    return _captions(lambda: caption_translation.start(task_id, restart=bool(req and req.restart)))
+
+
+@router.post("/media/{task_id}/captions/stop")
+def stop_caption_translation(task_id: str):
+    from app.services import caption_translation
+
+    return _captions(lambda: caption_translation.stop(task_id))
 
 
 @router.get("/media/{task_id}")

@@ -1,6 +1,6 @@
 import { ReactNode, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUp, ChevronDown, ListTree, LoaderCircle, Minimize, RotateCcw, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, ListTree, Minimize, RotateCcw, X } from 'lucide-react'
 import ChoiceSelect from '@/components/ChoiceSelect'
 import { useInterfaceStore } from '@/store/interfaceStore'
 import { useLibraryStore } from '@/store/libraryStore'
@@ -17,6 +17,8 @@ import ReadingOutlineRail from './ReadingOutlineRail'
 import { attachReaderPan } from '@/utils/readerPan'
 import { freezeReaderWidth } from '@/utils/freezeReaderWidth'
 import ReaderDisplayMenu from './ReaderDisplayMenu'
+import { ReaderSkeleton } from '@/components/skeletons'
+import { READER_SETTINGS_KEY, savedReaderSettings } from '@/utils/readerSettings'
 
 const MemoizedOutline = memo(ReadingOutline)
 const MemoizedOutlineRail = memo(ReadingOutlineRail)
@@ -26,10 +28,13 @@ interface Props {
   versionId: string
   content: string
   title: string
+  /** 独立顶栏（专注阅读）里的编辑、听要点 */
+  actions?: ReactNode
+  /** 从思维导图切回来：不论是否开启自动恢复，都回到离开的位置 */
+  resume?: boolean
   children: ReactNode
 }
 
-const SETTINGS_KEY = 'bilinote-reader-settings-v1'
 const RESUME_AUTO_DOCK_MS = 4500
 const END_AUTO_DISMISS_MS = 4500
 const END_LEAVE_ANIMATION_MS = 220
@@ -54,7 +59,7 @@ function collectAnchorBlocks(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>('.markdown-body > *'))
 }
 
-export default function ReaderPane({ taskId, versionId, content, title, children }: Props) {
+export default function ReaderPane({ taskId, versionId, content, title, actions, resume = false, children }: Props) {
   const readerToolbar = useReaderToolbar()
   const workspaceTopbar = useWorkspaceTopbar()
   const reducedMotion = useInterfaceStore(state => state.reducedMotion)
@@ -95,11 +100,8 @@ export default function ReaderPane({ taskId, versionId, content, title, children
   const anchorRef = useRef<{ element: HTMLElement; offset: number } | null>(null)
   const lastArticleWidthRef = useRef(0)
   const anchorTimerRef = useRef<number | undefined>(undefined)
-  const [fontSize, setFontSize] = useState(() => {
-    const size = readJSON(SETTINGS_KEY)?.fontSize
-    return [14, 16, 18, 20, 22].includes(size) ? size : 16
-  })
-  const [wide, setWide] = useState(() => readJSON(SETTINGS_KEY)?.wide === true)
+  const [fontSize, setFontSize] = useState(() => savedReaderSettings().fontSize)
+  const [wide, setWide] = useState(() => savedReaderSettings().wide)
   const [focus, setFocus] = useState(false)
   const [progress, setProgress] = useState(0)
   const [savedProgress, setSavedProgress] = useState(0)
@@ -116,7 +118,14 @@ export default function ReaderPane({ taskId, versionId, content, title, children
   const headingNodes = useRef<HTMLElement[]>([])
   const [outlineOpen, setOutlineOpen] = useState(false)
   const [outlineAnimate, setOutlineAnimate] = useState(false)
+  const outlineTrigger = useRef<HTMLButtonElement>(null)
+  const outlineShell = useRef<HTMLDivElement>(null)
+  const outlineFocus = useRef(false)
+  // 面板关闭时不随滚动重绘
+  const outlineProgress = useRef(0)
+  if (outlineOpen) outlineProgress.current = progress
   const toggleOutline = useCallback((open: boolean) => {
+    outlineFocus.current = open || Boolean(outlineShell.current?.contains(document.activeElement))
     if (!outlineOverlay && open !== outlineOpen) {
       freezeReaderWidth({
         bodyEl: article.current,
@@ -130,6 +139,13 @@ export default function ReaderPane({ taskId, versionId, content, title, children
     if (open) workspaceTopbar?.closeSidebar?.()
     setOutlineOpen(open)
   }, [outlineOpen, outlineOverlay, workspaceTopbar])
+  // 按钮在面板打开后不可用，焦点随之进出面板
+  useLayoutEffect(() => {
+    if (!outlineFocus.current) return
+    outlineFocus.current = false
+    const target = outlineOpen ? outlineShell.current?.querySelector<HTMLButtonElement>('.reading-outline-header button') : outlineTrigger.current
+    target?.focus({ preventScroll: true })
+  }, [outlineOpen])
   const closeOutline = useCallback(() => toggleOutline(false), [toggleOutline])
   useEffect(() => {
     const onCloseOutline = () => setOutlineOpen(false)
@@ -166,8 +182,9 @@ export default function ReaderPane({ taskId, versionId, content, title, children
     setActiveHeading(current)
   }, [])
   const readingKey = useMemo(() => `bilinote-reader-v1:${taskId}:${versionId}:${fingerprint(content)}`, [taskId, versionId, content])
+  const resumeRef = useRef(resume)
   const openingPosition = useMemo(() => {
-    if (!useInterfaceStore.getState().restoreReadingPosition) return null
+    if (!resumeRef.current && !useInterfaceStore.getState().restoreReadingPosition) return null
     const saved = parseReadingPosition(readJSON(readingKey))
     return isTopReadingPosition(saved) ? null : saved
   }, [readingKey])
@@ -185,7 +202,7 @@ export default function ReaderPane({ taskId, versionId, content, title, children
   useToolbarFocusGroup(fallbackToolbarRef, !useExternalToolbar)
 
   useEffect(() => {
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ fontSize, wide })) } catch { setStorageError(true) }
+    try { localStorage.setItem(READER_SETTINGS_KEY, JSON.stringify({ fontSize, wide })) } catch { setStorageError(true) }
   }, [fontSize, wide])
 
   const trackedKey = useRef('')
@@ -201,7 +218,7 @@ export default function ReaderPane({ taskId, versionId, content, title, children
     if (continued) {
       if (saved) try { localStorage.setItem(readingKey, JSON.stringify(saved)) } catch { setStorageError(true) }
     }
-    const autoRestore = !continued && useInterfaceStore.getState().restoreReadingPosition
+    const autoRestore = !continued && (resumeRef.current || useInterfaceStore.getState().restoreReadingPosition)
     savedPosition.current = saved
     if (!continued) {
       setSavedProgress(autoRestore ? 0 : saved?.progress || 0)
@@ -527,33 +544,7 @@ export default function ReaderPane({ taskId, versionId, content, title, children
     />
   )
 
-  const outlineButton = (
-    <button
-      type="button"
-      className="workspace-topbar-btn reader-outline-button"
-      aria-pressed={outlineOpen}
-      title="目录"
-      aria-label="目录"
-      onClick={() => toggleOutline(!outlineOpen)}
-    >
-      <ListTree className="h-4 w-4" aria-hidden="true" />
-      <span className="topbar-btn-label">目录</span>
-    </button>
-  )
-
-  const progressPill = (
-    <span className="reader-progress" title={`约 ${minutes} 分钟读完 · 已读 ${progress}%`}>
-      {progress}%
-    </span>
-  )
-
-  const externalControls = (
-    <>
-      {outlineButton}
-      <ReaderDisplayMenu fontSize={fontSize} onFontSize={setFontSize} wide={wide} onWide={setWide} onFocus={() => setFocus(true)} />
-      {progressPill}
-    </>
-  )
+  const displayMenu = <ReaderDisplayMenu fontSize={fontSize} onFontSize={setFontSize} wide={wide} onWide={setWide} onFocus={() => setFocus(true)} />
 
   return (
     <section
@@ -562,11 +553,11 @@ export default function ReaderPane({ taskId, versionId, content, title, children
       data-reader-opening={opening}
       className={focus ? 'fixed inset-3 z-40 flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border bg-background shadow-2xl' : 'relative flex min-h-0 min-w-0 flex-1 flex-col'}
     >
-      {opening && <div className="reader-opening" role="status" aria-label="正在恢复阅读位置"><LoaderCircle className="h-4 w-4 animate-spin" /></div>}
+      {opening && <div className="reader-opening"><ReaderSkeleton source={false} /></div>}
       {useExternalToolbar ? (
         <>
           {readerToolbar?.statusSlot && createPortal(statusChoice, readerToolbar.statusSlot)}
-          {readerToolbar?.toolbarSlot && createPortal(externalControls, readerToolbar.toolbarSlot)}
+          {readerToolbar?.toolbarSlot && createPortal(displayMenu, readerToolbar.toolbarSlot)}
         </>
       ) : (
         <header className="workspace-topbar workspace-topbar--standalone">
@@ -579,16 +570,13 @@ export default function ReaderPane({ taskId, versionId, content, title, children
             aria-label="阅读工具栏"
             className="workspace-topbar-toolbar ml-auto"
           >
-            {outlineButton}
+            {actions}
             {focus ? (
               <button type="button" className="workspace-topbar-btn" title="退出专注阅读（Esc）" aria-label="退出专注阅读" onClick={() => setFocus(false)}>
                 <Minimize className="h-4 w-4" aria-hidden="true" />
                 <span className="topbar-btn-label">退出专注</span>
               </button>
-            ) : (
-              <ReaderDisplayMenu fontSize={fontSize} onFontSize={setFontSize} wide={wide} onWide={setWide} onFocus={() => setFocus(true)} />
-            )}
-            {progressPill}
+            ) : displayMenu}
           </div>
         </header>
       )}
@@ -597,14 +585,17 @@ export default function ReaderPane({ taskId, versionId, content, title, children
       <div ref={layoutRef} className="reader-content-layout" data-reduced-motion={reducedMotion} aria-hidden={opening} inert={opening}>
         <div className={`reading-navigation ${outlineOpen ? 'is-open' : ''} ${headings.length ? '' : 'is-empty'}`} data-animate={outlineAnimate} data-outline-overlay={outlineOverlay ? 'true' : undefined}>
           <div className="reading-navigation-rail" aria-hidden={outlineOpen} inert={outlineOpen}>
-            <MemoizedOutlineRail key={readingKey} active={!outlineOpen && !opening} storageKey={readingKey} headings={headings} activeId={outlineOpen ? '' : activeHeading} onJump={jumpToHeading} />
+            <button ref={outlineTrigger} type="button" className="reader-outline-button" aria-expanded={outlineOpen} title="目录" aria-label="目录" onClick={() => toggleOutline(true)}>
+              <ListTree className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <MemoizedOutlineRail key={readingKey} active={!outlineOpen && !opening} taskId={taskId} legacyKey={readingKey} headings={headings} activeId={outlineOpen ? '' : activeHeading} onJump={jumpToHeading} />
           </div>
-          <div className={`reading-outline-shell ${outlineOpen ? 'is-open' : ''}`} aria-hidden={!outlineOpen} inert={!outlineOpen}>
-            <MemoizedOutline key={readingKey} headings={headings} activeId={outlineOpen ? activeHeading : ''} onClose={closeOutline} onJump={jumpFromOutline} />
+          <div ref={outlineShell} className={`reading-outline-shell ${outlineOpen ? 'is-open' : ''}`} aria-hidden={!outlineOpen} inert={!outlineOpen}>
+            <MemoizedOutline key={readingKey} headings={headings} activeId={outlineOpen ? activeHeading : ''} progress={outlineProgress.current} minutes={minutes} onClose={closeOutline} onJump={jumpFromOutline} />
           </div>
         </div>
         <div ref={viewport} data-testid="reader-viewport" tabIndex={0} aria-label="笔记正文" onScroll={handleViewportScroll} onPointerDown={() => { if (outlineOpen && outlineOverlay) toggleOutline(false) }} className="reader-viewport min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain">
-          <div ref={article} className={`reader-body mx-auto w-full px-4 pt-3 pb-16 ${wide ? '' : 'max-w-[860px]'}`} style={{ fontSize }}>{children}</div>
+          <div ref={article} className={`reader-body mx-auto w-full px-4 pt-6 pb-16 ${wide ? '' : 'max-w-[860px]'}`} style={{ fontSize }}>{children}</div>
         </div>
         {showResumePill && (
           <div className={`reader-resume-dock ${resumeDocked ? 'is-docked' : 'is-expanded'}`}>

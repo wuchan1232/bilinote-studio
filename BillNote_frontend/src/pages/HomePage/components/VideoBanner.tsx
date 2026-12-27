@@ -70,22 +70,24 @@ export default function VideoBanner({ audioMeta, videoUrl, modelName, styleLabel
   if (!metaText && !hasExternalLink && !showCover) return null
 
   return (
-    <div className="video-source-row" title={title || metaText}>
+    <div className="video-source-row">
       {showCover && (
         <img
           src={coverUrl}
           alt=""
-          width={32}
-          height={20}
+          width={112}
+          height={63}
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
           data-restore-ignore="true"
           onError={() => setFailedCoverUrl(coverUrl)}
-          className="h-5 w-8 shrink-0 rounded object-cover"
         />
       )}
-      <span className="min-w-0 truncate">{metaText}</span>
+      <span className="video-source-text">
+        {title && <strong title={title}>{title}</strong>}
+        <span title={metaText}>{metaText}</span>
+      </span>
       {hasExternalLink && (
         <a href={originalUrl} target="_blank" rel="noopener noreferrer" className="video-source-link">
           <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />

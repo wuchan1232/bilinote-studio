@@ -24,9 +24,10 @@ export interface TaskStatusResponse {
 export const listNotes = () => request.get('/notes') as unknown as Promise<Task[]>
 export const getNote = (id: string, options: NoteRequestOptions = {}) => request.get(`/notes/${encodeURIComponent(id)}`, options) as unknown as Promise<Task>
 export const importNotes = (tasks: Task[]) => request.post('/notes/import', { tasks }) as unknown as Promise<Task[]>
-export const archiveNote = (id: string) => request.post(`/notes/${encodeURIComponent(id)}/archive`) as unknown as Promise<Task>
-export const restoreNote = (id: string) => request.post(`/notes/${encodeURIComponent(id)}/restore`) as unknown as Promise<Task>
-export const deleteNote = (id: string) => request.delete(`/notes/${encodeURIComponent(id)}`)
+// 这三项由笔记库统一提示结果，批量操作时不逐篇弹出
+export const archiveNote = (id: string) => request.post(`/notes/${encodeURIComponent(id)}/archive`, undefined, { suppressToast: true }) as unknown as Promise<Task>
+export const restoreNote = (id: string) => request.post(`/notes/${encodeURIComponent(id)}/restore`, undefined, { suppressToast: true }) as unknown as Promise<Task>
+export const deleteNote = (id: string) => request.delete(`/notes/${encodeURIComponent(id)}`, { suppressToast: true })
 export const renameNote = (id: string, name: string) =>
   request.put(`/notes/${encodeURIComponent(id)}/name`, { name }) as unknown as Promise<Task>
 export const resetNoteName = (id: string) =>
@@ -124,7 +125,17 @@ export interface UpgradeStructuredPayload {
 }
 
 export const upgradeNoteStructured = (taskId: string, payload: UpgradeStructuredPayload = {}) =>
-  request.post(`/notes/${encodeURIComponent(taskId)}/upgrade-structured`, payload, { timeout: 900000 }) as unknown as Promise<Task>
+  request.post(`/notes/${encodeURIComponent(taskId)}/upgrade-structured`, payload, { timeout: 900000, suppressToast: true }) as unknown as Promise<Task>
+
+export interface FillNoteGapPayload {
+  version_id: string
+  gap_id: string
+  provider_id: string
+  model_name: string
+}
+
+export const fillNoteGap = (taskId: string, payload: FillNoteGapPayload) =>
+  request.post(`/notes/${encodeURIComponent(taskId)}/fill-gap`, payload, { timeout: 300000, suppressToast: true }) as unknown as Promise<{ task: Task; added: number }>
 
 export interface UpdateNoteContentPayload {
   structured?: Record<string, unknown> | null
@@ -560,43 +571,6 @@ export const relinkNoteMedia = async (taskId: string, mediaPath: string): Promis
     `/notes/${encodeURIComponent(taskId)}/media-link`,
     { media_path: mediaPath },
     { suppressToast: true, timeout: 10000 },
-  )
-}
-
-export interface TranslatedTranscriptSegment {
-  start: number
-  end: number
-  text: string
-  translated_text?: string
-}
-
-export interface TranslateCaptionsResponse {
-  task_id: string
-  translated: boolean
-  cached: boolean
-  translated_count?: number
-  total_count?: number
-  missing_count?: number
-  language?: string
-  segments: TranslatedTranscriptSegment[]
-}
-
-export const translateNoteCaptions = async (
-  taskId: string,
-  options?: { target_lang?: string; force?: boolean; provider_id?: string; model_name?: string },
-): Promise<TranslateCaptionsResponse> => {
-  return await request.post(
-    `/media/${encodeURIComponent(taskId)}/translate-captions`,
-    {
-      target_lang: options?.target_lang || 'zh-CN',
-      force: Boolean(options?.force),
-      provider_id: options?.provider_id,
-      model_name: options?.model_name,
-    },
-    {
-      suppressToast: true,
-      timeout: 120000,
-    },
   )
 }
 

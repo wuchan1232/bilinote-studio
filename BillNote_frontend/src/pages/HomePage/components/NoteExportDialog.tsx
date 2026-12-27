@@ -69,10 +69,10 @@ function downloadBlob(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-export default function NoteExportDialog({ task, onClose }: { task: Task; onClose: () => void }) {
+export default function NoteExportDialog({ task, initialVersionId, onClose }: { task: Task; initialVersionId?: string; onClose: () => void }) {
   const versions = noteVersions(task)
   const libraryEntry = useLibraryStore(state => state.entries[task.id])
-  const [versionId, setVersionId] = useState(() => versions[0]?.ver_id || '')
+  const [versionId, setVersionId] = useState(() => initialVersionId || versions[0]?.ver_id || '')
   const [format, setFormat] = useState<ExportFormat>('markdown')
   const selectedVersionId = versions.some(version => version.ver_id === versionId) ? versionId : versions[0]?.ver_id || ''
   const selectedVersion = versions.find(version => version.ver_id === selectedVersionId)

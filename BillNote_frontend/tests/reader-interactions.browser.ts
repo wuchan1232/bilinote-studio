@@ -6,13 +6,14 @@ export async function runReaderInteractionChecks() {
   const viewport = document.querySelector<HTMLElement>('[data-testid="reader-viewport"]')!
   const topbar = document.querySelector<HTMLElement>('.workspace-topbar')!
   const outlineBtn = document.querySelector<HTMLButtonElement>('.reader-outline-button')!
+  const closeOutline = () => document.querySelector<HTMLButtonElement>('[aria-label="收起目录"]')!.click()
   const backToTop = document.querySelector<HTMLButtonElement>('.reader-back-to-top')!
   const progress = () => document.querySelector<HTMLElement>('.reader-progress')?.textContent?.trim() || ''
   const results: string[] = []
 
   const reset = async () => {
     window.getSelection()?.removeAllRanges()
-    if (outlineBtn.getAttribute('aria-pressed') === 'true') outlineBtn.click()
+    if (outlineBtn.getAttribute('aria-expanded') === 'true') closeOutline()
     viewport.scrollTo({ top: 0, behavior: 'auto' })
     await paint()
   }
@@ -23,17 +24,19 @@ export async function runReaderInteractionChecks() {
     catch (error) { results.push(`FAIL ${name}: ${String(error)}`) }
   }
 
-  await check('单顶栏固定 48px 高度与工具栏语义', async () => {
+  await check('单顶栏固定 44px 高度与工具栏语义', async () => {
     const toolbar = document.querySelector<HTMLElement>('[role="toolbar"]')
-    return Math.abs(topbar.getBoundingClientRect().height - 48) <= 1 && Boolean(toolbar)
+    return Math.abs(topbar.getBoundingClientRect().height - 44) <= 1 && Boolean(toolbar)
   })
   await check('向下滚动零顶栏跳动与进度更新', async () => {
+    outlineBtn.click()
+    await pause(280)
     const beforeTop = viewport.getBoundingClientRect().top
     const beforeProgress = progress()
     viewport.scrollTop = 600
     await pause(80)
     const afterTop = viewport.getBoundingClientRect().top
-    return Math.abs(afterTop - beforeTop) <= 0.5 && Math.abs(topbar.getBoundingClientRect().height - 48) <= 1 && progress() !== beforeProgress
+    return Math.abs(afterTop - beforeTop) <= 0.5 && Math.abs(topbar.getBoundingClientRect().height - 44) <= 1 && progress() !== beforeProgress
   })
   await check('滚动后按需显示回到顶部圆钮并可回顶', async () => {
     for (let i = 0; i < 10 && backToTop.classList.contains('is-visible'); i++) await pause(30)
@@ -53,10 +56,10 @@ export async function runReaderInteractionChecks() {
     const beforeHeight = topbar.getBoundingClientRect().height
     outlineBtn.click()
     await pause(280)
-    const opened = outlineBtn.getAttribute('aria-pressed') === 'true'
-    outlineBtn.click()
+    const opened = outlineBtn.getAttribute('aria-expanded') === 'true'
+    closeOutline()
     await pause(280)
-    return opened && outlineBtn.getAttribute('aria-pressed') === 'false' && Math.abs(topbar.getBoundingClientRect().height - beforeHeight) <= 0.5
+    return opened && outlineBtn.getAttribute('aria-expanded') === 'false' && Math.abs(topbar.getBoundingClientRect().height - beforeHeight) <= 0.5
   })
   await reset()
   return results

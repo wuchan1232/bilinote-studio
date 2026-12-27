@@ -72,7 +72,11 @@ html[data-accent] {
   --control-active-foreground:var(--primary-foreground);
   --action-primary-bg:var(--primary);
   --action-primary-fg:var(--primary-foreground);
-  --control-off:#d2d5dc;
+  --control-off:#b9bec9;
+  --segment-track:color-mix(in srgb,var(--surface-text) 9%,transparent);
+  --segment-thumb:#ffffff;
+  --segment-thumb-shadow:inset 0 0 0 1px rgba(15,23,42,0.16),0 1px 3px rgba(15,23,42,0.14);
+  --destructive:#c81e1e;
   --control-thumb:#ffffff;
   --control-off-thumb:#ffffff;
   --focus-ring:var(--primary);
@@ -111,7 +115,11 @@ html.dark[data-accent] {
   --surface-user-message:color-mix(in srgb,var(--primary) 11%,#26282e);
   --surface-user-border:rgba(255,255,255,0.08);
   --text-emphasis:#ffffff;
-  --control-off:#464a54;
+  --control-off:#5a5f6b;
+  --segment-track:color-mix(in srgb,#ffffff 8%,transparent);
+  --segment-thumb:#474b55;
+  --segment-thumb-shadow:inset 0 0 0 1px rgba(255,255,255,0.20),0 1px 3px rgba(0,0,0,0.30);
+  --destructive:oklch(0.704 0.191 22.216);
   --control-thumb:#16181c;
   --control-off-thumb:#d2d6df;
   --surface-shadow:0 14px 36px rgba(0,0,0,0.34);
@@ -124,9 +132,47 @@ html.dark[data-accent] {
   --glass-highlight:inset 0 1px 0 rgba(255,255,255,0.22),inset 0 -0.5px 0 rgba(0,0,0,0.32);
   --glass-shadow:0 20px 50px -12px rgba(0,0,0,0.58),0 6px 18px rgba(0,0,0,0.28);
 }
+/* 护眼模式：偏暖的纸面配色，只在设置的外观里提供。未覆盖的变量沿用浅色。 */
+html.warm[data-accent] {
+  --surface-page:#faf8f1;
+  --surface-shell:#efece2;
+  --surface-panel:#f5f2e9;
+  --surface-raised:#fffdf7;
+  --surface-input:#eeeade;
+  --surface-hover:#e8e3d5;
+  --surface-selected:color-mix(in srgb,var(--primary) 10%,#fffdf7);
+  --surface-border:rgba(74,60,34,0.13);
+  --surface-border-strong:rgba(74,60,34,0.24);
+  --surface-hairline:rgba(74,60,34,0.08);
+  --surface-text:#3a3629;
+  --surface-description:#655f4f;
+  --surface-subtle:#6b6555;
+  --surface-user-message:color-mix(in srgb,var(--primary) 7%,#f1ede1);
+  --surface-user-border:rgba(74,60,34,0.10);
+  --text-emphasis:#29261b;
+  --control-off:#b7ae98;
+  --segment-thumb:#fffdf7;
+  --segment-thumb-shadow:inset 0 0 0 1px rgba(74,60,34,0.20),0 1px 3px rgba(74,60,34,0.14);
+  --destructive:#b3261e;
+  --surface-shadow:0 8px 28px rgba(74,60,34,0.08);
+  --canvas-shadow:0 1px 3px rgba(74,60,34,0.05),0 12px 32px -12px rgba(74,60,34,0.09);
+  --surface-canvas-shadow:inset 0 1px 0 rgba(255,253,247,0.85),inset 0 0 0 1px color-mix(in srgb,var(--surface-border) 62%,transparent),0 1px 3px rgba(74,60,34,0.05),0 12px 32px -12px rgba(74,60,34,0.09);
+  --dialog-surface:linear-gradient(155deg,rgba(255,253,247,0.82),rgba(248,244,233,0.72));
+  --glass-bg:linear-gradient(155deg,rgba(255,253,247,0.70),rgba(248,244,233,0.58));
+  --glass-bg-strong:linear-gradient(155deg,rgba(255,253,247,0.78),rgba(248,244,233,0.66));
+  --glass-border:0.75px solid rgba(74,60,34,0.16);
+  --glass-highlight:inset 0 1px 0 rgba(255,253,247,0.78),inset 0 -0.5px 0 rgba(74,60,34,0.05);
+  --glass-shadow:0 16px 42px -12px rgba(74,60,34,0.18),0 4px 12px -2px rgba(74,60,34,0.07);
+}
+html.warm[data-accent="slate"] {
+  --accent-light-value:#9c4a27;
+  --reading-accent-light:#9c4a27;
+  --reading-spot-light:#ae5630;
+}
 /* Codex uses a distinct active-control color, even in a monochrome theme. */
 html[data-accent="slate"] { --control-active:#0066dc; --control-active-foreground:#fff; --control-thumb:#fff; --focus-ring:#0066dc; --action-primary-bg:#1f2328; --action-primary-fg:#fff; }
 html.dark[data-accent="slate"] { --primary-light:#2a2a2a; --control-active:#388bfd; --control-thumb:#fff; --focus-ring:#58a6ff; --action-primary-bg:#dedede; --action-primary-fg:#181818; }
+html.warm[data-accent="slate"] { --control-active:#ae5630; --focus-ring:#ae5630; --action-primary-bg:#ae5630; }
 
 /* Apply the same semantic palette to routes and portals. */
 html[data-accent], html[data-accent] :is(.workspace,.settings-shell) {
@@ -188,15 +234,15 @@ html[data-accent] [data-slot=button][data-variant=default], html[data-accent] [d
 /* Reading surfaces use neutral fills, with accent reserved for links/emphasis. */
 html[data-accent] .markdown-body a:not(.origin-link a) { color:var(--primary); }
 html[data-accent] .markdown-body .origin-link a { background:var(--primary-light); color:var(--primary); }
-html[data-accent] :is(.reader-body .markdown-body,.mindmap-reader .markmap-foreign) :is(strong,b) { color:var(--primary); }
-html[data-accent] :is(.reader-body .markdown-body,.mindmap-reader .markmap-foreign) :is(strong,b) code { color:inherit; }
-html[data-accent] :is(.reader-body .markdown-body,.mindmap-reader .markmap-foreign) mark { color:var(--primary); background:var(--primary-light); border-radius:3px; padding-inline:.15em; }
+html[data-accent] .reader-body .markdown-body :is(strong,b) { color:var(--primary); }
+html[data-accent] .reader-body .markdown-body :is(strong,b) code { color:inherit; }
+html[data-accent] .reader-body .markdown-body mark { color:var(--primary); background:var(--primary-light); border-radius:3px; padding-inline:.15em; }
 html[data-accent] :is(.reader-body .markdown-body,.mindmap-reader .markmap-foreign) code:not(pre code) {
   color:var(--foreground); background:var(--surface-input); border-radius:4px; box-shadow:inset 0 0 0 1px var(--surface-border); padding-inline:.2em;
 }
 html[data-accent] ::selection { background:color-mix(in srgb,var(--primary) 22%,transparent); color:var(--text-emphasis); }
 html[data-accent] :is(input,textarea,[contenteditable=true]) { caret-color:var(--primary); }
-html[data-accent] :is(.workspace-topbar,.reader-tools) button[aria-pressed=true] { background:var(--surface-selected); color:var(--text-emphasis); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--primary) 20%,transparent); }
+html[data-accent] :is(.workspace-topbar,.reader-tools) button[aria-pressed=true]:not(.codex-segmented-tab,.is-primary) { background:var(--surface-selected); color:var(--text-emphasis); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--primary) 20%,transparent); }
 html[data-accent] [data-slot=select-trigger]:not(:disabled) > svg { opacity:1; }
 html[data-accent] [data-slot=select-item]:is([data-highlighted],[data-state=checked]) svg { color:inherit; }
 html[data-accent] ::-webkit-scrollbar { width:8px; height:8px; }

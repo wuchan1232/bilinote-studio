@@ -14,6 +14,8 @@
     visibility 0s;
 }
 .reading-chat-layout-reader > .reading-note-column { height: 100%; }
+/* 窄窗口下问答会完全盖住正文，正文保持原宽，避免收起过程中反复换行 */
+.reading-chat-layout[data-chat-layout-narrow=true] .reading-chat-layout-reader > .reading-note-column { min-width: var(--reading-layout-width, 0); }
 .reading-chat-layout-chat {
   display: flex;
   flex-direction: column;

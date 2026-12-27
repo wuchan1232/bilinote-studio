@@ -10,6 +10,7 @@ import { isTranscriptionModel } from '@/utils/modelCapabilities'
 import { settingsForModel, requestEffortChoices, type AISettings, type ReasoningEffort } from '@/utils/aiSettings'
 import { useEffectiveProviderProtocol } from '@/hooks/useEffectiveProviderProtocol'
 import { modelDisplayName } from '@/utils/modelDisplay'
+import Segmented from '@/components/ui/segmented'
 
 interface EnabledModel extends PurposeModelSelection { id: string; display_name?: string | null }
 interface Props {
@@ -125,7 +126,7 @@ export default function PurposeModelPicker({
         </button>)}
       </div>
       {status && <div className="purpose-model-menu-status">{status}{error && <button onClick={() => void load()}>重试</button>}</div>}
-      {effort && onControlsChange && <div className="purpose-model-effort"><span>思考等级</span><div role="radiogroup" aria-label="思考等级">{efforts.map(item => <button type="button" role="radio" aria-checked={effort.reasoning_effort === item} key={item} onClick={() => onControlsChange({ ...effort, reasoning_effort: item })}>{effortLabels[item]}</button>)}</div>{efforts.length === 1 && <small>当前协议使用自动思考。</small>}</div>}
+      {effort && onControlsChange && <div className="purpose-model-effort"><span>思考等级</span><Segmented kind="radio" label="思考等级" className="codex-segmented--compact" value={effort.reasoning_effort} onChange={value => onControlsChange({ ...effort, reasoning_effort: value })} options={efforts.map(item => ({ value: item, label: effortLabels[item] }))} />{efforts.length === 1 && <small>当前协议使用自动思考。</small>}</div>}
     </div>, document.body)}
   </div>
   const selectOptions = [

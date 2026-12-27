@@ -3,9 +3,7 @@ import './startup.css'
 import { Button } from '@/components/ui/button'
 import { Loader2, AlertTriangle, RotateCcw, Clipboard, RefreshCw } from 'lucide-react'
 import { redactLog, useBackendEvents } from '@/components/BackendHealth/useBackendEvents'
-import studioMark from '@/assets/studio-mark.svg?raw'
-
-const studioMarkMarkup = studioMark.replaceAll('#fff', 'currentColor')
+import StartupSkeleton, { studioMarkMarkup } from '@/components/StartupSkeleton'
 
 interface Props {
   open: boolean
@@ -37,39 +35,7 @@ function BackendInitDialog({ open, failed = false, lastError = null, onRetry }: 
   }
   if (!open && !failed) return null
   if (!failed) {
-    return (
-      <main className="startup-skeleton-shell" aria-busy="true" aria-label="正在连接本地服务">
-        <aside className="startup-skeleton-rail" aria-hidden="true">
-          <span className="studio-brand-mark" dangerouslySetInnerHTML={{ __html: studioMarkMarkup }} />
-          <span className="startup-skel-dot" />
-          <span className="startup-skel-dot" />
-          <span className="startup-skel-dot" />
-        </aside>
-        <aside className="startup-skeleton-sidebar" aria-hidden="true">
-          <div className="startup-skel-bar w-24 h-4" />
-          <div className="startup-skel-list">
-            <div className="startup-skel-item" />
-            <div className="startup-skel-item" />
-            <div className="startup-skel-item" />
-            <div className="startup-skel-item" />
-          </div>
-        </aside>
-        <section className="startup-skeleton-main">
-          <div className="startup-skeleton-doc" aria-hidden="true">
-            <div className="startup-skel-bar w-2/3 h-7" />
-            <div className="startup-skel-bar w-1/3 h-3.5" />
-            <div className="startup-skel-block" />
-            <div className="startup-skel-bar w-full h-3.5" />
-            <div className="startup-skel-bar w-5/6 h-3.5" />
-            <div className="startup-skel-bar w-4/6 h-3.5" />
-          </div>
-          <div className="startup-skeleton-pill" role="status">
-            <span className="startup-pulse" aria-hidden="true" />
-            <span>正在连接本地服务…</span>
-          </div>
-        </section>
-      </main>
-    )
+    return <StartupSkeleton label="正在连接本地服务" />
   }
   return <main className="startup-screen">
     <div className="startup-brand"><span className="studio-brand-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: studioMarkMarkup }} /><span>BiliNote Studio</span><span className="startup-brand-caption">学习工作台</span></div>

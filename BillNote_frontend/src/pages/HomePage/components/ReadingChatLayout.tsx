@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ImperativePanelGroupHandle } from 'react-resizable-panels'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import {
@@ -87,7 +87,8 @@ export default function ReadingChatLayout({ mode, dockKind = 'chat', reader, cha
   }
   const hideReader = mode === 'full' || (mode === 'half' && narrow)
 
-  return <div ref={root} className="reading-workspace reading-chat-layout" data-chat-layout-mode={mode} data-chat-layout-narrow={narrow} data-chat-dragging={dragging}>
+  return <div ref={root} className="reading-workspace reading-chat-layout" data-chat-layout-mode={mode} data-chat-layout-narrow={narrow} data-chat-dragging={dragging}
+    style={narrow && width ? { '--reading-layout-width': `${width}px` } as CSSProperties : undefined}>
     <ResizablePanelGroup ref={group} direction="horizontal" className="reading-chat-layout-group" keyboardResizeBy={2}>
       <ResizablePanel id={`${id}-reader`} order={1} defaultSize={preferred.current} minSize={minReader} maxSize={maxReader}
         className="reading-chat-layout-reader" data-reading-reader-panel aria-hidden={hideReader} inert={hideReader}>

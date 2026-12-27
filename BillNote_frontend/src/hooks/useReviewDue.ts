@@ -1,9 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect } from 'react'
+import { create } from 'zustand'
 import { fetchReviewBank } from '@/services/note'
 import { REVIEW_CHANGED_EVENT } from '@/utils/reviewReminder'
 
 const PERIODIC_REFRESH_MS = 30 * 60 * 1000
 const FOCUS_REFRESH_MIN_GAP_MS = 60 * 1000
+
+// 数量放在组件外：阅读工具栏随笔记切换重建，从 0 重新加载会让数字闪一下并挤动按钮
+const useDueStore = create<{ dueCount: number }>(() => ({ dueCount: 0 }))
+let requestSeq = 0
 
 export async function fetchDueReviewCount(): Promise<number> {
   const res = await fetchReviewBank({ kind: 'all', status: 'due', limit: 1 })
@@ -19,25 +24,13 @@ interface UseReviewDueOptions {
 
 /** 今日到期复习数量。复习状态变化时由 notifyReviewChanged() 触发所有调用方刷新。 */
 export function useReviewDue({ refreshKey, watchFocus = false }: UseReviewDueOptions = {}) {
-  const [dueCount, setDueCount] = useState(0)
-  const requestSeqRef = useRef(0)
-  const mountedRef = useRef(true)
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      requestSeqRef.current += 1
-    }
-  }, [])
+  const dueCount = useDueStore(state => state.dueCount)
 
   const refresh = useCallback(() => {
-    const seq = ++requestSeqRef.current
+    const seq = ++requestSeq
     void fetchDueReviewCount()
       .then(count => {
-        if (mountedRef.current && seq === requestSeqRef.current) {
-          setDueCount(count)
-        }
+        if (seq === requestSeq) useDueStore.setState({ dueCount: count })
       })
       .catch(() => undefined)
   }, [])

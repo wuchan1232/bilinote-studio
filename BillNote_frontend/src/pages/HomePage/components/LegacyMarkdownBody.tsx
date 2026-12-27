@@ -411,7 +411,7 @@ const LegacyMarkdownBody = memo(function LegacyMarkdownBody({
                 onChange={e => setDraft(e.target.value)}
                 onBlur={e => {
                   const nextFocus = e.relatedTarget as Element | null
-                  if (nextFocus?.closest('.reader-edit-pill')) {
+                  if (nextFocus?.closest('.topbar-edit-history')) {
                     settledRef.current = true
                     setEditingIndex(null)
                     return

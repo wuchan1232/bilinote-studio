@@ -4,7 +4,7 @@ const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 export async function runOutlineJumpChecks() {
   const viewport = document.querySelector<HTMLElement>('[data-testid="reader-viewport"]')!
   const toggle = document.querySelector<HTMLButtonElement>('.reader-outline-button')!
-  if (toggle.getAttribute('aria-pressed') !== 'true') { toggle.click(); await pause(240) }
+  if (toggle.getAttribute('aria-expanded') !== 'true') { toggle.click(); await pause(240) }
   const nav = document.querySelector<HTMLElement>('.reading-outline-list')!
   const groups = [...nav.querySelectorAll<HTMLElement>('.reading-outline-group')]
   const results: string[] = []

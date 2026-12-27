@@ -55,6 +55,8 @@ class VideoReader:
         self.start_time = float(start_time)
         self.end_time = float(end_time) if end_time is not None else None
         self.evidence = []
+        # Full scan measurements (no pixels), so a step can be matched to its own moment.
+        self.samples = []
         self.grouped_ranges = []
         self.duration = 0
         self.scan_timeout = scan_timeout
@@ -128,6 +130,7 @@ class VideoReader:
                 plan = scan_plan(duration, start, end, max_samples=self.max_scan_samples)
                 samples = scan_video(self.video_path, duration, start_time=start, end_time=end,
                                      scan_timeout=self.scan_timeout, max_samples=self.max_scan_samples)
+                self.samples = samples
                 # Select locally but expose the original absolute video timestamps.
                 local_samples = [dict(s, time=s['time']-start) for s in samples]
                 segments = [dict(text=getattr(s, 'text', '') if not isinstance(s, dict) else s.get('text', ''),
