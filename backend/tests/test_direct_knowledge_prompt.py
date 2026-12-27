@@ -22,7 +22,7 @@ class DirectKnowledgeTests(unittest.TestCase):
         self.assertIn(prompt.KNOWLEDGE_SCREENSHOT_RULES, enabled)
         tutorial = build('tutorial', ['screenshot'])
         self.assertIn(prompt.STRUCTURED_NOTE_INSTRUCTIONS, tutorial)
-        self.assertIn(prompt.STRUCTURED_SCREENSHOT_RULES, tutorial)
+        self.assertIn(prompt.TUTORIAL_SCREENSHOT_RULES, tutorial)
         self.assertNotIn(prompt.KNOWLEDGE_DIRECT_INSTRUCTIONS, tutorial)
         cards = prompt_builder.generate_knowledge_pass1_prompt('标题', '原文', '')
         self.assertNotIn(prompt.KNOWLEDGE_DIRECT_INSTRUCTIONS, cards)

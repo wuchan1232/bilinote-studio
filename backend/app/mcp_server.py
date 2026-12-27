@@ -128,6 +128,9 @@ def _render(obj, depth=0):
     if isinstance(obj, list):
         return " ".join(_render(v, depth+1) for v in obj[:50])[:4000].strip()
     if isinstance(obj, dict):
+        if obj.get("type") == "steps":
+            from app.models.structured_note import steps_plain_text
+            return _text(steps_plain_text(obj), 8000)
         for key in ("spans", "text", "content", "cells"):
             if key in obj:
                 return _render(obj[key], depth+1)

@@ -214,6 +214,35 @@ def select_keyframes(samples, duration, budget=120, subtitle_segments=(), visual
     return sorted(chosen, key=lambda s: s['time'])
 
 
+def _settled(sample):
+    return (sample.get('global_change', 0) < .015 and sample.get('local_change', 0) < .08
+            and sample.get('changed_tile_fraction', 0) <= .25)
+
+
+def step_frame(start, end, limit, samples, duration):
+    """Pick the screen right after an operation has taken effect, inside [start, limit).
+
+    Narration and picture are rarely in sync, so the last visible change up to a
+    few seconds past the spoken end marks the operation; the first still frame
+    after it shows the result. Returns the sample, or None without evidence.
+    """
+    safe_end = max(0.0, duration - 0.5)
+    window = [s for s in samples if start <= s['time'] < limit and s['time'] <= safe_end]
+    # A near-empty screen (fade, blank page) never explains a step.
+    window = [s for s in window if s.get('info_density', 1) >= .05] or window
+    if not window:
+        return None
+    changes = [i for i, s in enumerate(window) if s['time'] <= end + 4
+               and (s.get('global_change', 0) >= .025 or s.get('local_change', 0) >= .045)]
+    if not changes:
+        return min(window, key=lambda s: abs(s['time'] - end))
+    after = window[changes[-1] + 1:]
+    still = next((s for s in after if _settled(s)), None)
+    if still:
+        return still
+    return min(window[changes[-1]:], key=lambda s: s.get('global_change', 0) + s.get('local_change', 0))
+
+
 def nearest_candidate(timestamp, candidates, duration, max_distance=8):
     """Snap to nearby evidence without seeking into the last half-second."""
     # Container duration is an exclusive end, not the PTS of a frame.

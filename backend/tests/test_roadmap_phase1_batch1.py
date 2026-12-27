@@ -188,10 +188,10 @@ class Phase1Batch1Tests(unittest.TestCase):
     def test_1_4_pass2_and_repair_prompts_include_schema_and_variant_adapter_blocks_raw_json_fallback(self):
         from app.gpt import prompt as prompt_mod
 
-        # 1. Pass 2 合并与教程合并 Prompt 必须自带完整 Schema v1 字段模板，避免模型编造非标准字段
+        # 1. 要求模型输出整篇笔记的 Prompt 必须自带完整 Schema v1 字段模板，避免模型编造非标准字段；教程合并只返回处理办法，不在此列
         for inst in (
             prompt_mod.KNOWLEDGE_CONSOLIDATE_PASS2_INSTRUCTIONS,
-            prompt_mod.TUTORIAL_STRUCTURED_MERGE_INSTRUCTIONS,
+            prompt_mod.STRUCTURED_NOTE_INSTRUCTIONS,
         ):
             for token in ('"schema_version": 1', '"sections"', '"core_takeaways"', '"blocks"', '"annotations"', '"quiz"'):
                 self.assertIn(token, inst)

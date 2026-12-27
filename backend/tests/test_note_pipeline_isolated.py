@@ -51,6 +51,7 @@ def load_pipeline():
         '_summarize_text',
         '_rate_wait_notifier',
         '_auto_note_title',
+        '_check_tutorial',
     }
     selected = [ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0)]
     for node in tree.body:

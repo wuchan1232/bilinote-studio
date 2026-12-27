@@ -867,7 +867,7 @@ class UniversalGPT(GPT):
         if doc is None and looks_like_json:
             schema_hint = getattr(
                 prompt_contract,
-                'STRUCTURED_NOTE_SCHEMA_TEMPLATE',
+                'TUTORIAL_NOTE_SCHEMA_TEMPLATE' if note_style == 'tutorial' else 'STRUCTURED_NOTE_SCHEMA_TEMPLATE',
                 '包含 schema_version=1、note_style、title 与 sections 数组（每节含 id/title/level/time_ranges/core_takeaways/blocks/annotations/quiz）',
             )
             repaired = self._repair_json_once(cleaned, schema_hint)
@@ -959,8 +959,14 @@ class UniversalGPT(GPT):
                 combined_sections.append(sec)
         for idx, sec in enumerate(combined_sections, 1):
             sec["id"] = f"sec-{idx}"
+        tasks = [doc["task"] for doc in docs if isinstance(doc.get("task"), dict)]
+        first = lambda key, rows: next((row[key] for row in rows if row.get(key)), None)
+        # 目标取最先说到的，成品图取最后出现的。
+        task = {"goal": first("goal", tasks), "needs": [n for t in tasks for n in t.get("needs") or []],
+                "image": first("image", tasks[::-1])}
         return sn.normalize_structured_note(
             {
+                "task": task,
                 "schema_version": 1,
                 "note_style": note_style,
                 "title": source.title or (docs[0].get("title") if docs else "视频笔记"),
@@ -1072,72 +1078,38 @@ class UniversalGPT(GPT):
         docs = [self._parse_or_fallback_structured(p, source, "tutorial") for p in partials]
         if len(docs) == 1:
             return json.dumps(docs[0], ensure_ascii=False)
-        merge_inst = getattr(prompt_contract, 'TUTORIAL_STRUCTURED_MERGE_INSTRUCTIONS', MERGE_PROMPT)
-        if "screenshot" in (source._format or []):
-            screenshot_rules = getattr(prompt_contract, 'STRUCTURED_SCREENSHOT_RULES', '')
-            if screenshot_rules and screenshot_rules not in merge_inst:
-                merge_inst = merge_inst + "\n" + screenshot_rules
-        lang_rule = prompt_contract.get_output_language_rule(getattr(source, 'output_language', None)) if callable(getattr(prompt_contract, 'get_output_language_rule', None)) else ''
-        if lang_rule:
-            merge_inst = merge_inst + "\n" + lang_rule
-
-        def build_messages(texts, *_args, **_kwargs):
-            return [{"role": "user", "content": merge_inst + "\n\n" + "\n\n---\n\n".join(texts)}]
-
-        merge_chunker = RequestChunker(lambda *_a, **_k: [], self.max_request_bytes, self._request_size)
-        current_texts = [json.dumps(doc, ensure_ascii=False) for doc in docs]
-        rounds = 0
-        while len(current_texts) > 1:
-            if rounds >= 4 or sum(map(len, current_texts)) > getattr(self, 'max_merge_text_chars', 60000):
-                combined = self._assemble_structured_sections(
-                    [self._parse_or_fallback_structured(t, source, "tutorial") for t in current_texts],
-                    source,
-                    "tutorial",
-                )
-                return json.dumps(combined, ensure_ascii=False)
-            try:
-                groups = merge_chunker.group_texts_by_budget(
-                    current_texts, build_messages, max_text_chars=getattr(self, 'max_merge_text_chars', 60000)
-                )
-            except ValueError:
-                break
-            if len(groups) >= len(current_texts):
-                break
-            rounds += 1
-            next_texts: list[str] = []
-            for group_idx, group in enumerate(groups):
-                if len(group) == 1:
-                    next_texts.append(group[0])
-                    continue
-                try:
-                    self._generation_context = dict(phase='merge', node=f'tutorial-round-{rounds}/group-{group_idx}', depth=0)
-                    resp = self._chat_completion_create(build_messages(group))
-                    merged_raw = self._validated_response(resp, '教程合并')
-                    merged_doc = self._parse_or_fallback_structured(merged_raw, source, "tutorial")
-                    next_texts.append(json.dumps(merged_doc, ensure_ascii=False))
-                except IncompleteOutputError:
-                    self._audit_event('merge_truncation_assembled', **self._generation_context)
-                    rem_texts = next_texts + [t for rem in groups[group_idx:] for t in rem]
-                    combined = self._assemble_structured_sections(
-                        [self._parse_or_fallback_structured(t, source, "tutorial") for t in rem_texts],
-                        source,
-                        "tutorial",
-                    )
-                    return json.dumps(combined, ensure_ascii=False)
-                except Exception:
-                    if checkpoint_key and source_signature:
-                        rem = [t for rem in groups[group_idx:] for t in rem]
-                        self._save_checkpoint(checkpoint_key, source_signature, next_texts + rem, "merge")
-                    raise
-                if checkpoint_key and source_signature:
-                    rem = [t for rem in groups[group_idx + 1:] for t in rem]
-                    self._save_checkpoint(checkpoint_key, source_signature, next_texts + rem, "merge")
-            current_texts = next_texts
-
-        final_docs = [self._parse_or_fallback_structured(t, source, "tutorial") for t in current_texts]
-        if len(final_docs) == 1:
-            return json.dumps(final_docs[0], ensure_ascii=False)
-        return json.dumps(self._assemble_structured_sections(final_docs, source, "tutorial"), ensure_ascii=False)
+        from app.gpt import tutorial_merge
+        sn = self._structured_module()
+        combined = self._assemble_structured_sections(docs, source, "tutorial")
+        text = tutorial_merge.outline(combined)
+        messages = [{"role": "user", "content": "\n".join((
+            prompt_contract.TUTORIAL_STRUCTURED_MERGE_INSTRUCTIONS,
+            prompt_contract.get_output_language_rule(getattr(source, 'output_language', None)),
+            f"视频标题：{source.title or ''}\n提纲：\n---\n{text}\n---"))}]
+        if (len(text) > getattr(self, 'max_merge_text_chars', 60000)
+                or self._request_size(messages) > self.max_request_bytes):
+            return json.dumps(combined, ensure_ascii=False)
+        previous = getattr(self, '_intermediate_step', False)
+        self._intermediate_step = True
+        try:
+            self._generation_context = dict(phase='merge', node='tutorial-outline', depth=0)
+            raw = self._validated_response(self._chat_completion_create(messages), '教程合并')
+            operations = sn.extract_json_object(raw)
+            if operations is None:
+                raise ValueError('教程合并没有返回可用的处理办法')
+            working = json.loads(json.dumps(combined))
+            applied = tutorial_merge.apply_operations(working, operations)
+            combined = working
+            self._audit_event('tutorial_merge_applied', phase='merge', depth=0,
+                              node=','.join(f'{name}:{count}' for name, count in applied.items()))
+        except Exception as exc:
+            if getattr(exc, 'cancelled', False):
+                raise
+            # 各段正文已经生成并付费，拼接结果可以直接用，不因合并失败作废整篇。
+            self._audit_event('merge_failed_assembled', phase='merge', depth=0, node=type(exc).__name__)
+        finally:
+            self._intermediate_step = previous
+        return json.dumps(self._assemble_structured_sections([combined], source, "tutorial"), ensure_ascii=False)
 
     def _summarize_structured(self, source: GPTSource) -> str:
         from app.gpt import prompt_builder as builder_mod

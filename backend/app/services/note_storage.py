@@ -574,14 +574,15 @@ def _copy_images(markdown, folder, version_id, staging=None, version=False):
 
 def _copy_structured_images(structured, folder, version_id, staging=None, version=True):
     copied = json.loads(json.dumps(structured))
-    for section in copied.get("sections") or []:
-        if not isinstance(section, dict):
-            continue
-        for block in section.get("blocks") or []:
-            if isinstance(block, dict) and block.get("type") == "screenshot" and block.get("image_url"):
-                block["image_url"] = _copy_image_asset(
-                    str(block["image_url"]), folder, version_id, staging, version=version
-                )
+    helper = _structured_module()
+    if helper is not None:
+        slots = helper.structured_image_slots(copied)
+    else:
+        slots = [block for section in copied.get("sections") or [] if isinstance(section, dict)
+                 for block in section.get("blocks") or [] if isinstance(block, dict) and block.get("type") == "screenshot"]
+    for slot in slots:
+        if slot.get("image_url"):
+            slot["image_url"] = _copy_image_asset(str(slot["image_url"]), folder, version_id, staging, version=version)
     return copied
 
 

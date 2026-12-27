@@ -187,6 +187,9 @@ def build_note_script(task_id: str) -> dict:
     for section in (version.get("structured") or {}).get("sections", []):
         points = list(filter(None, map(_text, section.get("core_takeaways") or [])))
         if not points:
+            points = [_text(step.get("action") or []) for b in section.get("blocks") or [] if b.get("type") == "steps"
+                      for step in b.get("items") or [] if isinstance(step, dict)][:12]
+        if not points:
             points = [_text(b)[:300] for b in section.get("blocks") or []
                       if b.get("type") not in ("code", "screenshot") and _text(b)][:2]
         for anno in section.get("annotations") or []:

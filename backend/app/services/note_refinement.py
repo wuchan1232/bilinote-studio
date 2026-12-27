@@ -432,7 +432,9 @@ def _validate_structured_refinement(
     from app.models.structured_note import (
         extract_structured_note_json,
         format_timecode,
+        iter_steps,
         serialize_sections_to_markdown,
+        structured_image_slots,
     )
     meta = task.get('audioMeta') or {}
     note_style = structured.get('note_style') or 'tutorial'
@@ -450,10 +452,9 @@ def _validate_structured_refinement(
         raise ValueError('模型未返回有效的结构化修订章节，原笔记没有修改')
 
     existing_urls = {
-        str(block.get('image_url') or '').strip()
-        for sec in selected_sections
-        for block in sec.get('blocks') or []
-        if isinstance(block, dict) and block.get('type') == 'screenshot' and str(block.get('image_url') or '').strip()
+        str(slot['image_url']).strip()
+        for slot in structured_image_slots({'sections': selected_sections})
+        if str(slot.get('image_url') or '').strip()
     }
     used_ids = {
         str(sec.get('id') or '').strip()
@@ -483,9 +484,17 @@ def _validate_structured_refinement(
             if ts is not None and not _in_verified_ranges(float(ts), ranges):
                 raise ValueError('修订稿来源时间超出已核对范围')
 
-        for block in sec_copy.get('blocks') or []:
-            if not isinstance(block, dict) or block.get('type') != 'screenshot':
-                continue
+        for _, _, step in iter_steps({'sections': [sec_copy]}):
+            if step.get('start') is not None and not (_in_verified_ranges(float(step['start']), ranges)
+                                                      and _in_verified_ranges(float(step['end']), ranges)):
+                raise ValueError('修订稿来源时间超出已核对范围')
+            # 步骤配图是可选的：没有对应画面时去掉图，不作废整份修订稿。
+            shot = step.get('screenshot')
+            if shot and shot.get('image_url') not in existing_urls and not any(
+                    abs(f['time'] - shot['timestamp']) <= 8 for f in frames or []):
+                step.pop('screenshot')
+
+        for block in structured_image_slots({'sections': [sec_copy]}):
             url = str(block.get('image_url') or '').strip()
             if url:
                 if url in existing_urls:
@@ -550,7 +559,8 @@ def preview(task_id, data):
         note_style = normalize_note_style(structured.get('note_style') or version.get('style') or 'tutorial')
         system = STRUCTURED_REFINEMENT_INSTRUCTIONS + '\n' + get_style_format(note_style)
         if note_style == 'tutorial':
-            system += '\n若原片或用户指令涉及前置环境/依赖/权限准备，可使用 checklist 块汇总自查项。'
+            system += ('\n原章节用了 steps 块时，操作仍写成 steps，不改回列表或参数表。'
+                       '若原片或用户指令涉及前置环境/依赖/权限准备，可使用 checklist 块汇总自查项。')
         else:
             system += '\n除非用户 instruction 明确要求，否则知识笔记不主动生成 checklist 块。'
         range_payload = ranges[0] if len(ranges) == 1 else [[a, b] for a, b in ranges]

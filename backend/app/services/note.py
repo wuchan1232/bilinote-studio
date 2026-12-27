@@ -32,7 +32,7 @@ from app.transcriber.hints import transcription_hints
 from app.utils.note_helper import replace_content_markers, prepend_source_link
 from app.utils.screenshot_marker import extract_screenshot_timestamps
 from app.utils.status_code import StatusCode
-from app.utils.dynamic_frames import nearest_candidate
+from app.utils.dynamic_frames import nearest_candidate, step_frame
 from app.services import note_storage
 from app.services import note_diagnostics
 
@@ -125,6 +125,7 @@ class NoteGenerator:
         self.video_image_ranges = []
         self.run_dir: Optional[Path] = None
         self.frame_evidence = []
+        self.frame_samples = []
         self.video_duration = 0
         logger.info("NoteGenerator 初始化完成")
 
@@ -193,6 +194,7 @@ class NoteGenerator:
         self.video_img_urls = []
         self.video_image_ranges = []
         self.frame_evidence = []
+        self.frame_samples = []
         self.video_duration = 0
         self.video_path = None
         recorder = getattr(self, 'generation_recorder', None)
@@ -362,6 +364,7 @@ class NoteGenerator:
                     platform=platform,
                 )
 
+            markdown = self._check_tutorial(markdown, audio_meta, transcript)
             markdown = prepend_source_link(markdown, str(video_url))
 
             check_cancel()
@@ -748,6 +751,7 @@ class NoteGenerator:
                              manifest_path=str(run_dir / 'frame_evidence.json'))
         if video_understanding and visual_enhanced and frame_mode == 'dynamic' and hasattr(reader, 'extract_frames'):
             reader.extract_frames()
+            self.frame_samples = getattr(reader, 'samples', None) or []
             if reader.evidence and all(item.get('path') for item in reader.evidence):
                 self._smart_select_visual_frames(reader, grid_size or [2, 2], transcript.segments)
                 return
@@ -761,6 +765,7 @@ class NoteGenerator:
             reader.extract_frames()
             self.video_image_ranges = []
         self.frame_evidence = reader.evidence
+        self.frame_samples = getattr(reader, 'samples', None) or []
         self.video_duration = reader.duration
 
     def _smart_select_visual_frames(self, reader, grid_size, segments):
@@ -1056,6 +1061,23 @@ class NoteGenerator:
 
         return markdown
 
+    def _check_tutorial(self, markdown: str, audio_meta: AudioDownloadResult, transcript: TranscriptResult) -> str:
+        """对照字幕标出待核对的数值和可能漏掉的操作；核对本身出错不影响笔记。"""
+        from app.models.structured_note import extract_structured_note_json, iter_steps
+        from app.utils.tutorial_checks import check_tutorial
+
+        try:
+            doc = extract_structured_note_json(markdown) if str(markdown).lstrip().startswith("{") else None
+            if doc is None or not any(True for _ in iter_steps(doc)):
+                return markdown
+            raw_info = audio_meta.raw_info if isinstance(audio_meta.raw_info, dict) else {}
+            context = "\n".join(str(value) for value in (audio_meta.title, raw_info.get("tags"), raw_info.get("post_context")) if value)
+            check_tutorial(doc, transcript.segments, context=context, visual=bool(self.video_img_urls))
+            return json.dumps(doc, ensure_ascii=False)
+        except Exception as exc:
+            logger.warning("教程核对跳过：%s", type(exc).__name__)
+            return markdown
+
     @staticmethod
     def _insert_local_post_images(doc: dict, local_images: list[dict]) -> dict:
         """为纯图文/长文结构化笔记安全插入本地化配图（零 FFmpeg 依赖）。"""
@@ -1150,9 +1172,73 @@ class NoteGenerator:
                         (self.run_dir / 'screenshot_evidence.json').write_text(json.dumps(outcomes, ensure_ascii=False, indent=2), encoding='utf-8')
                     raise
                 idx += 1
+        outcomes += self._insert_step_screenshots(doc, video_path, idx)
         if self.run_dir and outcomes:
             (self.run_dir / 'screenshot_evidence.json').write_text(json.dumps(outcomes, ensure_ascii=False, indent=2), encoding='utf-8')
         return doc
+
+    def _step_shot_time(self, step: dict, limit: float) -> tuple[float, str]:
+        """(time, fingerprint) of the frame that shows this step's result."""
+        shot, start, end = step["screenshot"], step.get("start"), step.get("end")
+        if start is None:
+            return nearest_candidate(shot["timestamp"], self.frame_evidence, self.video_duration), ''
+        # 模型看过画面并点名某一刻时，以它为准；否则时间只来自字幕，不可靠。
+        if self.video_img_urls and shot["timestamp"] != end and start <= shot["timestamp"] < limit:
+            picked = nearest_candidate(shot["timestamp"], self.frame_evidence, self.video_duration)
+            if start <= picked < limit:
+                return picked, ''
+        samples = getattr(self, 'frame_samples', None) or self.frame_evidence
+        found = step_frame(start, end, limit, samples, self.video_duration)
+        if found:
+            return found['time'], found.get('fingerprint') or ''
+        return min(max(0.0, float(end)), max(0.0, self.video_duration - .5)), ''
+
+    def _insert_step_screenshots(self, doc: dict, video_path: Path, index: int) -> list[dict]:
+        from app.models.structured_note import format_timecode, iter_steps
+
+        steps = [step for _, _, step in iter_steps(doc)]
+        starts = sorted({step["start"] for step in steps if step.get("start") is not None})
+        outcomes: list[dict] = []
+        requested, last_print = 0, None
+
+        def place(shot: dict, actual: float, wanted: int) -> bool:
+            nonlocal index
+            try:
+                name = self._take_screenshot(video_path, actual, index)
+            except Exception as exc:
+                logger.error(f"生成步骤截图失败 (timestamp={actual})：{exc}")
+                outcomes.append(dict(requested_time=wanted, success=False, error=str(exc)))
+                return False
+            index += 1
+            shot.update(timestamp=int(round(actual)), label=format_timecode(actual), image_url=f"images/{name}")
+            outcomes.append(dict(requested_time=wanted, actual_time=actual, path=shot["image_url"], success=True))
+            return True
+
+        cover = (doc.get("task") or {}).get("image")
+        if cover and not cover.get("image_url"):
+            requested += 1
+            if not place(cover, nearest_candidate(cover["timestamp"], self.frame_evidence, self.video_duration), cover["timestamp"]):
+                doc["task"].pop("image")
+        for step in steps:
+            shot = step.get("screenshot")
+            if not shot or shot.get("image_url"):
+                continue
+            end = step["end"] if step.get("end") is not None else shot["timestamp"]
+            following = next((value for value in starts if step.get("start") is not None and value > step["start"]), None)
+            limit = end + 15.0 if following is None else max(min(end + 15.0, float(following)), end + 1.0)
+            actual, fingerprint = self._step_shot_time(step, limit)
+            # 画面和上一张完全相同，再配一次没有信息。
+            if fingerprint and fingerprint == last_print:
+                step.pop("screenshot")
+                continue
+            requested += 1
+            if place(shot, actual, shot["timestamp"]):
+                last_print = fingerprint or None
+            else:
+                step.pop("screenshot")
+        if requested and not any(item["success"] for item in outcomes):
+            raise RuntimeError(outcomes[-1]["error"])
+        return outcomes
 
     def _insert_screenshots(self, markdown: str, video_path: Path) -> str | None | Any:
         """

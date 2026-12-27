@@ -351,6 +351,234 @@ def _normalize_checklist(raw: dict[str, Any], valid_anno_ids: set[str]) -> dict[
     }
 
 
+_INLINE_MARK_RE = re.compile(r"`([^`\n]+)`|\*\*([^*\n]+)\*\*")
+_ACTION_NUMBER_RE = re.compile(r"^\s*(?:第\s*[一二三四五六七八九十\d]+\s*步\s*[：:，,、.]?|\d{1,3}\s*[.、)）](?!\d))\s*")
+STEP_TEXT_FIELDS = ("caution", "expect", "fallback")
+STEP_LABELS = {"caution": "注意", "expect": "应看到", "fallback": "没成功", "check": "待核对"}
+
+
+def _normalize_step_spans(raw: Any, valid_anno_ids: set[str] | None = None) -> list[dict[str, Any]]:
+    """步骤文字允许模型用反引号和 ** 写强调，比逐段写 spans 省一半以上输出。"""
+    spans: list[dict[str, Any]] = []
+    for span in _normalize_spans(raw, valid_anno_ids):
+        text = span["text"]
+        if span["emphasis"] != "plain" or not _INLINE_MARK_RE.search(text):
+            spans.append(span)
+            continue
+        pos = 0
+        pieces: list[tuple[str, str]] = []
+        for match in _INLINE_MARK_RE.finditer(text):
+            if match.start() > pos:
+                pieces.append((text[pos:match.start()], "plain"))
+            pieces.append((match.group(1), "code") if match.group(1) else (match.group(2), "hl"))
+            pos = match.end()
+        if pos < len(text):
+            pieces.append((text[pos:], "plain"))
+        for index, (piece, emphasis) in enumerate(pieces):
+            spans.append({"text": piece, "emphasis": emphasis,
+                          "annotation_id": span["annotation_id"] if index == len(pieces) - 1 else None})
+    return spans
+
+
+def _normalize_params(raw: Any) -> list[dict[str, str]]:
+    if isinstance(raw, dict):
+        raw = [raw] if "name" in raw or "value" in raw else [{"name": k, "value": v} for k, v in raw.items()]
+    if isinstance(raw, str):
+        raw = [raw]
+    params: list[dict[str, str]] = []
+    for item in raw if isinstance(raw, list) else []:
+        if isinstance(item, dict):
+            name, value = item.get("name") or item.get("label"), item.get("value")
+        elif isinstance(item, (list, tuple)) and item:
+            name, value = item[0], item[1] if len(item) > 1 else ""
+        elif isinstance(item, str):
+            name, _, value = re.sub(r"^([^=：:]{1,40})\s*[=：:]\s*", r"\1\0", item, count=1).partition("\0")
+        else:
+            continue
+        clean = lambda v: _strip_inline_time_markers("" if v is None else str(v)).replace("`", "").strip()
+        name, value = clean(name), clean(value)
+        if name or value:
+            params.append({"name": name if value else "", "value": value or name})
+    return params
+
+
+def _normalize_shot(raw: Any, fallback_ts: int | None) -> dict[str, Any] | None:
+    """true 表示这一步要配图，具体画面由程序在步骤的时间范围内选。"""
+    if raw is True:
+        raw = {}
+    elif isinstance(raw, str):
+        raw = {"timestamp": raw} if parse_timecode_seconds(raw) is not None else {"caption": raw}
+    if not isinstance(raw, dict):
+        return None
+    ts = parse_timecode_seconds(raw.get("timestamp") if raw.get("timestamp") is not None else raw.get("time"))
+    image_url = str(raw.get("image_url") or "").strip()
+    if ts is None:
+        ts = fallback_ts
+    if ts is None and not image_url:
+        return None
+    ts = ts or 0
+    return {"timestamp": ts, "label": str(raw.get("label") or format_timecode(ts)),
+            "caption": str(raw.get("caption") or "").strip(), "image_url": image_url}
+
+
+def _normalize_step(raw: Any, valid_anno_ids: set[str]) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        raw = {"action": raw}
+    action = _normalize_step_spans(raw.get("action") or raw.get("spans") or raw.get("text"), valid_anno_ids)
+    if action:
+        action[0]["text"] = _ACTION_NUMBER_RE.sub("", action[0]["text"], count=1)
+        action = [span for span in action if span["text"] or span["annotation_id"]]
+    if not _spans_plain_text(action):
+        return None
+    start = parse_timecode_seconds(raw.get("start") if raw.get("start") is not None else raw.get("timestamp"))
+    end = parse_timecode_seconds(raw.get("end"))
+    if start is None:
+        start, end = end, None
+    if start is not None and (end is None or end < start):
+        end = start
+    step: dict[str, Any] = {"id": str(raw.get("id") or "").strip(), "action": action, "start": start, "end": end}
+    params = _normalize_params(raw.get("params"))
+    if params:
+        step["params"] = params
+    code = raw.get("code")
+    if isinstance(code, str):
+        code = {"code": code}
+    if isinstance(code, dict) and str(code.get("code") or "").strip():
+        step["code"] = {"language": str(code.get("language") or raw.get("language") or "").strip(),
+                        "code": str(code["code"]).strip("\n")}
+    for field in STEP_TEXT_FIELDS:
+        spans = _normalize_step_spans(raw.get(field), valid_anno_ids)
+        if _spans_plain_text(spans):
+            step[field] = spans
+    shot = _normalize_shot(raw.get("screenshot"), end)
+    if shot:
+        step["screenshot"] = shot
+    if raw.get("optional") is True:
+        step["optional"] = True
+    check = raw.get("check")
+    if isinstance(check, str) and _strip_inline_time_markers(check).strip():
+        step["check"] = _strip_inline_time_markers(check).strip()[:200]
+    return step
+
+
+def _normalize_steps_block(raw: dict[str, Any], valid_anno_ids: set[str]) -> dict[str, Any] | None:
+    raw_items = raw.get("items") or raw.get("steps") or []
+    items = [step for step in (_normalize_step(item, valid_anno_ids)
+                               for item in (raw_items if isinstance(raw_items, list) else [])) if step]
+    if not items:
+        return None
+    block: dict[str, Any] = {"type": "steps", "items": items}
+    variant = _strip_inline_time_markers(str(raw.get("variant") or raw.get("title") or "")).strip()
+    if variant:
+        block["variant"] = variant
+    return block
+
+
+def _normalize_task(raw: Any) -> dict[str, Any] | None:
+    """开工卡：做出来是什么、要准备什么、成品图。"""
+    if not isinstance(raw, dict):
+        return None
+    goal = _strip_inline_time_markers(str(raw.get("goal") or "")).strip()
+    raw_needs = raw.get("needs")
+    needs: list[str] = []
+    for item in raw_needs if isinstance(raw_needs, list) else ([raw_needs] if raw_needs else []):
+        text = item if isinstance(item, str) else (_spans_plain_text(_normalize_spans(item)) if item else "")
+        text = _strip_inline_time_markers(text).replace("`", "").strip()
+        if text and text not in needs:
+            needs.append(text)
+    image = _normalize_shot(raw.get("image"), None)
+    task: dict[str, Any] = {}
+    if goal:
+        task["goal"] = goal
+    if needs:
+        task["needs"] = needs
+    if image:
+        task["image"] = image
+    return task or None
+
+
+def _normalize_gaps(raw: Any) -> list[dict[str, Any]]:
+    gaps: list[dict[str, Any]] = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        start, end = parse_timecode_seconds(item.get("start")), parse_timecode_seconds(item.get("end"))
+        if start is None or end is None or end <= start:
+            continue
+        gaps.append({"id": f"gap-{start}", "start": start, "end": end, "text": str(item.get("text") or "").strip()[:200]})
+    return gaps
+
+
+def iter_steps(doc: dict[str, Any]):
+    """按阅读顺序给出 (章节, 步骤块, 步骤)。"""
+    for section in doc.get("sections") or []:
+        if not isinstance(section, dict):
+            continue
+        for block in section.get("blocks") or []:
+            if isinstance(block, dict) and block.get("type") == "steps":
+                for step in block.get("items") or []:
+                    if isinstance(step, dict):
+                        yield section, block, step
+
+
+def _assign_step_ids(sections: list[dict[str, Any]]) -> None:
+    """勾选进度按步骤编号保存，编号必须全篇唯一且重新保存后不变。"""
+    used: set[str] = set()
+    steps = [step for _, _, step in iter_steps({"sections": sections})]
+    for step in steps:
+        if step["id"] in used:
+            step["id"] = ""
+        used.add(step["id"])
+    number = 0
+    for step in steps:
+        while not step["id"]:
+            number += 1
+            if f"st-{number}" not in used:
+                step["id"] = f"st-{number}"
+                used.add(step["id"])
+
+
+def step_plain_lines(step: dict[str, Any]) -> list[str]:
+    """一步的纯文本，供搜索、问答和朗读共用。"""
+    lines = [_spans_plain_text(step.get("action") or [])]
+    params = [f"{p['name']}：{p['value']}" if p.get("name") else str(p.get("value") or "")
+              for p in step.get("params") or [] if isinstance(p, dict)]
+    if params:
+        lines.append("；".join(params))
+    for field in STEP_TEXT_FIELDS:
+        text = _spans_plain_text(step.get(field) or [])
+        if text:
+            lines.append(f"{STEP_LABELS[field]}：{text}")
+    code = step.get("code")
+    if isinstance(code, dict) and code.get("code"):
+        lines.append(str(code["code"]))
+    return [line for line in lines if line]
+
+
+def steps_plain_text(block: dict[str, Any]) -> str:
+    parts = [str(block.get("variant") or "").strip()]
+    parts += ["\n".join(step_plain_lines(step)) for step in block.get("items") or [] if isinstance(step, dict)]
+    return "\n".join(part for part in parts if part)
+
+
+def structured_image_slots(doc: dict[str, Any]) -> list[dict[str, Any]]:
+    """笔记里所有带 image_url 的位置：章节截图、步骤截图、成品图。"""
+    slots: list[dict[str, Any]] = []
+    task = doc.get("task")
+    if isinstance(task, dict) and isinstance(task.get("image"), dict):
+        slots.append(task["image"])
+    for section in doc.get("sections") or []:
+        for block in (section.get("blocks") or []) if isinstance(section, dict) else []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "screenshot":
+                slots.append(block)
+            elif block.get("type") == "steps":
+                slots.extend(step["screenshot"] for step in block.get("items") or []
+                             if isinstance(step, dict) and isinstance(step.get("screenshot"), dict))
+    return slots
+
+
 def _normalize_block(raw: Any, valid_anno_ids: set[str]) -> dict[str, Any] | None:
     if isinstance(raw, str):
         spans = _normalize_spans(raw, valid_anno_ids)
@@ -365,6 +593,8 @@ def _normalize_block(raw: Any, valid_anno_ids: set[str]) -> dict[str, Any] | Non
         return _normalize_table(raw, valid_anno_ids)
     if btype in ("checklist", "task_list", "check_list", "env_checklist"):
         return _normalize_checklist(raw, valid_anno_ids)
+    if btype in ("steps", "step_list", "procedure"):
+        return _normalize_steps_block(raw, valid_anno_ids)
     if btype in ("flow_chain", "chain", "flow"):
         raw_steps = raw.get("steps") or raw.get("items") or []
         if isinstance(raw_steps, str):
@@ -506,6 +736,10 @@ def _reconcile_section_annotations(section: dict[str, Any]) -> None:
         elif block["type"] == "flow_chain":
             for step in block["steps"]:
                 scan_spans(step)
+        elif block["type"] == "steps":
+            for step in block["items"]:
+                for field in ("action", *STEP_TEXT_FIELDS):
+                    scan_spans(step.get(field) or [])
         elif block["type"] == "table":
             for row in block["rows"]:
                 for cell in row:
@@ -520,6 +754,9 @@ def _reconcile_section_annotations(section: dict[str, Any]) -> None:
     for block in reversed(section.get("blocks") or []):
         if block["type"] == "paragraph" and block.get("spans"):
             target_spans = block["spans"]
+            break
+        if block["type"] == "steps":
+            target_spans = block["items"][-1]["action"]
             break
     if target_spans is None:
         takeaways = section.get("core_takeaways") or []
@@ -575,6 +812,7 @@ def normalize_structured_note(
             if block is not None:
                 blocks.append(block)
 
+        outcome = _strip_inline_time_markers(str(sec.get("outcome") or "")).replace("`", "").strip()
         if not takeaways and not blocks:
             continue
 
@@ -589,11 +827,14 @@ def normalize_structured_note(
             "annotations": annotations,
             "quiz": _normalize_quiz(sec.get("quiz")),
         }
+        if outcome:
+            section_obj["outcome"] = outcome
         _reconcile_section_annotations(section_obj)
         sections.append(section_obj)
 
+    _assign_step_ids(sections)
     title = str(raw.get("title") or fallback_title or "视频笔记").strip()
-    return {
+    doc = {
         "schema_version": SCHEMA_VERSION,
         "note_style": _normalize_style(raw.get("note_style") or raw.get("style"), default_style),
         "title": title,
@@ -602,6 +843,14 @@ def normalize_structured_note(
         "video_id": str(raw.get("video_id") or video_id or "").strip(),
         "sections": sections,
     }
+    # 以下字段只有步骤版教程才有；为空时不写，旧笔记重新保存后内容不变。
+    task = _normalize_task(raw.get("task")) if isinstance(raw, dict) else None
+    if task:
+        doc["task"] = task
+    gaps = _normalize_gaps(raw.get("gaps")) if isinstance(raw, dict) else []
+    if gaps:
+        doc["gaps"] = gaps
+    return doc
 
 
 _REASONING_BLOCK_RE = re.compile(
@@ -727,7 +976,7 @@ def _coerce_variant_section(sec: dict[str, Any], section_index: int) -> dict[str
     has_variant_fields = any(
         key in sec for key in (
             "summary", "body", "comparison_table", "param_table", "params_table",
-            "troubleshooting_table", "table", "tables", "flow_chain", "sections",
+            "troubleshooting_table", "table", "tables", "flow_chain", "sections", "steps",
         )
     )
     if not has_variant_fields:
@@ -830,13 +1079,15 @@ def _coerce_variant_section(sec: dict[str, Any], section_index: int) -> dict[str
                 blocks.append(tbl_block)
     if out.get("flow_chain"):
         blocks.append(_normalize_variant_flow_chain(out.get("flow_chain")))
+    if isinstance(out.get("steps"), list):
+        blocks.append({"type": "steps", "items": out["steps"]})
 
     out["core_takeaways"] = takeaways
     out["blocks"] = blocks
     out["annotations"] = annotations
     for consumed in (
         "summary", "body", "sections", "comparison_table", "param_table",
-        "params_table", "troubleshooting_table", "table", "tables", "flow_chain",
+        "params_table", "troubleshooting_table", "table", "tables", "flow_chain", "steps",
     ):
         out.pop(consumed, None)
     return out
@@ -948,6 +1199,69 @@ def _annotation_blockquote(anno: dict[str, Any]) -> str:
     return f"> {prefix} {anno.get('full_detail', '').strip()}"
 
 
+def step_numbers(sections: list[dict[str, Any]]) -> dict[str, int]:
+    """全篇连续编号；同一处的方案 A、方案 B 从同一个数开始。前端 stepNumbers 用同样的规则。"""
+    numbers: dict[str, int] = {}
+    last = 0
+    for section in sections or []:
+        base: int | None = None
+        for block in section.get("blocks") or []:
+            if block.get("type") != "steps":
+                continue
+            if block.get("variant"):
+                base = last if base is None else base
+                current = base
+            else:
+                base, current = None, last
+            for step in block.get("items") or []:
+                current += 1
+                numbers[step["id"]] = current
+            last = max(last, current)
+    return numbers
+
+
+def _steps_markdown(block: dict[str, Any], numbers: dict[str, int], anno_map: dict[str, dict[str, Any]],
+                    emitted: set[str], platform: str, video_id: str) -> list[str]:
+    lines: list[str] = []
+    if block.get("variant"):
+        lines += [f"**{block['variant']}**", ""]
+    for index, step in enumerate(block.get("items") or [], 1):
+        marker = f"{numbers.get(step.get('id'), index)}. "
+        pad = " " * len(marker)
+        head = _serialize_spans_md(step.get("action") or []).strip()
+        if step.get("optional"):
+            head = f"（可选）{head}"
+        if step.get("start") is not None:
+            head += " " + _origin_time_markdown(int(step["start"]), format_timecode(step["start"]), video_id, platform)
+        lines.append(marker + head)
+        details: list[str] = []
+        if step.get("caution"):
+            details.append(f"**注意**：{_serialize_spans_md(step['caution']).strip()}")
+        for param in step.get("params") or []:
+            details.append(f"{param['name']}：`{param['value']}`" if param.get("name") else f"`{param['value']}`")
+        for field in ("expect", "fallback"):
+            if step.get(field):
+                details.append(f"{STEP_LABELS[field]}：{_serialize_spans_md(step[field]).strip()}")
+        if step.get("check"):
+            details.append(f"待核对：{step['check']}")
+        lines += [f"{pad}- {text}" for text in details]
+        code = step.get("code")
+        if isinstance(code, dict) and code.get("code"):
+            lines += ["", f"{pad}```{code.get('language') or ''}",
+                      *(pad + line for line in str(code["code"]).split("\n")), f"{pad}```"]
+        shot = step.get("screenshot")
+        if isinstance(shot, dict) and shot.get("image_url"):
+            alt = str(shot.get("caption") or f"视频截图 {shot.get('label') or ''}").strip()
+            lines += ["", f"{pad}![{alt}]({shot['image_url']})"]
+        spans = [span for field in ("action", *STEP_TEXT_FIELDS) for span in step.get(field) or []]
+        for anno in _collect_span_annotations(spans, anno_map):
+            if anno["id"] not in emitted:
+                emitted.add(anno["id"])
+                lines += ["", pad + _annotation_blockquote(anno).replace("\n", f"\n{pad}> ")]
+        lines.append("")
+    return lines
+
+
 def serialize_sections_to_markdown(
     sections: list[dict[str, Any]],
     *,
@@ -955,6 +1269,7 @@ def serialize_sections_to_markdown(
     video_id: str = "",
 ) -> str:
     lines: list[str] = []
+    numbers = step_numbers(sections or [])
     for section in sections or []:
         hashes = "###" if section.get("level") == 3 else "##"
         ranges = section.get("time_ranges") or []
@@ -970,6 +1285,9 @@ def serialize_sections_to_markdown(
 
         anno_map = {a["id"]: a for a in section.get("annotations") or [] if isinstance(a, dict) and a.get("id")}
         emitted_annos: set[str] = set()
+
+        if section.get("outcome"):
+            lines += [f"做完后：{section['outcome']}", ""]
 
         for tk in section.get("core_takeaways") or []:
             spans = tk.get("spans") or []
@@ -1042,6 +1360,8 @@ def serialize_sections_to_markdown(
                     for anno in block_annos:
                         lines.append(_annotation_blockquote(anno))
                     lines.append("")
+            elif btype == "steps":
+                lines += _steps_markdown(block, numbers, anno_map, emitted_annos, platform, video_id)
             elif btype == "code_block":
                 lang = str(block.get("language") or "").strip()
                 code = str(block.get("code") or "")
@@ -1080,11 +1400,24 @@ def serialize_structured_note_to_markdown(doc: dict[str, Any], *, include_source
         prefix_lines.append(f"> 来源链接：{source_url}")
         prefix_lines.append("")
 
-    body = serialize_sections_to_markdown(
-        doc.get("sections") or [],
-        platform=str(doc.get("platform") or "").strip(),
-        video_id=str(doc.get("video_id") or "").strip(),
-    )
+    platform = str(doc.get("platform") or "").strip()
+    video_id = str(doc.get("video_id") or "").strip()
+    task = doc.get("task") if isinstance(doc.get("task"), dict) else {}
+    if task.get("goal"):
+        prefix_lines += [f"**做出来**：{task['goal']}", ""]
+    if task.get("needs"):
+        prefix_lines += ["**要准备**：", *(f"- {item}" for item in task["needs"]), ""]
+    image = task.get("image") if isinstance(task.get("image"), dict) else {}
+    if image.get("image_url"):
+        prefix_lines += [f"![{image.get('caption') or '成品'}]({image['image_url']})", ""]
+
+    body = serialize_sections_to_markdown(doc.get("sections") or [], platform=platform, video_id=video_id)
+    if doc.get("gaps"):
+        gap_lines = ["", "> **可能漏了这些操作**"]
+        for gap in doc["gaps"]:
+            origin = _origin_time_markdown(int(gap["start"]), format_timecode(gap["start"]), video_id, platform)
+            gap_lines.append(f"> - {origin} {gap.get('text') or ''}".rstrip())
+        body = body.rstrip() + "\n" + "\n".join(gap_lines) + "\n"
     if prefix_lines and body:
         return "\n".join(prefix_lines) + "\n" + body
     if prefix_lines:
