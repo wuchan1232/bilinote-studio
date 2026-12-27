@@ -117,11 +117,17 @@ export function MarkdownHeader({
     ? currentTask.markdown
     : []
   const versionIndex = Math.max(0, versions.findIndex(v => v.ver_id === currentVerId))
+  // 第一次保存会让版本从一个变成两个。编辑中不插入版本选择，否则工具栏位移，按下“完成”再松开时已不在按钮上。
+  const multipleVersions = isMultiVersion && versions.length > 1
+  const editing = Boolean(editControls)
+  const [versionsBeforeEdit, setVersionsBeforeEdit] = useState(multipleVersions)
+  if (!editing && versionsBeforeEdit !== multipleVersions) setVersionsBeforeEdit(multipleVersions)
+  const showVersions = multipleVersions && (!editing || versionsBeforeEdit)
 
   const leftControls = (
     <>
       {currentTask?.archived_at && <Badge variant="outline" className="shrink-0">已归档</Badge>}
-      {isMultiVersion && versions.length > 1 && (
+      {showVersions && (
         <Select value={currentVerId} onValueChange={setCurrentVerId}>
           <SelectTrigger className="note-version-trigger" aria-label="笔记版本" title={formatVersionLabel(versions[versionIndex], versionIndex, versions.length)}>
             <span className="truncate">{formatVersionLabel(versions[versionIndex], versionIndex, versions.length)}</span>

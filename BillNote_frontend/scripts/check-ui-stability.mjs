@@ -94,6 +94,8 @@ async function openPage(browser, origin, { query = '', width = 1440, height = 90
   const clickAt = async (x, y, button = 'left') => {
     await mouse('mouseMoved', x, y, 'none')
     await mouse('mousePressed', x, y, button)
+    // 真人点一下约按住 80 毫秒；按下后布局若移动，这次点击就会落空
+    await sleep(80)
     await mouse('mouseReleased', x, y, button)
   }
   const click = async selector => {

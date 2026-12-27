@@ -586,7 +586,12 @@ export const cases = [
       const heading = await tops('.note-sec-head', 1)
       await page.evaluate(() => window.bilinotePreview.unloadLibrary())
       await page.waitFor('.workspace-sidebar .skeleton-area')
-      assert.equal(await page.evaluate(() => Number(getComputedStyle(document.querySelector('.workspace-sidebar .skeleton-area')).opacity) < 0.2), true, '骨架屏应延迟出现')
+      // 看动画设定而不是当下的透明度，机器慢时也不会误判
+      const appear = await page.evaluate(() => {
+        const effect = document.querySelector('.workspace-sidebar .skeleton-area').getAnimations()[0]?.effect
+        return effect && { ...effect.getTiming(), from: effect.getKeyframes()[0].opacity }
+      })
+      assert.ok(appear && appear.delay >= 100 && appear.fill === 'both' && appear.from === '0', `骨架屏应延迟出现：${JSON.stringify(appear)}`)
       same(await tops('.workspace-sidebar .skeleton-area > div > div', 5), notes, '笔记列表')
       const area = await tops('.workspace-body .video-source-row', 1)
       same(area.map(([left, top]) => [left, top]), source.map(([left, top]) => [left, top]), '来源行')
