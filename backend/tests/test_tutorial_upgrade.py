@@ -50,7 +50,8 @@ def model(monkeypatch, reply):
 
     def complete(_client, _model, messages, **_kwargs):
         sent.append(messages)
-        choice = types.SimpleNamespace(finish_reason="stop", message=types.SimpleNamespace(content=json.dumps(reply, ensure_ascii=False)))
+        choice = types.SimpleNamespace(finish_reason="stop", message=types.SimpleNamespace(
+            content=reply if isinstance(reply, str) else json.dumps(reply, ensure_ascii=False)))
         return types.SimpleNamespace(choices=[choice]), {}
 
     monkeypatch.setattr("app.services.ai_runtime.complete", complete)
@@ -114,6 +115,13 @@ def test_filling_a_gap_adds_steps_and_keeps_the_rest(storage, monkeypatch):
     assert items[2]["start"] == 130 and items[2]["id"] not in {item["id"] for item in before}
     assert items[2]["unclear"] == "字幕里没有 99"
     assert "gaps" not in new["structured"] and old["structured"]["gaps"]
+
+
+def test_filling_accepts_a_reply_with_a_missing_bracket(storage, monkeypatch):
+    gap_note(storage)
+    model(monkeypatch, '{"steps": [{"start": "02:10", "action": "加转场", "params": [{"name": "类型", "value": "淡入"}}, '
+                       '{"start": "02:15", "action": "点确定"}]}')
+    assert note_upgrade.fill_gap("n1", version_id="v1", gap_id="gap-120", provider_id="p", model_name="m")["added"] == 2
 
 
 def test_filling_reports_when_nothing_is_missing_and_rejects_stale_requests(storage, monkeypatch):

@@ -15,6 +15,7 @@ from app.models.structured_note import (
     extract_json_object,
     extract_structured_note_json,
     format_timecode,
+    insert_missing_brackets,
     iter_steps,
     normalize_structured_note,
     parse_timecode_seconds,
@@ -293,6 +294,8 @@ def fill_gap(task_id: str, *, version_id: str, gap_id: str, provider_id: str, mo
     finally:
         close_client(gpt.client)
     parsed = extract_json_object(answer)
+    if not isinstance((parsed or {}).get("steps"), list):
+        parsed = extract_json_object(insert_missing_brackets(answer) or "")
     if not isinstance(parsed, dict) or not isinstance(parsed.get("steps"), list):
         raise ValueError("模型没有返回可用的步骤，原笔记没有修改，请重试或换一个模型")
     extra = normalize_structured_note({"note_style": "tutorial", "sections": [{"title": "补充", "blocks": [
