@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
+from app.services.proxy_config_manager import ProxyConfigManager
 from app.utils.protocol_response import json_response, format_kind
 from app.utils.ai_errors import ResponseFormatError
 
@@ -270,10 +271,10 @@ def anthropic_options(model, messages, options, *, deepseek=False):
 class AnthropicClient:
     protocol = 'anthropic'
 
-    def __init__(self, api_key, base_url, *, http_client=None, proxy=None):
+    def __init__(self, api_key, base_url, *, http_client=None):
         self.api_key = api_key
         self.url = anthropic_messages_url(base_url)
-        self.client = http_client or httpx.Client(timeout=120.0, proxy=proxy)
+        self.client = http_client or httpx.Client(timeout=120.0, **ProxyConfigManager().httpx_options(self.url))
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
         self.models = SimpleNamespace(list=self.list_models)
 

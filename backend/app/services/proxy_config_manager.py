@@ -1,7 +1,56 @@
 import json
 import os
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import Any, Dict, Optional
+from urllib.parse import urlsplit
+from urllib.request import getproxies_environment
+
+
+def _is_local_host(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _no_proxy_entry_matches(entry: str, host: str, port: Optional[int]) -> bool:
+    if entry == "*":
+        return True
+    try:
+        return ip_address(host) in ip_network(entry.strip("[]"), strict=False)
+    except ValueError:
+        pass  # 主机或条目不是 IP/网段，按「域名[:端口]」比较
+    try:
+        parts = urlsplit("//" + entry)
+        name, entry_port = parts.hostname or "", parts.port
+    except ValueError:
+        return False
+    name = name.removeprefix("*").strip(".")
+    if not name or entry_port not in (None, port):
+        return False
+    return host == name or host.endswith("." + name)
+
+
+def should_bypass_proxy(target_url: Optional[str]) -> bool:
+    """目标是本机，或命中 NO_PROXY / no_proxy（两者都设时以小写为准）时返回 True。
+
+    自行匹配是因为 httpx 与 urllib 都不认 NO_PROXY 里的网段（如 192.168.0.0/16）。
+    """
+    try:
+        parts = urlsplit(str(target_url or "").strip())
+        host = (parts.hostname or "").rstrip(".")
+        port = parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if _is_local_host(host):
+        return True
+    entries = getproxies_environment().get("no", "").split(",")
+    return any(_no_proxy_entry_matches(entry.strip(), host, port) for entry in entries if entry.strip())
 
 
 class ProxyConfigManager:
@@ -10,6 +59,7 @@ class ProxyConfigManager:
     作用范围：LLM API + 转写 API（Groq 等）+ yt-dlp 视频下载。
     优先级：配置文件里 enabled=true 的 url > 环境变量 HTTP_PROXY/HTTPS_PROXY/ALL_PROXY。
     这样桌面端/web 用户在设置页填，docker/服务器部署用环境变量兜底。
+    请求模型服务时用 get_proxy_url_for / httpx_options，本机与 NO_PROXY 命中的主机才会直连。
     """
 
     def __init__(self, filepath: str = "config/proxy.json"):
@@ -58,6 +108,20 @@ class ProxyConfigManager:
             if val:
                 return val
         return None
+
+    def get_proxy_url_for(self, target_url: Optional[str]) -> Optional[str]:
+        """返回访问 target_url 应走的代理；应直连或没有代理时返回 None。"""
+        return None if should_bypass_proxy(target_url) else self.get_proxy_url()
+
+    def httpx_options(self, target_url: Optional[str]) -> Dict[str, Any]:
+        """返回访问 target_url 的 httpx.Client 代理参数。每个客户端单独调用一次。"""
+        if should_bypass_proxy(target_url):
+            import httpx
+            # 只传 proxy=None 时，httpx 仍会读环境变量和 Windows 系统代理；显式给 transport 才真正直连，
+            # 且不像 trust_env=False 那样连 SSL_CERT_FILE 一起忽略。
+            return {"transport": httpx.HTTPTransport()}
+        proxy_url = self.get_proxy_url()
+        return {"proxy": proxy_url} if proxy_url else {}
 
     def apply_to_env(self) -> Optional[str]:
         """把当前生效的代理 URL 写进进程环境变量，返回生效的 url（无则 None）。

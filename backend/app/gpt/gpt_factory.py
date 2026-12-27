@@ -12,12 +12,10 @@ class GPTFactory:
         protocol = (getattr(config, "protocol", None) or "openai-chat").strip() or "openai-chat"
         if protocol == "anthropic":
             from app.services.protocol_clients import AnthropicClient
-            from app.services.proxy_config_manager import ProxyConfigManager
-            client = AnthropicClient(config.api_key, config.base_url, proxy=ProxyConfigManager().get_proxy_url())
+            client = AnthropicClient(config.api_key, config.base_url)
         elif protocol == "gemini":
             from app.services.gemini_client import GeminiClient
-            from app.services.proxy_config_manager import ProxyConfigManager
-            client = GeminiClient(config.api_key, config.base_url, proxy=ProxyConfigManager().get_proxy_url())
+            client = GeminiClient(config.api_key, config.base_url)
         elif protocol == "openai-responses":
             from app.services.protocol_clients import ResponsesClient
             raw_client = OpenAICompatibleProvider(api_key=config.api_key, base_url=config.base_url).get_client
