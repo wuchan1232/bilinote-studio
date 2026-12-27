@@ -125,7 +125,7 @@ export interface UpgradeStructuredPayload {
 }
 
 export const upgradeNoteStructured = (taskId: string, payload: UpgradeStructuredPayload = {}) =>
-  request.post(`/notes/${encodeURIComponent(taskId)}/upgrade-structured`, payload, { timeout: 900000 }) as unknown as Promise<Task>
+  request.post(`/notes/${encodeURIComponent(taskId)}/upgrade-structured`, payload, { timeout: 900000, suppressToast: true }) as unknown as Promise<Task>
 
 export interface FillNoteGapPayload {
   version_id: string
@@ -135,7 +135,7 @@ export interface FillNoteGapPayload {
 }
 
 export const fillNoteGap = (taskId: string, payload: FillNoteGapPayload) =>
-  request.post(`/notes/${encodeURIComponent(taskId)}/fill-gap`, payload, { timeout: 300000 }) as unknown as Promise<{ task: Task; added: number }>
+  request.post(`/notes/${encodeURIComponent(taskId)}/fill-gap`, payload, { timeout: 300000, suppressToast: true }) as unknown as Promise<{ task: Task; added: number }>
 
 export interface UpdateNoteContentPayload {
   structured?: Record<string, unknown> | null
