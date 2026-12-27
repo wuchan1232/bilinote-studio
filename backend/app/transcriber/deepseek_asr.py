@@ -217,7 +217,6 @@ class DeepSeekASRTranscriber(Transcriber, ABC):
 
         source = Path(file_path)
         duration = _probe_duration(source)
-        proxy = ProxyConfigManager().get_proxy_url()
         cache_identity = f"{CACHE_VERSION}:{_fingerprint(source)}:{DEEPSEEK_ASR_URL}"
         cache_dir = Path(os.getenv("NOTE_OUTPUT_DIR", "note_results")) / "deepseek_asr_chunks" / hashlib.sha256(cache_identity.encode()).hexdigest()
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -244,7 +243,8 @@ class DeepSeekASRTranscriber(Transcriber, ABC):
                 if stop_event.is_set():
                     raise RuntimeError("DeepSeek 语音转写已中止")
                 logger.info("DeepSeek ASR 转写第 %s/%s 段 (bytes=%s)", idx + 1, len(chunks), chunk_path.stat().st_size)
-                with httpx.Client(timeout=120.0, proxy=proxy, follow_redirects=False) as client:
+                with httpx.Client(timeout=120.0, follow_redirects=False,
+                                  **ProxyConfigManager().httpx_options(DEEPSEEK_ASR_URL)) as client:
                     data = _transcribe_chunk(
                         client,
                         api_key,

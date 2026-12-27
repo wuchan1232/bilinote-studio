@@ -264,9 +264,9 @@ def _provider(pid):
     return None
 
 
-def _opener():
+def _opener(target_url):
     from app.services.proxy_config_manager import ProxyConfigManager
-    proxy = ProxyConfigManager().get_proxy_url()
+    proxy = ProxyConfigManager().get_proxy_url_for(target_url)
     if proxy and urlsplit(proxy).scheme not in ("http", "https"):
         raise Invalid("语音服务代理配置无效")
     return request.build_opener(request.ProxyHandler({"https": proxy} if proxy else {}), _NoRedirect())
@@ -286,7 +286,7 @@ def synthesize_deepseek_tts(text, *, provider_id=None, voice="stella", out_path)
     if not cfg:
         raise Invalid("尚未启用官方 DeepSeek 模型服务商，请先在「设置 → 模型与 API」配置并启用 DeepSeek 官方密钥")
     try:
-        opener = _opener()
+        opener = _opener(DEEPSEEK_TTS_URL)
         with tempfile.TemporaryDirectory(dir=out.parent) as folder:
             tmp = Path(folder) / "speech.wav"
             fmt, count = None, 0
@@ -360,7 +360,7 @@ def synthesize_openai_compatible(text, *, provider_id, model, voice, speed, out_
         if (url.scheme != "https" or not url.hostname or url.username is not None or url.query
                 or url.fragment or "\\" in base or any(c.isspace() or ord(c) < 32 for c in base)):
             raise Invalid("语音服务须使用可信的 HTTPS 地址")
-        opener = _opener()
+        opener = _opener(base)
         with tempfile.TemporaryDirectory(dir=out.parent) as folder:
             tmp = Path(folder) / "speech.mp3"
             with tmp.open("xb") as target:

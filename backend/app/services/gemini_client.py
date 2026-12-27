@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
+from app.services.proxy_config_manager import ProxyConfigManager
 from app.utils.protocol_response import json_response, require_sse
 
 from app.services.protocol_clients import Message, _dict, _response, _call, _web_sources
@@ -200,10 +201,10 @@ def gemini_response(data, request_id=None):
 class GeminiClient:
     protocol = 'gemini'
 
-    def __init__(self, api_key, base_url, *, http_client=None, proxy=None):
+    def __init__(self, api_key, base_url, *, http_client=None):
         self.api_key = api_key
         self.url = gemini_base_url(base_url)
-        self.client = http_client or httpx.Client(timeout=120.0, proxy=proxy)
+        self.client = http_client or httpx.Client(timeout=120.0, **ProxyConfigManager().httpx_options(self.url))
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
         self.models = SimpleNamespace(list=self.list_models)
 

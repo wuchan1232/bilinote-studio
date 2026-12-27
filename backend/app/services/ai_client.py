@@ -50,14 +50,12 @@ def get_client(provider_id, model_name, protocol=None, *, native_search=False):
         protocol = 'anthropic'
     if protocol == 'gemini':
         from app.services.gemini_client import GeminiClient
-        from app.services.proxy_config_manager import ProxyConfigManager
-        client = GeminiClient(provider['api_key'], provider['base_url'], proxy=ProxyConfigManager().get_proxy_url())
+        client = GeminiClient(provider['api_key'], provider['base_url'])
         client.bilinote_provider_id = provider_id
         return UniversalGPT(client=client, model=model_name)
     if protocol == 'anthropic':
         from app.services.protocol_clients import AnthropicClient
-        from app.services.proxy_config_manager import ProxyConfigManager
-        client = AnthropicClient(provider['api_key'], native_base or provider['base_url'], proxy=ProxyConfigManager().get_proxy_url())
+        client = AnthropicClient(provider['api_key'], native_base or provider['base_url'])
         client.bilinote_provider_id = provider_id
         if (client.url == 'https://api.deepseek.com/anthropic/v1/messages'
                 and model_name in ('deepseek-flash', 'deepseek-v4-pro')):
