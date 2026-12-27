@@ -11,6 +11,7 @@ import { isTauriDesktop } from '@/hooks/useQuickCapture'
 import toast from 'react-hot-toast'
 import { getNoteNamingSettings, updateNoteNamingSettings, type NoteNamingMode } from '@/services/note'
 import { Switch } from '@/components/ui/switch'
+import { CAPTION_LANGUAGES, getCaptionSettings, updateCaptionSettings, type CaptionAutoMode, type CaptionSettings } from '@/services/captionTranslation'
 
 const RETENTION_LIMITS = [5, 10, 20, 50, 100]
 
@@ -30,6 +31,24 @@ export default function General() {
     void getNoteNamingSettings().then(data => { if (live) setNamingMode(data.mode) }).catch(() => undefined)
     return () => { live = false }
   }, [])
+
+  const [captions, setCaptions] = useState<CaptionSettings | null>(null)
+  useEffect(() => {
+    let live = true
+    void getCaptionSettings().then(data => { if (live) setCaptions(data) }).catch(() => undefined)
+    return () => { live = false }
+  }, [])
+
+  const saveCaptions = async (changes: Partial<Pick<CaptionSettings, 'auto' | 'target_lang'>>) => {
+    if (!captions) return
+    setCaptions({ ...captions, ...changes })
+    try {
+      setCaptions(await updateCaptionSettings(changes))
+    } catch {
+      setCaptions(captions)
+      toast.error('保存字幕翻译设置失败')
+    }
+  }
 
   const saveNamingMode = async (mode: NoteNamingMode) => {
     const previous = namingMode
@@ -123,6 +142,14 @@ export default function General() {
         <div className="settings-row" data-setting-target="general-language">
           <div><h2>笔记输出语言</h2></div>
           <ChoiceSelect label="笔记输出语言" value={preferences.outputLanguage || 'zh-CN'} onChange={value => preferences.update({ outputLanguage: value as 'zh-CN' | 'source' })} options={[{ value: 'zh-CN', label: '默认简体中文' }, { value: 'source', label: '跟随原文' }]} />
+        </div>
+        <div className="settings-row" data-setting-target="general-caption-auto">
+          <div><h2>自动翻译外语字幕</h2>{captions?.auto === 'all' && <p>长字幕会增加模型费用</p>}</div>
+          <ChoiceSelect label="自动翻译外语字幕" disabled={!captions} value={captions?.auto || 'short'} onChange={value => void saveCaptions({ auto: value as CaptionAutoMode })} options={[{ value: 'short', label: `${captions?.short_limit || 260} 句以内（默认）` }, { value: 'all', label: '全部' }, { value: 'off', label: '关闭' }]} />
+        </div>
+        <div className="settings-row" data-setting-target="general-caption-language">
+          <div><h2>字幕译文语言</h2></div>
+          <ChoiceSelect label="字幕译文语言" disabled={!captions} value={captions?.target_lang || 'zh-CN'} onChange={value => void saveCaptions({ target_lang: value })} options={CAPTION_LANGUAGES} />
         </div>
       </section>
 

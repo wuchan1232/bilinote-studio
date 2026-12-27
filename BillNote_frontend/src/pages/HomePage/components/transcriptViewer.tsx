@@ -6,13 +6,13 @@ import {
   findSegmentIndexForTime,
   formatMediaTime,
   hasTranslatedCaptions,
-  hasUntranslatedCaptions,
-  isForeignTranscript,
 } from '@/utils/mediaTranscriptSync'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronUp, Languages, Loader2, Play, RefreshCw, ScrollText, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, Play, ScrollText, Search, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { readCaptionMode, saveCaptionMode, type CaptionMode } from '@/utils/captionMode'
+import CaptionTranslationBar from './CaptionTranslationBar'
 
 interface Segment {
   start: number
@@ -58,7 +58,7 @@ interface TranscriptSegmentRowProps {
   segment: Segment
   isActive: boolean
   isFocusedMatch: boolean
-  showTranslation: boolean
+  mode: CaptionMode
   normalizedQuery: string
   onSelect: (index: number, start: number) => void
 }
@@ -68,10 +68,11 @@ const TranscriptSegmentRow = memo(function TranscriptSegmentRow({
   segment,
   isActive,
   isFocusedMatch,
-  showTranslation,
+  mode,
   normalizedQuery,
   onSelect,
 }: TranscriptSegmentRowProps) {
+  const translation = mode === 'original' ? '' : segment.translated_text
   return (
     <button
       type="button"
@@ -97,12 +98,14 @@ const TranscriptSegmentRow = memo(function TranscriptSegmentRow({
             {renderHighlightedText(segment.speaker, normalizedQuery)}
           </span>
         )}
-        {showTranslation && segment.translated_text ? (
+        {translation ? (
           <>
-            <span className="block">{renderHighlightedText(segment.translated_text, normalizedQuery)}</span>
-            <span className="mt-0.5 block text-[11.5px] leading-snug text-muted-foreground">
-              {renderHighlightedText(segment.text, normalizedQuery)}
-            </span>
+            <span className="block">{renderHighlightedText(translation, normalizedQuery)}</span>
+            {mode === 'bilingual' && translation !== segment.text && (
+              <span className="mt-0.5 block text-[11.5px] leading-snug text-muted-foreground">
+                {renderHighlightedText(segment.text, normalizedQuery)}
+              </span>
+            )}
           </>
         ) : (
           renderHighlightedText(segment.text, normalizedQuery)
@@ -118,8 +121,6 @@ const TranscriptViewer = ({
   taskId,
   mediaAvailable = false,
   playerOpen = false,
-  translatingCaptions = false,
-  onTranslateCaptions,
   onSeekTime,
   onTogglePlayer,
 }: {
@@ -129,8 +130,6 @@ const TranscriptViewer = ({
   baseURL?: string
   mediaAvailable?: boolean
   playerOpen?: boolean
-  translatingCaptions?: boolean
-  onTranslateCaptions?: (options?: { force?: boolean }) => void | Promise<void>
   onSeekTime?: (seconds: number) => void
   onTogglePlayer?: () => void
 }) => {
@@ -138,7 +137,7 @@ const TranscriptViewer = ({
   const resolvedTaskId = taskId || currentTaskId
   const task = useTaskStore(state => state.tasks.find(item => item.id === resolvedTaskId) || null)
   const [activeSegment, setActiveSegment] = useState<number | null>(null)
-  const [showTranslation, setShowTranslation] = useState(true)
+  const [mode, setMode] = useState(readCaptionMode)
   const [query, setQuery] = useState('')
   const [matchCursor, setMatchCursor] = useState(0)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
@@ -154,8 +153,6 @@ const TranscriptViewer = ({
 
   const segments: Segment[] = task?.transcript?.segments ?? EMPTY_SEGMENTS
   const hasTranslation = useMemo(() => hasTranslatedCaptions(segments), [segments])
-  const hasUntranslated = useMemo(() => hasUntranslatedCaptions(segments), [segments])
-  const needsTranslation = useMemo(() => !hasTranslation && isForeignTranscript(segments), [hasTranslation, segments])
 
   const normalizedQuery = query.trim().toLowerCase()
   const matchedIndices = useMemo(() => {
@@ -186,12 +183,14 @@ const TranscriptViewer = ({
   const rowVirtualizer = useVirtualizer({
     count: visibleIndices.length,
     getScrollElement: () => scrollContainerRef.current,
-    estimateSize: () => (showTranslation && hasTranslation ? 68 : 44),
+    estimateSize: () => (mode === 'bilingual' && hasTranslation ? 68 : 44),
     overscan: 8,
     gap: 4,
     initialRect: { width: 320, height: 640 },
     getItemKey: (virtualIndex) => visibleIndices[virtualIndex] ?? virtualIndex,
   })
+  // 译文补上来会让字幕变高。以顶部第一条露出大半的字幕为准，它上面的变高时补偿滚动，正在看的内容不移动
+  rowVirtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => item.start + item.size / 2 < (instance.scrollOffset ?? 0)
 
   const scrollToSegmentIndex = useCallback((segIdx: number, align: 'auto' | 'center' = 'auto') => {
     const visiblePos = normalizedQuery ? visibleIndices.indexOf(segIdx) : segIdx
@@ -263,67 +262,6 @@ const TranscriptViewer = ({
           </span>
         )}
         <div className="flex-1" />
-        {(hasTranslation || (needsTranslation && onTranslateCaptions)) && (
-          <button
-            type="button"
-            disabled={translatingCaptions}
-            aria-pressed={hasTranslation ? showTranslation : undefined}
-            title={
-              translatingCaptions
-                ? '正在翻译字幕…'
-                : hasTranslation
-                  ? (showTranslation ? '隐藏中文译文' : '显示中文译文')
-                  : '翻译外语字幕为中文'
-            }
-            aria-label={
-              translatingCaptions
-                ? '正在翻译字幕'
-                : hasTranslation
-                  ? (showTranslation ? '隐藏中文译文' : '显示中文译文')
-                  : '翻译外语字幕为中文'
-            }
-            onClick={(event) => {
-              if (event.shiftKey && onTranslateCaptions) {
-                void onTranslateCaptions({ force: true })
-                return
-              }
-              if (hasTranslation) {
-                setShowTranslation(prev => !prev)
-              } else if (onTranslateCaptions) {
-                void onTranslateCaptions()
-              }
-            }}
-          >
-            {translatingCaptions ? (
-              <Loader2 size={13} className="animate-spin" aria-hidden="true" />
-            ) : (
-              <Languages size={13} strokeWidth={1.7} aria-hidden="true" />
-            )}
-          </button>
-        )}
-        {hasTranslation && onTranslateCaptions && (
-          <button
-            type="button"
-            disabled={translatingCaptions}
-            title={
-              translatingCaptions
-                ? '正在重新翻译字幕…'
-                : hasUntranslated
-                  ? '补译缺失字幕（Shift+点击强制重译全部）'
-                  : '重新翻译全部字幕'
-            }
-            aria-label={hasUntranslated ? '补译缺失字幕' : '重新翻译全部字幕'}
-            onClick={(event) => {
-              if (hasUntranslated && !event.shiftKey) {
-                void onTranslateCaptions({ force: false })
-              } else {
-                void onTranslateCaptions({ force: true })
-              }
-            }}
-          >
-            <RefreshCw size={12.5} strokeWidth={1.7} className={translatingCaptions ? 'animate-spin' : ''} aria-hidden="true" />
-          </button>
-        )}
         {mediaAvailable && onTogglePlayer && (
           <button
             type="button"
@@ -345,6 +283,9 @@ const TranscriptViewer = ({
         <div className="flex flex-1 items-center justify-center p-4 text-xs text-muted-foreground">暂无转写内容</div>
       ) : (
         <>
+          {resolvedTaskId && (
+            <CaptionTranslationBar taskId={resolvedTaskId} hasTranslation={hasTranslation} mode={mode} onModeChange={next => { setMode(next); saveCaptionMode(next) }} />
+          )}
           <div className="flex items-center gap-1.5 border-b border-[var(--surface-hairline)] px-2.5 py-2">
             <div className="relative flex min-w-0 flex-1 items-center">
               <Search size={13} strokeWidth={1.7} className="pointer-events-none absolute left-2.5 text-muted-foreground" aria-hidden="true" />
@@ -438,7 +379,7 @@ const TranscriptViewer = ({
                         segment={segment}
                         isActive={isActive}
                         isFocusedMatch={isFocusedMatch}
-                        showTranslation={showTranslation}
+                        mode={mode}
                         normalizedQuery={normalizedQuery}
                         onSelect={handleSegmentClick}
                       />

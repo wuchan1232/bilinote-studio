@@ -1,3 +1,4 @@
+import { captionPreviewEndpoint } from './captionPreview'
 import type { AxiosAdapter } from 'axios'
 import type { Task } from '@/store/taskStore'
 import type { NoteLibraryEntry } from '@/services/noteLibrary'
@@ -1230,6 +1231,8 @@ export const previewAdapter: AxiosAdapter = async config => {
       state.tasks = [...state.tasks.filter(item => item.id !== id), task]
       if (generationScenario) { persist(); await fixtureDelay(2000, config.signal) }
       data = { task_id: id, request_id: body.request_id, status: 'PENDING', simulated: true }
+    } else if (url === '/caption_translation/settings' || url === '/preview/foreign-captions' || /^\/media\/[^/]+\/captions(\/|$)/.test(url)) {
+      data = captionPreviewEndpoint(url, method, body as Record<string, unknown>, config.params, state.tasks)
     } else if (url.startsWith('/media/') && url.endsWith('/info') && method === 'get') {
       const taskId = decodeURIComponent(url.slice('/media/'.length, -'/info'.length))
       const hasSyntheticMedia = taskId === 'ui-general-1'

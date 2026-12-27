@@ -1312,7 +1312,7 @@ export default function MiniMediaPlayer({
           : next === 'bilingual'
             ? '字幕：双语'
             : next === 'zh'
-              ? '字幕：仅中文'
+              ? '字幕：仅译文'
               : '字幕：仅原文'
       announce(label)
       return next
@@ -1326,15 +1326,15 @@ export default function MiniMediaPlayer({
       : captionDisplayMode === 'bilingual'
         ? '双语'
         : captionDisplayMode === 'zh'
-          ? '中文'
+          ? '译文'
           : '原文'
 
   const captionActionTitle = !captionsTranslated
     ? (captionsEnabled ? '原文字幕（点击关闭字幕）' : '字幕已关闭（点击开启字幕）')
     : captionDisplayMode === 'bilingual'
-      ? '双语字幕（点击切仅中文）'
+      ? '双语字幕（点击切仅译文）'
       : captionDisplayMode === 'zh'
-        ? '仅中文（点击切原文）'
+        ? '仅译文（点击切原文）'
         : captionDisplayMode === 'original'
           ? '原文字幕（点击关闭字幕）'
           : '字幕已关闭（点击切双语）'

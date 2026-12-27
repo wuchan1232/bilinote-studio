@@ -15,7 +15,6 @@ import {
   getNoteMediaInfo,
   noteMediaStreamUrl,
   relinkNoteMedia,
-  translateNoteCaptions,
   updateNoteContent,
   updateNoteLearningState,
   updateUserAnnotation,
@@ -41,6 +40,7 @@ import { freezeReaderWidth } from '@/utils/freezeReaderWidth'
 import VideoBanner from '@/pages/HomePage/components/VideoBanner.tsx'
 import ReaderPane from '@/pages/HomePage/components/ReaderPane'
 import { scrollToChapter } from '@/utils/noteOutline'
+import { useCaptionTranslationSync } from '@/hooks/useCaptionTranslationSync'
 import { findMindmapTarget, markdownMindmap, structuredMindmap, type MindmapTarget } from '@/utils/mindmap'
 import ReadingSelection, { type SelectionAnnotationDraft } from './ReadingSelection'
 import type { AssistantAnnotationDraft } from './ChatPanel'
@@ -612,47 +612,7 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
     addQuotes([attachment], true)
   }, [activeVersionId, addQuotes, currentTaskId, currentTaskTitle])
 
-  const [translatingCaptions, setTranslatingCaptions] = useState(false)
-
-  const handleTranslateCaptions = useCallback(async (options?: { force?: boolean }) => {
-    if (!currentTaskId || translatingCaptions) return
-    const force = Boolean(options?.force)
-    setTranslatingCaptions(true)
-    try {
-      const res = await translateNoteCaptions(currentTaskId, { force })
-      if (Array.isArray(res?.segments) && res.segments.length > 0) {
-        useTaskStore.setState(state => ({
-          tasks: state.tasks.map(t =>
-            t.id === currentTaskId
-              ? {
-                  ...t,
-                  transcript: {
-                    ...(t.transcript || { full_text: '', language: '', raw: null, segments: [] }),
-                    segments: res.segments,
-                  },
-                }
-              : t,
-          ),
-        }))
-        if (force) {
-          toast.success(
-            res.missing_count && res.missing_count > 0
-              ? `已重译 ${res.translated_count ?? 0}/${res.total_count ?? res.segments.length} 句字幕（剩余可再次补译）`
-              : '已重新翻译全部字幕',
-          )
-        } else if (res.missing_count && res.missing_count > 0) {
-          toast.success(`已翻译 ${res.translated_count ?? 0}/${res.total_count ?? res.segments.length} 句字幕（剩余可再次点击补译）`)
-        } else {
-          toast.success(res.cached ? '已加载字幕中文译文' : '字幕已翻译为中英双语')
-        }
-      }
-    } catch (err) {
-      const detail = (err as { response?: { data?: { detail?: string } }; msg?: string; message?: string })
-      toast.error(detail?.response?.data?.detail || detail?.msg || detail?.message || '字幕翻译失败，请稍后重试')
-    } finally {
-      setTranslatingCaptions(false)
-    }
-  }, [currentTaskId, translatingCaptions])
+  useCaptionTranslationSync(currentTask?.status === 'SUCCESS' && currentTask.transcript?.segments?.length ? currentTaskId : null)
 
   const mediaSpliceSegments = useMemo(() => {
     if (Array.isArray(mediaInfo?.concat_segments) && mediaInfo.concat_segments.length >= 2) {
@@ -1368,8 +1328,6 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
                     highlightTime={transcriptJumpTime}
                     mediaAvailable={playerAvailable}
                     playerOpen={miniPlayerOpen}
-                    translatingCaptions={translatingCaptions}
-                    onTranslateCaptions={handleTranslateCaptions}
                     onSeekTime={handleTranscriptSeekTime}
                     onTogglePlayer={handleTranscriptTogglePlayer}
                     onClose={handleCloseRightDock}

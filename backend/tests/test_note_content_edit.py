@@ -106,7 +106,8 @@ class NoteContentEditTests(unittest.TestCase):
         opened = storage.get_task("one")
         renamed = storage.set_note_title("one", {"text": "新名称", "source": "manual", "updated_at": "now"})
         self.assertEqual(renamed["updated_at"], storage.get_task("one")["updated_at"])
-        storage.update_transcript("one", {"segments": [{"text": "hi", "translated_text": "你好"}]})
+        storage.update_transcript("one", lambda _old: {"segments": [{"text": "hi", "translated_text": "你好"}]})
+        self.assertEqual(renamed["updated_at"], storage.get_task("one")["updated_at"])
         response = self.client.put(self.content, json={
             "markdown": "改", "expected_version_id": "ai", "expected_updated_at": opened["updated_at"]})
         self.assertEqual(response.json()["code"], 0)

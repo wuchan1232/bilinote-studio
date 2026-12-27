@@ -1,250 +1,158 @@
-"""外语视频转写字幕轻量翻译与本地永久缓存服务。
+"""字幕翻译的模型请求：判断是否需要翻译、分批、请求并解析译文。
 
-设计约束：
-- 零冷启动开销：仅在触发翻译时按需导入 LLM 工厂与供应商服务；
-- 优先复用笔记生成时的模型供应商，不可用时自动回退至首个已启用供应商；
-- 按批（<= 45 句/批）请求 JSON 映射翻译，结果写回笔记本地 `_meta/transcript.json` 永久缓存。
+后台执行、进度、续译和设置在 caption_translation。这里按需导入模型相关模块，不拖慢启动。
 """
 
 from __future__ import annotations
 
 import json
-import logging
 import re
-from typing import Any, Optional, Sequence
+from typing import Any, Callable, Iterable, Optional, Sequence
 
-logger = logging.getLogger(__name__)
+TARGET_LANGS = {
+    "zh-CN": "简体中文",
+    "zh-TW": "繁体中文",
+    "en": "英语",
+    "ja": "日语",
+    "ko": "韩语",
+}
+DEFAULT_TARGET = "zh-CN"
+BATCH_LINES = 35
+BATCH_CHARS = 2600
+CONTEXT_LINES = 3
+MAX_OUTPUT_TOKENS = 6144
 
-_BATCH_SIZE = 35
-_AUTO_TRANSLATE_MAX_SEGMENTS = 260
-_TRANSLATE_MAX_TOKENS = 6144
-_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
-_LATIN_OR_WORD_RE = re.compile(r"[A-Za-z\u00c0-\u024f\u0400-\u04ff\u3040-\u30ff\uac00-\ud7af]")
-
-
-def _seg_text(seg: Any) -> str:
-    if isinstance(seg, dict):
-        return str(seg.get("text") or "").strip()
-    return str(getattr(seg, "text", "") or "").strip()
-
-
-def _seg_translated(seg: Any) -> str:
-    if isinstance(seg, dict):
-        return str(seg.get("translated_text") or "").strip()
-    return str(getattr(seg, "translated_text", "") or "").strip()
-
-
-def has_translated_segments(segments: Sequence[Any]) -> bool:
-    return any(bool(_seg_translated(seg)) for seg in (segments or ()))
+_HAN = re.compile(r"[\u4e00-\u9fff]")
+_KANA = re.compile(r"[\u3040-\u30ff]")
+_HANGUL = re.compile(r"[\uac00-\ud7af]")
+_LATIN = re.compile(r"[A-Za-z\u00c0-\u024f]")
+_CYRILLIC = re.compile(r"[\u0400-\u04ff]")
+_THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_PAIR = re.compile(r'"(\d+)"\s*:\s*("(?:[^"\\]|\\.)*")')
 
 
-def is_fully_translated(segments: Sequence[Any]) -> bool:
-    non_empty = [seg for seg in (segments or ()) if _seg_text(seg)]
-    if not non_empty:
-        return False
-    return all(bool(_seg_translated(seg)) for seg in non_empty)
+def segment_text(segment: Any) -> str:
+    value = segment.get("text") if isinstance(segment, dict) else getattr(segment, "text", "")
+    return str(value or "").strip()
 
 
-def needs_zh_translation(segments: Sequence[Any], language: Optional[str] = None) -> bool:
-    """判断转写字幕是否为需要翻译成简体中文的外语内容。"""
-    if not segments:
-        return False
-    lang = str(language or "").strip().lower()
-    if lang.startswith("zh"):
-        return False
+def segment_translation(segment: Any) -> str:
+    value = segment.get("translated_text") if isinstance(segment, dict) else getattr(segment, "translated_text", "")
+    return str(value or "").strip()
 
-    joined = " ".join(_seg_text(s) for s in segments if _seg_text(s))
-    compact = re.sub(r"\s+", "", joined)
+
+def needs_translation(segments: Sequence[Any], language: Optional[str] = None, target_lang: str = DEFAULT_TARGET) -> bool:
+    """字幕是否是目标语言以外的语言。文字的实际构成优先于识别出的语言标记。"""
+    compact = re.sub(r"\s+", "", "".join(segment_text(item) for item in segments or ()))
     if len(compact) < 12:
         return False
 
-    cjk_count = len(_CJK_RE.findall(compact))
-    foreign_count = len(_LATIN_OR_WORD_RE.findall(compact))
-    if foreign_count < 8:
+    def share(pattern: re.Pattern) -> float:
+        return len(pattern.findall(compact)) / len(compact)
+
+    han, kana, hangul, latin = share(_HAN), share(_KANA), share(_HANGUL), share(_LATIN)
+    if han + kana + hangul + latin + share(_CYRILLIC) < 0.2:
         return False
-    return (cjk_count / max(1, len(compact))) < 0.22
+    if target_lang.startswith("zh"):
+        # 日文也用汉字，要看有没有假名
+        return kana >= 0.05 or han < 0.22
+    if target_lang == "ja":
+        return kana < 0.05
+    if target_lang == "ko":
+        return hangul < 0.2
+    lang = str(language or "").strip().lower()
+    if latin < 0.6:
+        return True
+    # 只看字母分不出英语和其他拉丁字母语言，没有标记时按英语处理
+    return bool(lang) and not lang.startswith((target_lang, "zh", "ja", "ko", "auto", "un"))
 
 
-def _parse_translation_map(raw_text: str, expected_indices: list[int]) -> dict[int, str]:
-    text = str(raw_text or "").strip()
-    if not text:
-        return {}
-    # 去掉可能的 ```json ... ``` 围栏
+def split_batches(items: Iterable[tuple[int, str]], lines: int = BATCH_LINES) -> list[list[tuple[int, str]]]:
+    batches: list[list[tuple[int, str]]] = []
+    size = 0
+    for index, text in items:
+        if not batches or len(batches[-1]) >= lines or size + len(text) > BATCH_CHARS:
+            batches.append([])
+            size = 0
+        batches[-1].append((index, text))
+        size += len(text)
+    return batches
+
+
+def parse_translation(raw: Any, expected: Sequence[int]) -> dict[int, str]:
+    """读取模型返回的 {序号: 译文}。输出被截断时保留已经完整的几句。"""
+    text = _THINK.sub("", str(raw or "")).strip()
     fenced = re.search(r"```(?:json)?\s*([\s\S]*?)```", text, re.IGNORECASE)
     if fenced:
         text = fenced.group(1).strip()
-
     parsed: Any = None
-    for candidate in (text,):
+    for candidate in (text, *(match.group(0) for match in (re.search(r"\{[\s\S]*\}", text), re.search(r"\[[\s\S]*\]", text)) if match)):
         try:
             parsed = json.loads(candidate)
             break
         except ValueError:
-            pass
-    if parsed is None:
-        obj_match = re.search(r"\{[\s\S]*\}", text)
-        if obj_match:
-            try:
-                parsed = json.loads(obj_match.group(0))
-            except ValueError:
-                parsed = None
-    if parsed is None:
-        arr_match = re.search(r"\[[\s\S]*\]", text)
-        if arr_match:
-            try:
-                parsed = json.loads(arr_match.group(0))
-            except ValueError:
-                parsed = None
-
-    mapping: dict[int, str] = {}
-    if isinstance(parsed, dict):
-        for k, v in parsed.items():
-            if not isinstance(v, str) or not v.strip():
-                continue
-            try:
-                idx = int(str(k).strip())
-            except ValueError:
-                continue
-            mapping[idx] = v.strip()
-    elif isinstance(parsed, list):
-        for pos, item in enumerate(parsed):
-            if isinstance(item, str) and item.strip() and pos < len(expected_indices):
-                mapping[expected_indices[pos]] = item.strip()
-            elif isinstance(item, dict):
-                val = str(item.get("zh") or item.get("text") or item.get("translation") or "").strip()
-                if not val:
-                    continue
-                raw_idx = item.get("id", item.get("index"))
-                try:
-                    idx = int(raw_idx) if raw_idx is not None else expected_indices[pos]
-                except (ValueError, IndexError):
-                    continue
-                mapping[idx] = val
-    return mapping
-
-
-def _call_translation_batch(gpt: Any, batch: list[tuple[int, str]], target_lang: str = "zh-CN") -> dict[int, str]:
-    payload_obj = {str(idx): text for idx, text in batch}
-    prompt = (
-        "你是一位专业视频字幕翻译助手。请将下面 JSON 对象中每条字幕自然、准确、简洁地翻译为简体中文"
-        "（专有名词、产品名、技术术语与代码标识符可保留英文或中英并用）。\n"
-        "严格要求：\n"
-        "1. 仅输出合法 JSON 对象，键名必须与输入完全一致；\n"
-        "2. 不要增删条数、不要合并拆句、不要输出任何解释或 Markdown 围栏。\n\n"
-        f"输入字幕：\n{json.dumps(payload_obj, ensure_ascii=False)}"
-    )
-    client = getattr(gpt, "client", None)
-    model = getattr(gpt, "model", None)
-    if client is None or not model:
-        raise RuntimeError("当前模型实例不支持字幕翻译调用")
-
-    try:
-        response = client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.2,
-            max_tokens=_TRANSLATE_MAX_TOKENS,
-        )
-    except TypeError:
-        response = client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.2,
-        )
-    content = ""
-    choices = getattr(response, "choices", None)
-    if choices:
-        msg = getattr(choices[0], "message", None)
-        content = getattr(msg, "content", "") or ""
-    elif isinstance(response, dict):
-        content = str((((response.get("choices") or [{}])[0]).get("message") or {}).get("content") or "")
-    return _parse_translation_map(content, [idx for idx, _ in batch])
-
-
-def _translate_batch_with_retry(
-    gpt: Any,
-    batch: list[tuple[int, str]],
-    *,
-    target_lang: str = "zh-CN",
-) -> dict[int, str]:
-    translated_map = _call_translation_batch(gpt, batch, target_lang=target_lang)
-    # 若整批被截断或 JSON 解析落空且批次偏大，二分拆批再尝试一次提升成功率
-    if not translated_map and len(batch) > 10:
-        mid = len(batch) // 2
-        merged: dict[int, str] = {}
-        merged.update(_call_translation_batch(gpt, batch[:mid], target_lang=target_lang))
-        merged.update(_call_translation_batch(gpt, batch[mid:], target_lang=target_lang))
-        return merged
-    return translated_map
-
-
-def translate_segments_with_gpt(
-    segments: Sequence[Any],
-    gpt: Any,
-    *,
-    target_lang: str = "zh-CN",
-    force: bool = False,
-) -> list[dict[str, Any]]:
-    """对转写分段列表批量翻译并回填 translated_text，返回规范 dict 列表。"""
-    return _translate_segments(segments, gpt, target_lang=target_lang, force=force)[0]
-
-
-def _translate_segments(
-    segments: Sequence[Any],
-    gpt: Any,
-    *,
-    target_lang: str,
-    force: bool,
-) -> tuple[list[dict[str, Any]], int]:
-    """返回翻译后的段落，以及本次应译而未译成的句数。"""
-    normalized: list[dict[str, Any]] = []
-    pending: list[tuple[int, str]] = []
-
-    for idx, seg in enumerate(segments):
-        if isinstance(seg, dict):
-            item = dict(seg)
-        else:
-            item = {
-                "start": float(getattr(seg, "start", 0.0) or 0.0),
-                "end": float(getattr(seg, "end", 0.0) or 0.0),
-                "text": str(getattr(seg, "text", "") or ""),
-            }
-            existing_tr = getattr(seg, "translated_text", None)
-            if existing_tr:
-                item["translated_text"] = existing_tr
-        normalized.append(item)
-
-        src_text = str(item.get("text") or "").strip()
-        if not src_text:
             continue
-        if not force and str(item.get("translated_text") or "").strip():
-            continue
-        pending.append((idx, src_text))
 
-    done: set[int] = set()
-    failures = 0
-    for offset in range(0, len(pending), _BATCH_SIZE):
-        batch = pending[offset : offset + _BATCH_SIZE]
+    found: dict[int, str] = {}
+
+    def keep(index: Any, value: Any) -> None:
         try:
-            translated_map = _translate_batch_with_retry(gpt, batch, target_lang=target_lang)
-        except Exception as exc:
-            # 已付费的批次必须留下；连续失败多半是额度或网络问题，不再逐批尝试。
-            failures += 1
-            logger.warning("一批字幕翻译失败：%s", type(exc).__name__)
-            if failures >= 2 or offset + _BATCH_SIZE >= len(pending):
-                if not done:
-                    raise
-                break
-            continue
-        failures = 0
-        for idx, zh_text in translated_map.items():
-            if 0 <= idx < len(normalized) and zh_text:
-                normalized[idx]["translated_text"] = zh_text
-                done.add(idx)
-    return normalized, len(pending) - len(done)
+            number = int(str(index).strip())
+        except ValueError:
+            return
+        if isinstance(value, str) and value.strip():
+            found[number] = value.strip()
+
+    if isinstance(parsed, dict):
+        for key, value in parsed.items():
+            keep(key, value)
+    elif isinstance(parsed, list):
+        for position, item in enumerate(parsed):
+            fallback = expected[position] if len(parsed) == len(expected) else None
+            if isinstance(item, dict):
+                index = item.get("id", item.get("index", fallback))
+                keep(index, item.get("translation") or item.get("text"))
+            else:
+                keep(fallback, item)
+    else:
+        for key, value in _PAIR.findall(text):
+            try:
+                keep(key, json.loads(value))
+            except ValueError:
+                continue
+    wanted = set(expected)
+    return {index: value for index, value in found.items() if index in wanted}
 
 
-def _build_gpt_from_selection(provider_id: Optional[str], model_name: Optional[str]) -> Optional[tuple[Any, str, str]]:
+def build_messages(batch: Sequence[tuple[int, str]], target_lang: str, *, title: str = "", before: Sequence[str] = ()) -> list[dict]:
+    language = TARGET_LANGS.get(target_lang, TARGET_LANGS[DEFAULT_TARGET])
+    context = ""
+    if title:
+        context += f"视频标题：{title}\n"
+    if before:
+        context += "上文（只帮助理解，不要翻译）：\n" + "\n".join(before) + "\n"
+    return [{"role": "user", "content": (
+        f"把下面 JSON 对象里的每条视频字幕翻译成{language}，自然、准确、简洁。"
+        "专有名词、产品名、技术术语和代码可以保留原文。\n"
+        "要求：\n"
+        "1. 只输出一个 JSON 对象，键名与输入完全一致，值是对应的译文；\n"
+        "2. 一条对应一条，不合并、不拆分、不遗漏；一句话跨多条时，按条分开译；\n"
+        "3. 不输出解释，也不用 Markdown 代码块。\n"
+        f"{context}\n"
+        f"字幕：\n{json.dumps({str(index): text for index, text in batch}, ensure_ascii=False)}"
+    )}]
+
+
+def translate_batch(gpt: Any, batch: Sequence[tuple[int, str]], target_lang: str, *, title: str = "",
+                    before: Sequence[str] = ()) -> tuple[dict[int, str], dict]:
+    """请求一批，返回 {序号: 译文} 和用量。限流、临时故障的重试由 UniversalGPT 负责。"""
+    response = gpt._chat_completion_create(build_messages(batch, target_lang, title=title, before=before))
+    choices = getattr(response, "choices", None) or []
+    content = getattr(getattr(choices[0], "message", None), "content", "") if choices else ""
+    return parse_translation(content, [index for index, _ in batch]), gpt._usage_metrics(response)
+
+
+def _gpt_from_selection(provider_id: Any, model_name: Any) -> Optional[Any]:
     if not provider_id or not model_name:
         return None
     from app.gpt.gpt_factory import GPTFactory
@@ -254,203 +162,55 @@ def _build_gpt_from_selection(provider_id: Optional[str], model_name: Optional[s
     provider = ProviderService.get_provider_by_id(provider_id)
     if not provider or not provider.get("api_key"):
         return None
-    config = ModelConfig(
+    return GPTFactory.from_config(ModelConfig(
         api_key=provider["api_key"],
         base_url=provider["base_url"],
         model_name=model_name,
         provider=provider["type"],
         name=provider["name"],
         protocol=provider.get("protocol") or "openai-chat",
-    )
-    gpt = GPTFactory().from_config(config, backend_id=str(provider["id"]))
-    return gpt, str(provider["id"]), str(model_name)
+    ), backend_id=str(provider["id"]))
 
 
-def _get_configured_translation_selection() -> Optional[dict[str, str]]:
-    try:
-        from app.services.purpose_preferences import get_purpose_preferences
-
-        prefs = get_purpose_preferences()
-        sel = prefs.get("translation")
-        if isinstance(sel, dict) and sel.get("provider_id") and sel.get("model_name"):
-            return sel
-    except Exception:
-        pass
-    return None
+class NoModelError(ValueError):
+    pass
 
 
-def maybe_auto_translate_transcript(
-    transcript: Any,
-    gpt: Any,
-    *,
-    output_language: str = "zh-CN",
-) -> bool:
-    """在中文笔记生成期间静默顺带翻译短中视频外语字幕，失败绝不阻断笔记主流程。
-
-    若用户配置了专用翻译模型（purpose_preferences.translation），优先使用专用模型；
-    未单独配置时默认跟随本次笔记生成主模型（gpt）。
-    """
-    if str(output_language or "zh-CN").strip().lower() == "source":
-        return False
-    segments = getattr(transcript, "segments", None)
-    if not segments or len(segments) > _AUTO_TRANSLATE_MAX_SEGMENTS:
-        return False
-    if is_fully_translated(segments):
-        return False
-    if not needs_zh_translation(segments, getattr(transcript, "language", None)):
-        return False
-
-    active_gpt = gpt
-    dedicated = _get_configured_translation_selection()
-    if dedicated:
-        try:
-            built = _build_gpt_from_selection(dedicated.get("provider_id"), dedicated.get("model_name"))
-            if built is not None:
-                active_gpt = built[0]
-        except Exception as exc:
-            logger.warning("加载专用翻译模型失败，自动回退为主模型：%s", exc)
-
-    try:
-        translated_dicts = translate_segments_with_gpt(segments, active_gpt, target_lang="zh-CN")
-        changed = False
-        for seg_obj, seg_dict in zip(segments, translated_dicts):
-            tr = str(seg_dict.get("translated_text") or "").strip()
-            if tr:
-                setattr(seg_obj, "translated_text", tr)
-                changed = True
-        return changed
-    except Exception as exc:
-        logger.warning("外语字幕顺带翻译失败（已忽略，不影响笔记正文生成）：%s", exc)
-        return False
-
-
-def _build_gpt_for_note(
-    task: dict[str, Any],
-    *,
-    provider_id: Optional[str] = None,
-    model_name: Optional[str] = None,
-) -> tuple[Any, str, str]:
-    from app.gpt.gpt_factory import GPTFactory
-    from app.models.model_config import ModelConfig
+def translation_model(task: dict) -> tuple[str, str]:
+    """字幕翻译专用模型，其次是生成这篇笔记的模型、默认生成模型、任一可用模型。"""
     from app.services.model import ModelService
     from app.services.provider import ProviderService
     from app.services.purpose_preferences import get_purpose_preferences
 
-    # 1. 显式传入的指定模型
-    if provider_id and model_name:
-        explicit = _build_gpt_from_selection(provider_id, model_name)
-        if explicit is not None:
-            return explicit
-
-    prefs = {}
-    try:
-        prefs = get_purpose_preferences() or {}
-    except Exception:
-        prefs = {}
-
-    # 2. 用户单独配置的专用翻译模型（例如免费/轻量模型）
-    dedicated = prefs.get("translation")
-    if isinstance(dedicated, dict):
-        built = _build_gpt_from_selection(dedicated.get("provider_id"), dedicated.get("model_name"))
-        if built is not None:
-            return built
-
-    # 3. 默认跟随主模型：优先当前笔记生成模型，其次全局默认生成主模型
+    prefs = get_purpose_preferences() or {}
     form = task.get("formData") if isinstance(task.get("formData"), dict) else {}
-    for candidate in (
-        (form.get("provider_id"), form.get("model_name")),
-        (
-            (prefs.get("generation") or {}).get("provider_id") if isinstance(prefs.get("generation"), dict) else None,
-            (prefs.get("generation") or {}).get("model_name") if isinstance(prefs.get("generation"), dict) else None,
-        ),
-    ):
-        built = _build_gpt_from_selection(candidate[0], candidate[1])
-        if built is not None:
-            return built
-
-    # 4. 兜底回退首个已启用且带密钥的供应商
-    candidates = ProviderService.get_all_providers() or []
-    provider = next((p for p in candidates if p.get("enabled") and p.get("api_key")), None)
-    if not provider:
-        raise RuntimeError("未找到可用的 AI 模型供应商，请先在「设置 → 模型」中配置后重试")
-
-    models = ModelService.get_all_models() or []
-    matched = next(
-        (m for m in models if m.get("provider_id") == provider["id"] and m.get("model_name")),
-        None,
-    )
-    if not matched:
-        raise RuntimeError("未找到可用模型名称，请先在「设置 → 模型」中启用模型后重试")
-
-    config = ModelConfig(
-        api_key=provider["api_key"],
-        base_url=provider["base_url"],
-        model_name=matched["model_name"],
-        provider=provider["type"],
-        name=provider["name"],
-        protocol=provider.get("protocol") or "openai-chat",
-    )
-    gpt = GPTFactory().from_config(config, backend_id=str(provider["id"]))
-    return gpt, str(provider["id"]), str(matched["model_name"])
+    for choice in (prefs.get("translation"), form, prefs.get("generation")):
+        provider_id, model_name = (choice or {}).get("provider_id"), (choice or {}).get("model_name")
+        if provider_id and model_name and (ProviderService.get_provider_by_id(provider_id) or {}).get("api_key"):
+            return str(provider_id), str(model_name)
+    for provider in ProviderService.get_all_providers() or []:
+        if not provider.get("enabled") or not provider.get("api_key"):
+            continue
+        for model in ModelService.get_all_models() or []:
+            if model.get("provider_id") == provider["id"] and model.get("model_name"):
+                return str(provider["id"]), str(model["model_name"])
+    raise NoModelError("没有可用的模型，请先在“设置 → 模型与 API”里配置")
 
 
-def translate_note_captions(
-    task_id: str,
-    *,
-    target_lang: str = "zh-CN",
-    force: bool = False,
-    provider_id: Optional[str] = None,
-    model_name: Optional[str] = None,
-) -> dict[str, Any]:
-    """按需翻译单篇笔记的转写字幕并永久写入本地缓存。"""
-    from app.services import note_storage
-
-    note_storage.valid_id(task_id)
-    task = note_storage.get_task(task_id)
-    if not task:
-        raise FileNotFoundError("笔记不存在")
-
-    transcript = task.get("transcript") if isinstance(task.get("transcript"), dict) else {}
-    segments = transcript.get("segments") if isinstance(transcript.get("segments"), list) else []
-    if not segments:
-        raise ValueError("该笔记暂无可翻译的字幕段落")
-
-    total_count = sum(1 for s in segments if _seg_text(s))
-    if not force and is_fully_translated(segments):
-        return {
-            "task_id": task_id,
-            "translated": True,
-            "cached": True,
-            "translated_count": total_count,
-            "total_count": total_count,
-            "missing_count": 0,
-            "language": transcript.get("language") or "",
-            "segments": segments,
-        }
-
-    gpt, used_provider_id, used_model = _build_gpt_for_note(
-        task,
-        provider_id=provider_id,
-        model_name=model_name,
-    )
-    updated_segments, missing_count = _translate_segments(segments, gpt, target_lang=target_lang, force=force)
-    translated_count = total_count - missing_count
-    if translated_count == 0:
-        raise RuntimeError("模型未返回有效字幕译文，请稍后重试或切换可用模型")
-    updated_transcript = {
-        **transcript,
-        "segments": updated_segments,
-    }
-    note_storage.update_transcript(task_id, updated_transcript)
-    return {
-        "task_id": task_id,
-        "translated": True,
-        "cached": False,
-        "translated_count": translated_count,
-        "total_count": total_count,
-        "missing_count": missing_count,
-        "provider_id": used_provider_id,
-        "model_name": used_model,
-        "language": updated_transcript.get("language") or "",
-        "segments": updated_segments,
-    }
+def create_gpt(provider_id: str, model_name: str, *, cancel_check: Callable[[], None],
+               notify: Callable[[float, str], None]) -> Any:
+    gpt = _gpt_from_selection(provider_id, model_name)
+    if gpt is None:
+        raise NoModelError("翻译用的模型已不可用，请在“设置 → 模型与 API”里检查")
+    gpt.temperature = 0.2
+    # 逐句翻译不需要深入思考，支持的模型用低思考强度
+    gpt._intermediate_step = True
+    if getattr(gpt, "rate_limiter", None) is None:
+        # 有些服务默认的输出上限很小，会把每批都截断；也防止模型重复输出时费用失控
+        from app.models.generation_options import GenerationOptions
+        gpt._generation_options = GenerationOptions(max_output_tokens=MAX_OUTPUT_TOKENS)
+    # 默认的总请求上限按一篇笔记设定，长字幕会超过；翻译的批数本身有限
+    gpt._max_http_attempts = 100_000
+    gpt.generation_cancel_check = cancel_check
+    gpt.rate_limit_notifier = notify
+    return gpt

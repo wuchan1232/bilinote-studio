@@ -36,6 +36,8 @@ export interface Transcript {
   language: string
   raw: unknown
   segments: Segment[]
+  /** 字幕翻译的版本号，变化时才需要取新译文 */
+  translation?: { rev: number }
 }
 export interface Markdown {
   ver_id: string

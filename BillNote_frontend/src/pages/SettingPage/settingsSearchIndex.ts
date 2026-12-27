@@ -53,6 +53,22 @@ const ALL_SETTING_ITEMS: SettingSearchItem[] = [
     keywords: '语言 中文 英文 跟随原文 输出 language zh',
   },
   {
+    id: 'general-caption-auto',
+    title: '自动翻译外语字幕',
+    section: '常规',
+    path: '/settings/general',
+    targetId: 'general-caption-auto',
+    keywords: '字幕 翻译 双语 外语 自动 长字幕 费用 caption subtitle translate',
+  },
+  {
+    id: 'general-caption-language',
+    title: '字幕译文语言',
+    section: '常规',
+    path: '/settings/general',
+    targetId: 'general-caption-language',
+    keywords: '字幕 翻译 译文 目标语言 双语 英语 日语 caption subtitle language',
+  },
+  {
     id: 'general-quick-capture',
     title: '全局快捷捕获',
     section: '常规',

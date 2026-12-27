@@ -687,6 +687,24 @@ def stored_for_import(task_id):
             raise UnreadableNoteError("笔记无法读取，原文件已保留") from exc
 
 
+def _keep_translations(previous, current):
+    """重新生成会写回旧的字幕缓存；原句没变时保留已有译文和翻译进度。"""
+    if not isinstance(previous, dict) or not isinstance(current, dict) or current.get("translation"):
+        return current
+    old, new = previous.get("segments"), current.get("segments")
+    if not isinstance(old, list) or not isinstance(new, list) or len(old) != len(new):
+        return current
+    if not all(isinstance(item, dict) for item in (*old, *new)):
+        return current
+    if any(str(a.get("text") or "").strip() != str(b.get("text") or "").strip() for a, b in zip(old, new)):
+        return current
+    merged = [{**b, "translated_text": a["translated_text"]} if a.get("translated_text") else b for a, b in zip(old, new)]
+    result = {**current, "segments": merged}
+    if isinstance(previous.get("translation"), dict):
+        result["translation"] = previous["translation"]
+    return result
+
+
 def save_task(task, staging=None, import_legacy=False, recoverable=False):
     """Merge versions by ID. Import never overwrites a newer server-owned version."""
     task_id = valid_id(task["id"])
@@ -788,6 +806,8 @@ def save_task(task, staging=None, import_legacy=False, recoverable=False):
         data = dict(previous or {}, **task)
         data.update(saved)
         data.pop("resource_base", None)
+        if previous and "transcript" in task:
+            data["transcript"] = _keep_translations(previous.get("transcript"), data.get("transcript"))
         previous_name = (previous or {}).get("note_title")
         if note_naming.is_manual(previous_name) and not note_naming.is_manual(task.get("note_title")):
             # A name the user set is never replaced by automatic naming or imports.
@@ -1535,11 +1555,9 @@ def cleanup_completed_runs(temp_root=None):
     return pending
 
 
-def update_transcript(task_id, transcript):
-    """原子更新单篇笔记的转写段落（例如回写字幕翻译缓存），不触碰正文与版本。"""
+def update_transcript(task_id, change):
+    """在锁内读出转写内容，用 change(transcript) 的返回值更新，不触碰正文、版本和更新时间。"""
     valid_id(task_id)
-    if not isinstance(transcript, dict):
-        raise ValueError("Invalid transcript payload")
     with LOCK:
         folder = _note_dir(task_id)
         if not folder:
@@ -1550,8 +1568,10 @@ def update_transcript(task_id, transcript):
         meta_dir = folder / "_meta"
         meta_dir.mkdir(parents=True, exist_ok=True)
         task = manifest["task"]
-        task["transcript"] = transcript
-        manifest["updated_at"] = datetime.now(timezone.utc).isoformat()
+        transcript = change(task.get("transcript") or {})
+        if not isinstance(transcript, dict):
+            raise ValueError("Invalid transcript payload")
+        manifest = {**manifest, "task": {**task, "transcript": transcript}}
         _atomic_json(meta_dir / "manifest.json", manifest)
         _atomic_json(meta_dir / "transcript.json", transcript)
         result_path = meta_dir / "result.json"

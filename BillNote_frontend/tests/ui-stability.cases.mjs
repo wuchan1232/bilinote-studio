@@ -733,4 +733,77 @@ export const cases = [
       assert.equal(await page.evaluate(() => document.querySelectorAll('svg.markmap').length), 1, '导出后留下了多余的画布')
     },
   },
+  {
+    id: 'caption-translation',
+    title: '字幕翻译显示进度，可停止和继续，阅读位置不跳，长字幕说明没有自动翻译的原因',
+    async run(page, assert) {
+      const bar = () => page.evaluate(() => document.querySelector('.caption-bar')?.textContent ?? null)
+      const press = async label => {
+        await page.evaluate(name => {
+          document.querySelectorAll('[data-pick]').forEach(item => item.removeAttribute('data-pick'))
+          ;[...document.querySelectorAll('.caption-bar button')].find(item => item.textContent === name).setAttribute('data-pick', '')
+        }, label)
+        await page.click('.caption-bar [data-pick]')
+        await page.sleep(300)
+      }
+      const until = async (test, message) => {
+        for (const end = Date.now() + 15000; Date.now() < end; await page.sleep(100)) if (test(await bar() || '')) return
+        throw new Error(`${message}：${await bar()}`)
+      }
+      const row = start => page.evaluate(value => {
+        const item = document.querySelector(`.transcript-viewer [data-transcript-start="${value}"]`)
+        return item && { text: item.textContent, top: Math.round(item.getBoundingClientRect().top) }
+      }, start)
+
+      await page.click('.workspace-topbar-btn[aria-label="原文参照"]')
+      await page.waitFor('.transcript-viewer')
+      await page.sleep(300)
+      assert.equal(await bar(), null, '中文字幕不需要翻译栏')
+
+      await page.evaluate(() => window.bilinotePreview.foreignCaptions(300, '字幕有 300 句，较长，没有自动翻译'))
+      await page.waitFor('.caption-bar')
+      assert.equal(await bar(), '字幕有 300 句，较长，没有自动翻译译成简体中文')
+      await press('译成简体中文')
+      await until(text => /正在翻译 \d+\/300/.test(text), '没有显示进度')
+      await until(text => /正在翻译 [1-9]\d*\/300/.test(text), '进度没有前进')
+      assert.ok((await row(0)).text.includes('欢迎回来') && (await row(0)).text.includes('Welcome back'), '默认应显示双语')
+      await press('停止')
+      const stopped = await bar()
+      assert.match(stopped, /已停止 · 已译 \d+\/300继续翻译$/)
+      await page.sleep(2500)
+      assert.equal(await bar(), stopped, '停止后仍在翻译')
+
+      // 滚到还没译的位置，译文补上来时正在看的那一句留在原处
+      await press('继续翻译')
+      await page.evaluate(() => { document.querySelector('.transcript-viewer .overflow-y-auto').scrollTop = 9000 })
+      await page.sleep(300)
+      const start = await page.evaluate(() => {
+        const list = document.querySelector('.transcript-viewer .overflow-y-auto')
+        const top = list.getBoundingClientRect().top
+        const item = [...document.querySelectorAll('.transcript-viewer [data-transcript-start]')].find(row => row.getBoundingClientRect().top >= top + 60)
+        list.scrollTop += item.getBoundingClientRect().top - top - 8
+        return item.dataset.transcriptStart
+      })
+      await page.sleep(200)
+      const before = await row(start)
+      await until(text => text.endsWith('重译'), '没有译完')
+      const after = await row(start)
+      assert.ok(after && Math.abs(after.top - before.top) <= 4, `正在看的字幕从 ${before.top} 移到 ${after?.top}`)
+
+      await page.evaluate(() => { document.querySelector('.transcript-viewer .overflow-y-auto').scrollTop = 0 })
+      await press('译文')
+      assert.ok(!(await row(0)).text.includes('Welcome back'), '“译文”仍显示原文')
+      await press('原文')
+      assert.ok(!(await row(0)).text.includes('欢迎回来'), '“原文”仍显示译文')
+      await press('重译')
+      assert.ok((await bar()).includes('重译全部 300 句？会再次产生模型费用。'), '重译前没有确认')
+      await press('取消')
+      assert.ok((await bar()).endsWith('重译'))
+
+      await page.evaluate(() => { location.hash = '#/settings/general' })
+      await page.waitFor('[data-setting-target="general-caption-auto"] button')
+      await page.sleep(400)
+      assert.deepEqual(await page.evaluate(() => ['auto', 'language'].map(name => document.querySelector(`[data-setting-target="general-caption-${name}"] button`).textContent.trim())), ['260 句以内（默认）', '简体中文'])
+    },
+  },
 ]

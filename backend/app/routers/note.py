@@ -234,6 +234,9 @@ def run_note_task(task_id: str, video_url: str, platform: str, quality: Download
             if versions and isinstance(versions[0], dict):
                 recorder.bind_version(versions[0].get('ver_id'))
             recorder.finish('succeeded')
+        # 笔记已保存，翻译在后台进行；先登记再报告完成，界面打开笔记时就能看到进度
+        from app.services.caption_translation import auto_start
+        auto_start(task_id, output_language)
         NoteGenerator._update_status(task_id, TaskStatus.SUCCESS)
         note_storage.complete_save_recovery(task_id)
         try:

@@ -362,19 +362,6 @@ class NoteGenerator:
                     platform=platform,
                 )
 
-            # 4.5 中文笔记的外语视频顺带翻译字幕并写回本地缓存（失败不阻断笔记主流程）
-            if media_kind != "text_post" and transcript and getattr(transcript, "segments", None):
-                try:
-                    from app.services.transcript_translator import maybe_auto_translate_transcript
-
-                    if maybe_auto_translate_transcript(transcript, gpt, output_language=output_language):
-                        transcript_cache_file.write_text(
-                            json.dumps(asdict(transcript), ensure_ascii=False, indent=2),
-                            encoding="utf-8",
-                        )
-                except Exception as tr_exc:
-                    logger.warning("字幕自动翻译跳过：%s", tr_exc)
-
             markdown = prepend_source_link(markdown, str(video_url))
 
             check_cancel()

@@ -564,43 +564,6 @@ export const relinkNoteMedia = async (taskId: string, mediaPath: string): Promis
   )
 }
 
-export interface TranslatedTranscriptSegment {
-  start: number
-  end: number
-  text: string
-  translated_text?: string
-}
-
-export interface TranslateCaptionsResponse {
-  task_id: string
-  translated: boolean
-  cached: boolean
-  translated_count?: number
-  total_count?: number
-  missing_count?: number
-  language?: string
-  segments: TranslatedTranscriptSegment[]
-}
-
-export const translateNoteCaptions = async (
-  taskId: string,
-  options?: { target_lang?: string; force?: boolean; provider_id?: string; model_name?: string },
-): Promise<TranslateCaptionsResponse> => {
-  return await request.post(
-    `/media/${encodeURIComponent(taskId)}/translate-captions`,
-    {
-      target_lang: options?.target_lang || 'zh-CN',
-      force: Boolean(options?.force),
-      provider_id: options?.provider_id,
-      model_name: options?.model_name,
-    },
-    {
-      suppressToast: true,
-      timeout: 120000,
-    },
-  )
-}
-
 export const noteMediaStreamUrl = (baseURL: string, taskId: string) => {
   const apiBase = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
   if (/^https?:\/\//i.test(apiBase)) {

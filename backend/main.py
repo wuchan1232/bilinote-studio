@@ -112,6 +112,8 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         native_messaging.clear_native_runtime()
+        from app.services import caption_translation
+        caption_translation.shutdown()
         from app.services.task_serial_executor import note_submissions
         note_submissions.cancel_waiting()
 
