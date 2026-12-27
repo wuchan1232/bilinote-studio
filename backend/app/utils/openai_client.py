@@ -2,7 +2,7 @@
 
 为什么要这一层：
   - 代理：openai SDK 默认只认进程级 HTTP_PROXY 环境变量，桌面端用户在 UI 里
-    填的代理需要显式塞进 httpx.Client 才生效。
+    填的代理需要显式塞进 httpx.Client 才生效；本机与 NO_PROXY 命中的地址则直连。
   - api_key 校验：空 key 会让 httpx 拼出非法 header `Bearer `，抛出
     `httpx.LocalProtocolError: Illegal header value b'Bearer '` 这种天书报错。
     在入口挡掉，给用户「xxx 的 API Key 未配置」这种能看懂的提示。
@@ -39,12 +39,16 @@ def build_openai_client(
     if timeout is not None:
         kwargs["timeout"] = timeout
 
-    proxy_url = ProxyConfigManager().get_proxy_url()
-    if proxy_url:
+    options = ProxyConfigManager().httpx_options(base_url)
+    if "proxy" in options:
         # 延迟 import httpx：仅在确实要走代理时才需要
         import httpx
-        kwargs["http_client"] = httpx.Client(proxy=proxy_url, timeout=timeout or 600.0)
-        logger.info(f"OpenAI 客户端走代理: {proxy_url}")
+        kwargs["http_client"] = httpx.Client(timeout=timeout or 600.0, **options)
+        logger.info(f"OpenAI 客户端走代理: {options['proxy']}")
+    elif options:
+        # 直连时沿用 SDK 自带客户端的默认超时和重定向设置
+        DefaultHttpxClient = lazy_attr("openai", "DefaultHttpxClient", feature_hint="OpenAI 兼容模型请求")
+        kwargs["http_client"] = DefaultHttpxClient(**options)
 
     OpenAI = lazy_attr("openai", "OpenAI", feature_hint="OpenAI 兼容模型请求")
     return OpenAI(**kwargs)
