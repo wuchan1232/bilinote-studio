@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowLeft, Blocks, Captions, ChevronRight, Cpu, HardDrive, HardDriveDownload, Info, Activity, Search, Palette, Settings2, X } from 'lucide-react'
+import { ArrowLeft, AudioLines, Blocks, ChevronRight, Cpu, HardDrive, HardDriveDownload, Info, Search, Palette, Settings2, X } from 'lucide-react'
 import MenuBar, { type IMenuProps } from './components/menuBar'
 import { isTauriDesktop } from '@/hooks/useQuickCapture'
 import { hasLocalWhisper, isQuickEdition } from '@/utils/edition'
@@ -13,14 +13,13 @@ const groups: { name: string; items: IMenuProps[] }[] = [
     { id: 'appearance', name: '外观', icon: <Palette strokeWidth={1.6} />, path: '/settings/appearance' },
   ] },
   { name: '媒体与下载', items: [
-    { id: 'transcriber', name: '音频转写', icon: <Captions strokeWidth={1.6} />, path: '/settings/transcriber' },
+    { id: 'transcriber', name: '语音', icon: <AudioLines strokeWidth={1.6} />, path: '/settings/transcriber' },
     { id: 'download', name: '视频下载', icon: <HardDriveDownload strokeWidth={1.6} />, path: '/settings/download' },
   ] },
   { name: '应用', items: [
     { id: 'integrations', name: '连接与集成', icon: <Blocks strokeWidth={1.6} />, path: '/settings/integrations' },
     { id: 'storage', name: '存储与维护', icon: <HardDrive strokeWidth={1.6} />, path: '/settings/storage' },
-    { id: 'monitor', name: '运行状态', icon: <Activity strokeWidth={1.6} />, path: '/settings/monitor' },
-    { id: 'about', name: '关于', icon: <Info strokeWidth={1.6} />, path: '/settings/about' },
+    { id: 'about', name: '关于与状态', icon: <Info strokeWidth={1.6} />, path: '/settings/about' },
   ] },
 ]
 

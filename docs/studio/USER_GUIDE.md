@@ -32,7 +32,7 @@ Get-FileHash .\BiliNote-Studio-1.0.2-windows-x64-setup.exe -Algorithm SHA256
 ### 配置 FFmpeg（按需）
 - **何时需要**：解析在线视频链接或本地音视频文件时。
 - **何时不需要**：仅阅读已有笔记、管理资料库，或直接导入 `.srt / .vtt` 字幕与本地 PDF 时。
-- **安装方式**：打开 **设置 → 运行状态**，点击**一键安装 FFmpeg**（自动从受信任 HTTPS 源下载、校验 SHA-256 并安全落盘）；也可自行下载 `ffmpeg.exe` 与 `ffprobe.exe` 放入 `%LOCALAPPDATA%\BiliNoteStudio\bin` 或加入系统 `PATH`。
+- **安装方式**：打开 **设置 → 关于与状态**（1.0.2 及更早版本为“运行状态”），点击**一键安装 FFmpeg**（自动从受信任 HTTPS 源下载、校验 SHA-256 并安全落盘）；也可自行下载 `ffmpeg.exe` 与 `ffprobe.exe` 放入 `%LOCALAPPDATA%\BiliNoteStudio\bin` 或加入系统 `PATH`。
 
 ---
 
@@ -52,7 +52,7 @@ Get-FileHash .\BiliNote-Studio-1.0.2-windows-x64-setup.exe -Algorithm SHA256
 
 ### 自测复习、语音听学与知识外带
 - **原位自测与 FSRS v5 复习本**：章节末尾可折叠展开实战自测题，作答后立即显示判题与解析；复习本采用 FSRS v5 科学间隔重复调度，支持 4 档评分与基于笔记截图的图像遮挡制卡，左侧导航栏提供「今日复习」提醒。
-- **音频听学**：阅读页与复习本均支持一键「听要点」，提供极速朗读与复盘播客双模式；可在 **设置 → 常规 → 音频听学** 中选择系统语音、DeepSeek 官方语音或 OpenAI 兼容语音。
+- **音频听学**：阅读页与复习本均支持一键「听要点」，提供极速朗读与复盘播客双模式；可在 **设置 → 语音 → 音频听学**（1.0.2 及更早版本在“常规”里） 中选择系统语音、DeepSeek 官方语音或 OpenAI 兼容语音。
 - **导出与同步**：支持导出 Markdown、纯文本，以及 **Obsidian 增强 Markdown**（支持直接写入本地 Obsidian 库目录）与 **Anki 闪卡**（支持导出 `.tsv` 或通过本机 AnkiConnect 直接推送）。
 
 ### 阅读助手与跨库知识助手

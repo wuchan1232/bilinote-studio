@@ -12,6 +12,7 @@ import {
   type NativeUpdateInfo,
 } from '@/utils/appUpdater'
 import studioMark from '@/assets/studio-mark.svg?raw'
+import RuntimeStatus from '@/components/RuntimeStatus'
 import '@/components/startup.css'
 
 const studioMarkMarkup = studioMark.replaceAll('#fff', 'currentColor')
@@ -88,9 +89,9 @@ export default function AboutPage() {
     <header className="settings-page-header">
       <h1 className="flex items-center gap-2">
         <span className="studio-brand-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: studioMarkMarkup }} />
-        关于 BiliNote Studio
+        关于与状态
       </h1>
-      <p>本地优先的 AI 知识学习工作台 · v{CURRENT_VERSION}</p>
+      <p>BiliNote Studio · 本地优先的 AI 知识学习工作台</p>
     </header>
 
     <h2 className="settings-section-title">版本与更新</h2>
@@ -107,7 +108,7 @@ export default function AboutPage() {
           type="button"
           disabled={checking || installing}
           onClick={() => void handleCheckUpdate()}
-          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[var(--surface-border)] px-3 text-xs font-medium hover:bg-[var(--surface-hover)] disabled:opacity-50"
+          className="settings-button"
         >
           {checking ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
           <span>{checking ? '检查中…' : '检查更新'}</span>
@@ -171,6 +172,8 @@ export default function AboutPage() {
         </div>
       </div>
     </section>
+
+    <RuntimeStatus />
 
     <h2 className="settings-section-title">项目与隐私</h2>
     <section className="settings-card">

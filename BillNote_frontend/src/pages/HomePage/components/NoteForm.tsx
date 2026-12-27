@@ -365,7 +365,7 @@ export default function NoteForm({ onSubmitted, creating = false }: { onSubmitte
       } else {
         if (creating) setPending(null)
         setNotice(errorText(error))
-        if (e?.data?.reason === 'transcriber_model_not_ready') setNotice(`${errorText(error)}。请在设置 → 音频转写中检查。`)
+        if (e?.data?.reason === 'transcriber_model_not_ready') setNotice(`${errorText(error)}。请在 设置 → 语音 中检查。`)
       }
     } finally { submitGuard.current = false; if (alive.current || creating) setSubmitting(false) }
   }

@@ -209,7 +209,6 @@
   border-radius: 13px;
   animation: settings-jump-pulse 1.7s var(--ease-apple) forwards;
 }
-.settings-disclosure.settings-jump-highlight,
 .settings-card.settings-jump-highlight {
   border-color: color-mix(in oklab, var(--reading-accent, var(--primary)) 62%, var(--surface-border));
 }
@@ -401,59 +400,6 @@
 }
 .settings-card-spaced { margin-top: 10px; }
 
-.settings-disclosure {
-  border: 1px solid var(--surface-border);
-  border-radius: 13px;
-  background: var(--surface-panel);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
-}
-.dark .settings-disclosure {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
-}
-.settings-disclosure + .settings-disclosure { margin-top: 8px; }
-.settings-disclosure > summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 11px 16px;
-  cursor: pointer;
-  list-style: none;
-  user-select: none;
-}
-.settings-disclosure > summary::-webkit-details-marker { display: none; }
-.settings-disclosure-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
-}
-.settings-disclosure-head > strong {
-  font-size: var(--ui-font-size);
-  font-weight: 550;
-  color: var(--foreground);
-  flex-shrink: 0;
-}
-.settings-disclosure-head > span {
-  font-size: max(12px, calc(var(--ui-font-size) - 1px));
-  color: var(--settings-copy-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.settings-disclosure-chevron {
-  flex-shrink: 0;
-  color: var(--settings-copy-muted);
-  transition: transform 160ms var(--ease-apple), color 160ms var(--ease-apple);
-}
-.settings-disclosure > summary:hover .settings-disclosure-chevron { color: var(--foreground); }
-.settings-disclosure[open] > summary .settings-disclosure-chevron { transform: rotate(90deg); }
-.settings-disclosure-body {
-  padding: 0 16px 4px;
-  border-top: 1px solid var(--surface-hairline);
-}
-
 .settings-row {
   display: flex;
   align-items: center;
@@ -602,20 +548,6 @@
   font-size: max(12px, calc(var(--ui-font-size) - 1px));
   font-weight: 500;
 }
-.settings-color-value {
-  display: inline-flex;
-  gap: 8px;
-  align-items: center;
-  height: 34px;
-  border: 1px solid var(--surface-border);
-  padding: 0 12px;
-  border-radius: 999px;
-  background: var(--surface-raised);
-  color: var(--foreground);
-  font-family: var(--ui-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: max(12px, calc(var(--ui-font-size) - 1px));
-}
-.surface-sample { display: block; width: 14px; height: 14px; border: 1px solid var(--surface-border-strong); border-radius: 50%; background: var(--background); }
 .color-choice { display: inline-flex; gap: 8px; align-items: center; }
 .color-choice i { width: 13px; height: 13px; border-radius: 50%; display: block; }
 
@@ -1047,7 +979,7 @@ body:has(.settings-shell) .global-theme-toggle { display: none; }
   }
 }
 
-html[data-reduced-motion="true"] :is(.settings-rail-icon, .settings-menu-item, .settings-field input, .settings-model-add input, .settings-button, .settings-model-row > label input, .settings-search, .settings-search-clear, .settings-search-result, .settings-search-result-arrow, .settings-row-group > button, .settings-section-header button, .settings-advanced-heading button, .settings-disclosure-chevron, .settings-inline-input, .settings-mono-input, .settings-secret-toggle),
+html[data-reduced-motion="true"] :is(.settings-rail-icon, .settings-menu-item, .settings-field input, .settings-model-add input, .settings-button, .settings-model-row > label input, .settings-search, .settings-search-clear, .settings-search-result, .settings-search-result-arrow, .settings-row-group > button, .settings-section-header button, .settings-advanced-heading button, .settings-inline-input, .settings-mono-input, .settings-secret-toggle),
 html[data-reduced-motion="true"] .settings-storage-row::before {
   transition: none;
 }
@@ -1057,7 +989,7 @@ html[data-reduced-motion="true"] .settings-jump-highlight {
   outline-offset: 2px;
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.settings-rail-icon, .settings-menu-item, .settings-field input, .settings-model-add input, .settings-button, .settings-model-row > label input, .settings-search, .settings-search-clear, .settings-search-result, .settings-search-result-arrow, .settings-row-group > button, .settings-section-header button, .settings-advanced-heading button, .settings-disclosure-chevron, .settings-inline-input, .settings-mono-input, .settings-secret-toggle),
+  :is(.settings-rail-icon, .settings-menu-item, .settings-field input, .settings-model-add input, .settings-button, .settings-model-row > label input, .settings-search, .settings-search-clear, .settings-search-result, .settings-search-result-arrow, .settings-row-group > button, .settings-section-header button, .settings-advanced-heading button, .settings-inline-input, .settings-mono-input, .settings-secret-toggle),
   .settings-storage-row::before {
     transition: none;
   }

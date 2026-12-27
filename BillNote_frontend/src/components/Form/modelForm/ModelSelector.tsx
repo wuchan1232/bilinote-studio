@@ -49,7 +49,7 @@ export function ModelSelector({ providerId }: ModelSelectorProps) {
       toast.error('请选择一个模型')
       return
     }
-    if (isTranscriptionModel(selectedModel)) { toast.error('语音模型请在音频转写设置中管理'); return }
+    if (isTranscriptionModel(selectedModel)) { toast.error('语音模型请在 设置 → 语音 中管理'); return }
     try {
       setSubmitting(true)
       await addNewModel(providerId, selectedModel, displayName)

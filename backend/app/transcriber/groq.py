@@ -141,9 +141,9 @@ class GroqTranscriber(Transcriber, ABC):
         check()
         provider = ProviderService.get_provider_by_id("groq")
         if not provider:
-            raise ValueError("Groq 未配置，请在设置 → 音频转写中配置连接")
+            raise ValueError("Groq 未配置，请在 设置 → 语音 中配置连接")
         if not provider.get("enabled", True):
-            raise ValueError("Groq 连接已停用，请在设置 → 音频转写中启用")
+            raise ValueError("Groq 连接已停用，请在 设置 → 语音 中启用")
         model = TranscriberConfigManager().get_config()["groq_model"]
         client = build_openai_client(
             api_key=provider.get("api_key"), base_url=provider.get("base_url"),

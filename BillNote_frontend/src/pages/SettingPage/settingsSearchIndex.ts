@@ -86,14 +86,6 @@ const ALL_SETTING_ITEMS: SettingSearchItem[] = [
     keywords: '知识助手 会话 保留 历史 数量 清理 上限 organizer session',
     hideInQuick: true,
   },
-  {
-    id: 'general-audio-study',
-    title: '音频听学 · 语音合成',
-    section: '常规',
-    path: '/settings/general',
-    targetId: 'general-audio-study',
-    keywords: '音频 听学 听要点 语音 朗读 播客 TTS 合成 DeepSeek Edge OpenAI voice speech',
-  },
 
   // 模型与 API
   {
@@ -179,11 +171,11 @@ const ALL_SETTING_ITEMS: SettingSearchItem[] = [
     keywords: '动效 动画 过渡 流畅 性能 减少动态 motion animation',
   },
 
-  // 音频转写
+  // 语音
   {
     id: 'transcriber-engine',
     title: '转写引擎 · 语音转文字',
-    section: '音频转写',
+    section: '语音',
     path: '/settings/transcriber',
     targetId: 'transcriber-engine',
     keywords: '音频 语音 转写 转录 识别 字幕 ASR 必剪 快手 DeepSeek Groq Whisper MLX speech transcribe',
@@ -191,7 +183,7 @@ const ALL_SETTING_ITEMS: SettingSearchItem[] = [
   {
     id: 'transcriber-whisper-models',
     title: 'Whisper 本地模型管理',
-    section: '音频转写',
+    section: '语音',
     path: '/settings/transcriber',
     targetId: 'transcriber-whisper-models',
     keywords: 'Whisper Faster MLX 本地 模型 下载 tiny base small medium large-v3',
@@ -200,11 +192,19 @@ const ALL_SETTING_ITEMS: SettingSearchItem[] = [
   {
     id: 'transcriber-custom-models',
     title: '自定义 Whisper 模型',
-    section: '音频转写',
+    section: '语音',
     path: '/settings/transcriber',
     targetId: 'transcriber-custom-models',
     keywords: '自定义 Whisper 模型 HuggingFace HF repo 本地路径 model.bin',
     localWhisperOnly: true,
+  },
+  {
+    id: 'transcriber-audio-study',
+    title: '音频听学 · 语音合成',
+    section: '语音',
+    path: '/settings/transcriber',
+    targetId: 'transcriber-audio-study',
+    keywords: '音频 听学 听要点 语音 朗读 播客 TTS 合成 DeepSeek Edge OpenAI voice speech',
   },
 
   // 视频下载
@@ -269,29 +269,27 @@ const ALL_SETTING_ITEMS: SettingSearchItem[] = [
     keywords: '备份 恢复 导出 导入 迁移 数据 zip backup restore',
   },
 
-  // 运行状态
+  // 关于与状态
   {
     id: 'monitor-services',
     title: '后端服务与 GPU 状态',
-    section: '运行状态',
-    path: '/settings/monitor',
+    section: '关于与状态',
+    path: '/settings/about',
     targetId: 'monitor-services',
     keywords: '运行 状态 后端 FastAPI 端口 GPU CUDA 诊断 monitor health',
   },
   {
     id: 'monitor-dependencies',
     title: '转写与 FFmpeg 依赖状态',
-    section: '运行状态',
-    path: '/settings/monitor',
+    section: '关于与状态',
+    path: '/settings/about',
     targetId: 'monitor-dependencies',
     keywords: 'FFmpeg 转写 依赖 环境 检测 音频 视频 处理 status',
   },
-
-  // 关于
   {
     id: 'about-update',
     title: '版本与检查更新',
-    section: '关于',
+    section: '关于与状态',
     path: '/settings/about',
     targetId: 'about-update',
     keywords: '版本 更新 升级 检查 新版本 关于 version update about',
@@ -299,7 +297,7 @@ const ALL_SETTING_ITEMS: SettingSearchItem[] = [
   {
     id: 'about-privacy',
     title: '数据与隐私说明',
-    section: '关于',
+    section: '关于与状态',
     path: '/settings/about',
     targetId: 'about-privacy',
     keywords: '数据 隐私 本地 DPAPI 密钥 安全 privacy',
@@ -307,7 +305,7 @@ const ALL_SETTING_ITEMS: SettingSearchItem[] = [
   {
     id: 'about-license',
     title: '项目信息、指南与许可协议',
-    section: '关于',
+    section: '关于与状态',
     path: '/settings/about',
     targetId: 'about-license',
     keywords: '项目 介绍 许可 协议 版权 GitHub 开源 仓库 使用指南 更新日志 反馈 license issues',

@@ -6,7 +6,7 @@ import { useWorkspaceShell } from './WorkspaceShellContext'
 import { scrollMotion } from '@/utils/motion'
 import './settings.css'
 const positions = new Map<string, number>()
-const sections = ['general', 'appearance', 'model', 'transcriber', 'download', 'integrations', 'storage', 'monitor', 'about']
+const sections = ['general', 'appearance', 'model', 'transcriber', 'download', 'integrations', 'storage', 'about']
 
 export default function SettingLayout({ Menu }: { Menu: ReactNode }) {
   const location = useLocation()

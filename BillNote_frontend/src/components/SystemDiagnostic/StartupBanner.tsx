@@ -86,7 +86,7 @@ const StartupBanner = () => {
 
       const offTerminated = await listen<number | null>('backend-terminated', async event => {
         const diag = await readPathDiag()
-        const baseDetail = `退出码：${event.payload ?? '未知'}。打开「运行状态」或重启应用以恢复。`
+        const baseDetail = `退出码：${event.payload ?? '未知'}。点左侧栏的后端状态图标重启服务，或重启应用。`
         setBanner({
           severity: 'error',
           title: '后端进程已退出',

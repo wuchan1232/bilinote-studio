@@ -508,6 +508,46 @@ export const cases = [
     },
   },
   {
+    id: 'settings-structure',
+    title: '设置共 8 页，听学在“语音”，运行状态并入“关于与状态”，会话上限选中即保存',
+    async run(page, assert) {
+      const go = async route => { await page.evaluate(hash => { location.hash = hash }, `#/settings/${route}`); await page.waitFor('.settings-page h1'); await page.sleep(500) }
+      const text = selector => page.evaluate(s => [...document.querySelectorAll(s)].map(item => item.textContent.trim()), selector)
+      await go('general')
+      assert.deepEqual(await text('.settings-menu-scroll .settings-menu-item'), ['常规', '模型与 API', '外观', '语音', '视频下载', '连接与集成', '存储与维护', '关于与状态'])
+      assert.deepEqual(await text('.settings-page .settings-section-title'), ['工作区', '笔记生成', '对话'])
+      const limit = '[data-setting-target="general-organizer-retention"]'
+      assert.equal(await page.evaluate(s => document.querySelectorAll(`${s} button, ${s} input`).length, limit), 1, '会话上限应只有一个控件')
+      const pick = async label => {
+        await page.click(`${limit} button`)
+        await page.waitFor('[role=option]')
+        await page.evaluate(name => [...document.querySelectorAll('[role=option]')].find(item => item.textContent.trim() === name).setAttribute('data-pick', ''), label)
+        await page.click('[data-pick]')
+        await page.sleep(700)
+      }
+      await pick('20 个')
+      await go('appearance')
+      assert.equal((await text('.settings-page .settings-row h2')).includes('背景'), false)
+      await go('general')
+      assert.deepEqual(await text(`${limit} button`), ['20 个'], '选中后没有保存')
+
+      // 需要清理旧会话时先确认，取消后回到原来的数量
+      await page.evaluate(() => window.bilinotePreview.createSessions(7))
+      await pick('5 个')
+      await page.waitFor('.organizer-retention-dialog')
+      await page.click('.organizer-retention-actions button')
+      await page.sleep(400)
+      assert.deepEqual(await text(`${limit} button`), ['20 个'], '取消后应回到已保存的数量')
+
+      await go('transcriber')
+      assert.deepEqual((await text('.settings-page .settings-section-title')).filter(item => item.startsWith('音频')), ['音频转写', '音频听学'])
+      assert.ok((await text('.settings-page .settings-row h2')).includes('语音来源'), '语音页没有听学设置')
+      await go('monitor')
+      assert.ok(await page.evaluate(() => location.hash.endsWith('/settings/about')), '旧地址应转到“关于与状态”')
+      assert.ok((await text('.settings-page .settings-row h2')).includes('FFmpeg'))
+    },
+  },
+  {
     id: 'skeleton-shift',
     title: '骨架屏换成正式内容时位置和高度不变，载入很快时不出现',
     async run(page, assert) {
@@ -527,19 +567,14 @@ export const cases = [
       const notes = await tops('.workspace-sidebar [data-index]', 5)
       const source = await tops('.workspace-body .video-source-row', 1)
       const heading = await tops('.note-sec-head', 1)
-      await page.evaluate(async () => {
-        const { useTaskStore } = await import('/src/store/taskStore/index.ts')
-        const { useNotesReadyStore } = await import('/src/store/notesReadyStore.ts')
-        useNotesReadyStore.setState({ ready: false })
-        useTaskStore.setState({ tasks: [] })
-      })
+      await page.evaluate(() => window.bilinotePreview.unloadLibrary())
       await page.waitFor('.workspace-sidebar .skeleton-area')
       assert.equal(await page.evaluate(() => Number(getComputedStyle(document.querySelector('.workspace-sidebar .skeleton-area')).opacity) < 0.2), true, '骨架屏应延迟出现')
       same(await tops('.workspace-sidebar .skeleton-area > div > div', 5), notes, '笔记列表')
       const area = await tops('.workspace-body .video-source-row', 1)
       same(area.map(([left, top]) => [left, top]), source.map(([left, top]) => [left, top]), '来源行')
       same(await tops('.reader-skeleton-heading', 1), heading, '第一节标题')
-      await page.evaluate(async () => { (await import('/src/store/taskStore/index.ts')).useTaskStore.getState().syncNotes() })
+      await page.evaluate(() => { window.bilinotePreview.reloadLibrary() })
       await page.waitFor('[data-index]')
 
       await latency(700)
@@ -551,7 +586,7 @@ export const cases = [
       same(cards, await tops('.review-bank-panel article', 5), '错题库')
       await page.key('Escape')
 
-      for (const [name, count] of [['monitor', 6], ['storage', 5]]) {
+      for (const [name, count] of [['about', 9], ['storage', 5]]) {
         await page.evaluate(route => { location.hash = `#/settings/${route}` }, name)
         await page.waitFor('.settings-page .skeleton-area')
         const before = (await tops('.settings-page > *', count)).map(([left, top]) => [left, top])

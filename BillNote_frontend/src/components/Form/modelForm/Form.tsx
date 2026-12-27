@@ -542,7 +542,7 @@ export default function ProviderForm({ isCreate = false }: { isCreate?: boolean 
             className="settings-button"
             disabled={busy || !modelName.trim()}
             onClick={() => {
-              if (isTranscriptionModel(modelName.trim())) { toast.error('语音模型请在音频转写设置中管理'); return }
+              if (isTranscriptionModel(modelName.trim())) { toast.error('语音模型请在 设置 → 语音 中管理'); return }
               void run(async () => {
                 await addModel({ provider_id: id!, model_name: modelName.trim(), display_name: newDisplayName.trim() || null })
                 await reloadModels()

@@ -2,9 +2,7 @@ import ChoiceSelect from '@/components/ChoiceSelect'
 import { useInterfaceStore } from '@/store/interfaceStore'
 import { useDistillQueueStore } from '@/store/distillQueueStore'
 import type { DistillNotificationMode } from '@/utils/distillNotifications'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { ChevronRight } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import OrganizerRetentionDialog from '@/components/OrganizerRetentionDialog'
 import { getOrganizerRetention, previewOrganizerRetention, retentionFailure, setOrganizerRetention, listOrganizerSessions, type OrganizerRetentionPreview } from '@/services/organizer'
 import { useOrganizerStore } from '@/store/organizerStore'
@@ -13,28 +11,19 @@ import { isTauriDesktop } from '@/hooks/useQuickCapture'
 import toast from 'react-hot-toast'
 import { getNoteNamingSettings, updateNoteNamingSettings, type NoteNamingMode } from '@/services/note'
 import { Switch } from '@/components/ui/switch'
-import { SettingsRowsSkeleton } from '@/components/skeletons'
 
-const AudioStudySettings = lazy(() => import('@/components/AudioStudySettings'))
+const RETENTION_LIMITS = [5, 10, 20, 50, 100]
 
 export default function General() {
   const preferences = useInterfaceStore()
   const notificationMode = useDistillQueueStore(state => state.notificationMode)
   const setNotificationMode = useDistillQueueStore(state => state.setNotificationMode)
-  const [limit, setLimit] = useState('10')
   const [savedLimit, setSavedLimit] = useState<number | null>(null)
+  const [pendingLimit, setPendingLimit] = useState<number | null>(null)
   const [retentionBusy, setRetentionBusy] = useState(false)
   const [retentionError, setRetentionError] = useState<string | null>(null)
   const [preview, setPreview] = useState<OrganizerRetentionPreview | null>(null)
-  const [audioStudyMounted, setAudioStudyMounted] = useState(false)
-  const [searchParams] = useSearchParams()
-  const focusTarget = searchParams.get('focus')
-  const limitInput = useRef<HTMLInputElement>(null)
   const [namingMode, setNamingMode] = useState<NoteNamingMode | null>(null)
-
-  useEffect(() => {
-    if (focusTarget === 'general-audio-study') setAudioStudyMounted(true)
-  }, [focusTarget])
 
   useEffect(() => {
     let live = true
@@ -59,39 +48,48 @@ export default function General() {
     if (isQuickEdition) return
     let live = true
     void getOrganizerRetention()
-      .then(data => { if (live) { setLimit(String(data.limit)); setSavedLimit(data.limit) } })
+      .then(data => { if (live) setSavedLimit(data.limit) })
       .catch(() => { if (live) setRetentionError('知识助手会话设置读取失败，请重新打开设置后重试。') })
     return () => { live = false }
   }, [])
 
-  const saveLimit = async (confirmed = false) => {
-    const next = confirmed ? preview?.limit : Number(limit)
-    if (!Number.isInteger(next) || next! < 1 || next! > 100) { setRetentionError('请输入 1–100 之间的整数。'); return }
-    setRetentionBusy(true); setRetentionError(null)
+  const saveLimit = async (next: number, confirmed?: OrganizerRetentionPreview) => {
+    if (!confirmed && next === savedLimit) return
+    // 等用户确认清理名单时，下拉继续显示刚选的数量；其余情况回到已保存的数量。
+    let awaitingConfirm = Boolean(confirmed)
+    setPendingLimit(next); setRetentionBusy(true); setRetentionError(null)
     try {
       if (!confirmed) {
         const proposed = await previewOrganizerRetention('set_limit', next)
         if (proposed.blocked) { setRetentionError('运行中或已中断的会话受到保护，无法腾出足够位置。请先完成或恢复这些会话，再调整保留数量。'); return }
-        if (proposed.evictions.length) { setPreview(proposed); return }
+        if (proposed.evictions.length) { awaitingConfirm = true; setPreview(proposed); return }
       }
-      const result = await setOrganizerRetention(next!, confirmed ? preview?.confirmation_token || undefined : undefined)
-      setSavedLimit(result.limit); setLimit(String(result.limit)); setPreview(null)
+      const result = await setOrganizerRetention(next, confirmed?.confirmation_token || undefined)
+      awaitingConfirm = false
+      setSavedLimit(result.limit); setPreview(null)
       try { useOrganizerStore.setState({ sessions: (await listOrganizerSessions()).sessions }); await useOrganizerStore.getState().refresh() }
       catch { setRetentionError('保留数量已保存，但会话列表刷新失败。请返回知识助手重新读取。') }
     } catch (error) {
       const proposed = retentionFailure(error)
       if (proposed) {
+        awaitingConfirm = !proposed.blocked
         if (proposed.blocked) { setPreview(null); setRetentionError('运行中或已中断的会话受到保护，无法腾出足够位置。设置未更改。') }
         else { setPreview(proposed); setRetentionError('会话列表已变化，请重新审阅清理名单后确认。') }
       } else setRetentionError((error as { msg?: string; message?: string }).msg || (error as Error).message || '设置保存失败，请重试。')
-    } finally { setRetentionBusy(false) }
+    } finally {
+      setRetentionBusy(false)
+      if (!awaitingConfirm) setPendingLimit(null)
+    }
   }
+
+  const shownLimit = pendingLimit ?? savedLimit ?? 10
+  const limitOptions = [...new Set([...RETENTION_LIMITS, shownLimit])].sort((a, b) => a - b)
 
   return (
     <article className="settings-page">
       <header className="settings-page-header"><h1>常规</h1></header>
 
-      <h2 className="settings-section-title">工作区与笔记</h2>
+      <h2 className="settings-section-title">工作区</h2>
       <section className="settings-card">
         <div className="settings-row" data-setting-target="general-start-page">
           <div><h2>启动页面</h2></div>
@@ -101,6 +99,19 @@ export default function General() {
           <div><h2>自动恢复阅读位置</h2></div>
           <Switch aria-label="自动恢复阅读位置" checked={preferences.restoreReadingPosition} onCheckedChange={value => preferences.update({ restoreReadingPosition: value })} />
         </div>
+        {isDesktop && (
+          <div className="settings-row" data-setting-target="general-quick-capture">
+            <div><h2>全局快捷捕获</h2><p>后台读取剪贴板链接并提交队列</p></div>
+            <div className="settings-row-group">
+              <ChoiceSelect label="全局快捷键" disabled={!preferences.quickCaptureEnabled} value={preferences.quickCaptureShortcut || 'Alt+Shift+B'} onChange={value => preferences.update({ quickCaptureShortcut: value })} options={[{ value: 'Alt+Shift+B', label: 'Alt+Shift+B' }, { value: 'Ctrl+Shift+B', label: 'Ctrl+Shift+B' }, { value: 'Ctrl+Alt+B', label: 'Ctrl+Alt+B' }]} />
+              <Switch aria-label="全局快捷捕获开关" checked={preferences.quickCaptureEnabled} onCheckedChange={value => preferences.update({ quickCaptureEnabled: value })} />
+            </div>
+          </div>
+        )}
+      </section>
+
+      <h2 className="settings-section-title">笔记生成</h2>
+      <section className="settings-card">
         <div className="settings-row" data-setting-target="general-notification">
           <div><h2>蒸馏完成提醒</h2></div>
           <ChoiceSelect label="蒸馏完成提醒" value={notificationMode} onChange={value => setNotificationMode(value as DistillNotificationMode)} options={[{ value: 'all_done', label: '全部完成后（默认）' }, { value: 'each', label: '每完成一篇' }, { value: 'off', label: '关闭' }]} />
@@ -113,15 +124,6 @@ export default function General() {
           <div><h2>笔记输出语言</h2></div>
           <ChoiceSelect label="笔记输出语言" value={preferences.outputLanguage || 'zh-CN'} onChange={value => preferences.update({ outputLanguage: value as 'zh-CN' | 'source' })} options={[{ value: 'zh-CN', label: '默认简体中文' }, { value: 'source', label: '跟随原文' }]} />
         </div>
-        {isDesktop && (
-          <div className="settings-row" data-setting-target="general-quick-capture">
-            <div><h2>全局快捷捕获</h2><p>后台读取剪贴板链接并提交队列</p></div>
-            <div className="settings-row-group">
-              <ChoiceSelect label="全局快捷键" disabled={!preferences.quickCaptureEnabled} value={preferences.quickCaptureShortcut || 'Alt+Shift+B'} onChange={value => preferences.update({ quickCaptureShortcut: value })} options={[{ value: 'Alt+Shift+B', label: 'Alt+Shift+B' }, { value: 'Ctrl+Shift+B', label: 'Ctrl+Shift+B' }, { value: 'Ctrl+Alt+B', label: 'Ctrl+Alt+B' }]} />
-              <Switch aria-label="全局快捷捕获开关" checked={preferences.quickCaptureEnabled} onCheckedChange={value => preferences.update({ quickCaptureEnabled: value })} />
-            </div>
-          </div>
-        )}
       </section>
 
       <h2 className="settings-section-title">对话</h2>
@@ -136,36 +138,14 @@ export default function General() {
         </div>
         {!isQuickEdition && (
           <div className="settings-row" data-setting-target="general-organizer-retention">
-            <div><h2>知识助手会话上限</h2><p>超出清理前需确认{savedLimit !== null ? `（当前 ${savedLimit} 个）` : ''}</p></div>
-            <div className="settings-row-group organizer-retention-setting">
-              <ChoiceSelect label="常用知识助手会话保留数量" value={['5', '10', '20', '50', '100'].includes(limit) ? limit : 'custom'} disabled={retentionBusy || savedLimit === null} onChange={value => { if (value !== 'custom') setLimit(value); else requestAnimationFrame(() => { limitInput.current?.focus(); limitInput.current?.select() }) }} options={[...['5', '10', '20', '50', '100'].map(value => ({ value, label: `${value} 个` })), { value: 'custom', label: '自定义' }]} />
-              <input ref={limitInput} type="number" min={1} max={100} step={1} aria-label="知识助手会话保留数量" value={limit} disabled={retentionBusy || savedLimit === null} onChange={event => setLimit(event.target.value)} />
-              <button type="button" disabled={retentionBusy || savedLimit === null || Number(limit) === savedLimit} onClick={() => void saveLimit()}>保存</button>
-            </div>
+            <div><h2>知识助手会话上限</h2><p>超出时先确认再清理</p></div>
+            <ChoiceSelect label="知识助手会话上限" value={String(shownLimit)} disabled={retentionBusy || savedLimit === null} onChange={value => void saveLimit(Number(value))} options={limitOptions.map(value => ({ value: String(value), label: `${value} 个` }))} />
           </div>
         )}
         {retentionError && !preview && <p className="organizer-error" role="alert">{retentionError}</p>}
       </section>
 
-      <h2 className="settings-section-title">扩展能力</h2>
-      <details className="settings-disclosure" data-setting-target="general-audio-study" onToggle={event => { if ((event.currentTarget as HTMLDetailsElement).open) setAudioStudyMounted(true) }}>
-        <summary>
-          <span className="settings-disclosure-head">
-            <strong>音频听学</strong>
-            <span>要点朗读与复盘播客语音配置</span>
-          </span>
-          <ChevronRight size={15} strokeWidth={1.8} className="settings-disclosure-chevron" aria-hidden="true" />
-        </summary>
-        <div className="settings-disclosure-body">
-          {audioStudyMounted && (
-            <Suspense fallback={<SettingsRowsSkeleton rows={3} label="正在读取听学设置" />}>
-              <AudioStudySettings />
-            </Suspense>
-          )}
-        </div>
-      </details>
-
-      <OrganizerRetentionDialog preview={preview} busy={retentionBusy} error={retentionError} onCancel={() => { setPreview(null); setRetentionError(null); if (savedLimit !== null) setLimit(String(savedLimit)) }} onConfirm={() => void saveLimit(true)} />
+      <OrganizerRetentionDialog preview={preview} busy={retentionBusy} error={retentionError} onCancel={() => { setPreview(null); setRetentionError(null); setPendingLimit(null) }} onConfirm={() => { if (preview) void saveLimit(preview.limit, preview) }} />
     </article>
   )
 }

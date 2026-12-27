@@ -112,7 +112,7 @@ https://github.com/user-attachments/assets/5f5a369b-4700-492c-8fc9-293330a5e9b1
 
 1. 前往 [GitHub Releases (`v1.0.2`)](https://github.com/wuchan1232/bilinote-studio/releases/tag/v1.0.2) 下载 `BiliNote-Studio-1.0.2-windows-x64-setup.exe` 并安装。
 2. 打开软件，在 **设置 → 模型与 API** 中填入你的大模型与转写服务配置。
-3. 如需处理视频链接或本地音视频，可在 **设置 → 运行状态** 中按需一键安装 FFmpeg（仅阅读笔记或导入 `.srt/.vtt` 字幕与 PDF 无需 FFmpeg）。
+3. 如需处理视频链接或本地音视频，可在 **设置 → 关于与状态**（1.0.2 及更早版本为“运行状态”）中按需一键安装 FFmpeg（仅阅读笔记或导入 `.srt/.vtt` 字幕与 PDF 无需 FFmpeg）。
 4. 如需在 B 站 / YouTube 网页一键查重并提交笔记，可从同页下载浏览器扩展包，在 Chrome / Edge 加载即可自动免配直连。
 
 <details>

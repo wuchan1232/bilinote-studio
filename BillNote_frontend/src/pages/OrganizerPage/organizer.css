@@ -114,11 +114,9 @@
 .organizer-retention-list strong, .organizer-retention-list span { display: block; overflow-wrap: anywhere; }
 .organizer-retention-list span { margin-top: 4px; font-size: 12px; opacity: .7; }
 .organizer-retention-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.organizer-retention-actions button, .organizer-retention-setting button { border: 1px solid var(--surface-border); background: var(--surface-raised); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+.organizer-retention-actions button { border: 1px solid var(--surface-border); background: var(--surface-raised); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
 .organizer-retention-actions .organizer-primary { background: var(--action-primary-bg); border-color: transparent; color: var(--action-primary-fg); }
-.organizer-retention-actions button:disabled, .organizer-retention-setting button:disabled { opacity: .45; cursor: not-allowed; }
-.organizer-retention-setting { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.organizer-retention-setting input { width: 76px; border: 1px solid var(--surface-border); border-radius: 8px; padding: 6px 8px; background: var(--surface-input); }
+.organizer-retention-actions button:disabled { opacity: .45; cursor: not-allowed; }
 .organizer-page--empty .organizer-thread { flex:1;min-height:0;overflow:auto;display:flex;align-items:center; }
 .organizer-page--empty .organizer-thread-inner { margin:auto;padding:20px 28px; }
 .organizer-page--empty .organizer-welcome { padding:0; }

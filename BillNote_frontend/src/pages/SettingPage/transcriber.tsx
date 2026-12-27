@@ -12,6 +12,7 @@ import { hasLocalWhisper, quickTranscriberTypes } from '@/utils/edition'
 import { scrollMotion } from '@/utils/motion'
 import { fetchTranscriptionModelsByProvider } from '@/services/model'
 import { buildTranscriberUpdate, loadTranscriberDraft, type TranscriberDraft } from '@/utils/transcriberSettings'
+import AudioStudySettings from '@/components/AudioStudySettings'
 import { Skeleton, SkeletonArea, SkeletonText } from '@/components/ui/skeleton'
 import './transcriber.css'
 import {
@@ -31,7 +32,19 @@ const isWhisperType = (type: string) =>
 // Drafts, including credentials, stay in memory only; each engine keeps its own values.
 let transcriberDraft: TranscriberDraft | null = null
 
-export default function Transcriber() {
+export default function VoiceSettings() {
+  return (
+    <article className="settings-page transcriber-settings">
+      <header className="settings-page-header"><h1>语音</h1></header>
+      <h2 className="settings-section-title">音频转写</h2>
+      <Transcriber />
+      <h2 className="settings-section-title">音频听学</h2>
+      <section className="settings-card" data-setting-target="transcriber-audio-study"><AudioStudySettings /></section>
+    </article>
+  )
+}
+
+function Transcriber() {
   const [config, setConfig] = useState<TranscriberConfig | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -260,27 +273,20 @@ export default function Transcriber() {
 
   if (loading) {
     return (
-      <article className="settings-page transcriber-settings">
-        <header className="settings-page-header"><h1>音频转写</h1></header>
-        <section className="settings-card transcriber-connection">
-          <SkeletonArea label="正在读取转写设置">
-            {[0, 1].map(row => <div key={row} className="transcriber-field"><span><SkeletonText width={72} /></span><Skeleton className="h-[34px] w-full rounded-full" /></div>)}
-          </SkeletonArea>
-        </section>
-      </article>
+      <section className="settings-card transcriber-connection">
+        <SkeletonArea label="正在读取转写设置">
+          {[0, 1].map(row => <div key={row} className="transcriber-field"><span><SkeletonText width={72} /></span><Skeleton className="h-[34px] w-full rounded-full" /></div>)}
+        </SkeletonArea>
+      </section>
     )
   }
 
   if (!config) {
-    return <div className="p-6 text-center text-muted-foreground">无法加载配置</div>
+    return <section className="settings-card"><p className="settings-muted p-4" role="status">无法读取转写设置，请检查后端连接后重新打开此页。</p></section>
   }
 
   return (
-    <article className="settings-page transcriber-settings">
-      <header className="settings-page-header">
-        <h1>音频转写</h1>
-      </header>
-
+    <>
       {/* 转写引擎选择 */}
       <section ref={engineSectionRef} className="settings-card transcriber-connection" data-setting-target="transcriber-engine">
           {focusMissingReason && (
@@ -501,6 +507,6 @@ export default function Transcriber() {
           <DialogFooter><Button type="button" variant="outline" disabled={saving} onClick={() => setDeleteKeyNotice(false)}>取消</Button><Button type="button" variant="destructive" disabled={saving} onClick={() => void handleSave(false, true)}>{saving ? '保存中…' : '删除并保存'}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
-    </article>
+    </>
   )
 }
