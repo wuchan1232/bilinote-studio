@@ -234,9 +234,9 @@ html[data-accent] [data-slot=button][data-variant=default], html[data-accent] [d
 /* Reading surfaces use neutral fills, with accent reserved for links/emphasis. */
 html[data-accent] .markdown-body a:not(.origin-link a) { color:var(--primary); }
 html[data-accent] .markdown-body .origin-link a { background:var(--primary-light); color:var(--primary); }
-html[data-accent] :is(.reader-body .markdown-body,.mindmap-reader .markmap-foreign) :is(strong,b) { color:var(--primary); }
-html[data-accent] :is(.reader-body .markdown-body,.mindmap-reader .markmap-foreign) :is(strong,b) code { color:inherit; }
-html[data-accent] :is(.reader-body .markdown-body,.mindmap-reader .markmap-foreign) mark { color:var(--primary); background:var(--primary-light); border-radius:3px; padding-inline:.15em; }
+html[data-accent] .reader-body .markdown-body :is(strong,b) { color:var(--primary); }
+html[data-accent] .reader-body .markdown-body :is(strong,b) code { color:inherit; }
+html[data-accent] .reader-body .markdown-body mark { color:var(--primary); background:var(--primary-light); border-radius:3px; padding-inline:.15em; }
 html[data-accent] :is(.reader-body .markdown-body,.mindmap-reader .markmap-foreign) code:not(pre code) {
   color:var(--foreground); background:var(--surface-input); border-radius:4px; box-shadow:inset 0 0 0 1px var(--surface-border); padding-inline:.2em;
 }

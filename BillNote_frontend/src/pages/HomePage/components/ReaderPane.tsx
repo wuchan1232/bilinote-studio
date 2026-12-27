@@ -30,6 +30,8 @@ interface Props {
   title: string
   /** 独立顶栏（专注阅读）里的编辑、听要点 */
   actions?: ReactNode
+  /** 从思维导图切回来：不论是否开启自动恢复，都回到离开的位置 */
+  resume?: boolean
   children: ReactNode
 }
 
@@ -57,7 +59,7 @@ function collectAnchorBlocks(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>('.markdown-body > *'))
 }
 
-export default function ReaderPane({ taskId, versionId, content, title, actions, children }: Props) {
+export default function ReaderPane({ taskId, versionId, content, title, actions, resume = false, children }: Props) {
   const readerToolbar = useReaderToolbar()
   const workspaceTopbar = useWorkspaceTopbar()
   const reducedMotion = useInterfaceStore(state => state.reducedMotion)
@@ -180,8 +182,9 @@ export default function ReaderPane({ taskId, versionId, content, title, actions,
     setActiveHeading(current)
   }, [])
   const readingKey = useMemo(() => `bilinote-reader-v1:${taskId}:${versionId}:${fingerprint(content)}`, [taskId, versionId, content])
+  const resumeRef = useRef(resume)
   const openingPosition = useMemo(() => {
-    if (!useInterfaceStore.getState().restoreReadingPosition) return null
+    if (!resumeRef.current && !useInterfaceStore.getState().restoreReadingPosition) return null
     const saved = parseReadingPosition(readJSON(readingKey))
     return isTopReadingPosition(saved) ? null : saved
   }, [readingKey])
@@ -215,7 +218,7 @@ export default function ReaderPane({ taskId, versionId, content, title, actions,
     if (continued) {
       if (saved) try { localStorage.setItem(readingKey, JSON.stringify(saved)) } catch { setStorageError(true) }
     }
-    const autoRestore = !continued && useInterfaceStore.getState().restoreReadingPosition
+    const autoRestore = !continued && (resumeRef.current || useInterfaceStore.getState().restoreReadingPosition)
     savedPosition.current = saved
     if (!continued) {
       setSavedProgress(autoRestore ? 0 : saved?.progress || 0)

@@ -2,6 +2,7 @@ import { lazy, Suspense, memo, useCallback, useEffect, useId, useMemo, useRef, u
 import type { UserAnnotationRecord } from '@/services/note'
 import {
   buildOriginTimeUrl,
+  structuredBlockIds,
   type InlineSpan,
   type StructuredBlock,
   type StructuredNoteDocument,
@@ -14,6 +15,7 @@ import {
   updateSectionTitle,
   updateTakeaway,
 } from '@/utils/structuredNoteEdit'
+import { scrollToChapter } from '@/utils/noteOutline'
 import { UserNoteGlyph } from './AnnotationIcons'
 import AnnotationPopover, { type PopoverEntry } from './AnnotationPopover'
 import type { InlineEditTarget } from './BlockInlineEditor'
@@ -29,6 +31,9 @@ export interface StructuredFocusAnchor {
   sectionId?: string
   quizId?: string
   annotationId?: string
+  blockId?: string
+  /** 阅读页刚打开时直接到位，不滚动过去 */
+  instant?: boolean
   nonce: number
 }
 
@@ -182,26 +187,20 @@ function StructuredNoteReader({
     [checklistScopeKey],
   )
 
-  // 预计算每节 blockCounter 起始序号与合法 blockId，保证拆分后生成的 note-block-s-N 与原逻辑逐字一致
   const sectionLayoutMeta = useMemo(() => {
     const startCounters: number[] = []
     const sectionIds: string[] = []
     const validSectionIds = new Set<string>()
     const blockToSection = new Map<string, string>()
 
-    let counter = 0
-    doc.sections.forEach((sec, idx) => {
-      const secId = sec.id || `sec-${idx + 1}`
+    structuredBlockIds(doc).forEach(({ sectionId: secId, start, takeawayIds, blockIds }, idx) => {
       sectionIds.push(secId)
       validSectionIds.add(secId)
-      startCounters.push(counter)
+      startCounters.push(start)
 
-      blockToSection.set(`note-block-s-${counter++}`, secId)
-      ;(sec.core_takeaways || []).forEach(() => {
-        blockToSection.set(`note-block-s-${counter++}`, secId)
-      })
-      ;(sec.blocks || []).forEach(blk => {
-        const bid = `note-block-s-${counter++}`
+      ;[`note-block-s-${start}`, ...takeawayIds].forEach(id => blockToSection.set(id, secId))
+      ;(doc.sections[idx].blocks || []).forEach((blk, blockIndex) => {
+        const bid = blockIds[blockIndex]
         if (blk.type === 'checklist' && !(blk.items || []).length) return
         if (blk.type === 'screenshot' && !blk.image_url) return
         blockToSection.set(bid, secId)
@@ -436,7 +435,7 @@ function StructuredNoteReader({
     const stage = stageRef.current
     if (!stage) return
 
-    const timer = window.setTimeout(() => {
+    const reveal = () => {
       let targetEl: HTMLElement | null = null
       const annoKey = focusAnchor.sectionId && focusAnchor.annotationId
         ? `${focusAnchor.sectionId}:${focusAnchor.annotationId}`
@@ -448,14 +447,23 @@ function StructuredNoteReader({
         targetEl = stage.querySelector<HTMLElement>(`[data-annotation-id="${CSS.escape(focusAnchor.annotationId)}"]`)
       } else if (focusAnchor.quizId) {
         targetEl = stage.querySelector<HTMLElement>(`[data-quiz-id="${CSS.escape(focusAnchor.quizId)}"]`)
+      } else if (focusAnchor.blockId) {
+        targetEl = stage.querySelector<HTMLElement>(`[data-note-block="${CSS.escape(focusAnchor.blockId)}"]`)
       } else if (focusAnchor.sectionId) {
         targetEl = stage.querySelector<HTMLElement>(`[data-section-id="${CSS.escape(focusAnchor.sectionId)}"]`)
       }
 
       if (!targetEl) return
-      const reduced = document.documentElement.dataset.reducedMotion === 'true'
+      const viewport = stage.closest<HTMLElement>('[data-testid="reader-viewport"]')
+      const heading = targetEl.closest('.note-section')?.querySelector<HTMLElement>('[data-note-heading]')
+      // 让阅读位置的自动恢复停下，否则图片载入后会被拉回原处
+      viewport?.dispatchEvent(new CustomEvent('note-chapter-jump', { detail: { id: heading?.id } }))
+      const reduced = focusAnchor.instant || document.documentElement.dataset.reducedMotion === 'true'
         || window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      targetEl.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+      const behavior = reduced ? 'auto' : 'smooth'
+      // 一节比窗口还高时居中会看不到标题
+      if (heading && viewport && targetEl.offsetHeight > viewport.clientHeight * 0.8) scrollToChapter(heading, behavior)
+      else targetEl.scrollIntoView({ behavior, block: 'center' })
 
       const highlightNode = targetEl.closest<HTMLElement>('.reading-block, .note-quiz-anchor, .note-section') || targetEl
       highlightNode.classList.remove('anchor-pulse-highlight')
@@ -475,8 +483,12 @@ function StructuredNoteReader({
         setActiveAnnoKey(null)
         setExpandedQuizId(focusAnchor.quizId)
       }
-    }, 80)
-
+    }
+    if (focusAnchor.instant) {
+      const frame = requestAnimationFrame(reveal)
+      return () => cancelAnimationFrame(frame)
+    }
+    const timer = window.setTimeout(reveal, 80)
     return () => window.clearTimeout(timer)
   }, [focusAnchor, annotationMap])
 

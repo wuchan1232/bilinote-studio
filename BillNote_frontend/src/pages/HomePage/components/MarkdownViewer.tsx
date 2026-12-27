@@ -41,10 +41,11 @@ import { freezeReaderWidth } from '@/utils/freezeReaderWidth'
 import VideoBanner from '@/pages/HomePage/components/VideoBanner.tsx'
 import ReaderPane from '@/pages/HomePage/components/ReaderPane'
 import { scrollToChapter } from '@/utils/noteOutline'
+import { findMindmapTarget, markdownMindmap, structuredMindmap, type MindmapTarget } from '@/utils/mindmap'
 import ReadingSelection, { type SelectionAnnotationDraft } from './ReadingSelection'
 import type { AssistantAnnotationDraft } from './ChatPanel'
 import { useReadingAssistantStore, permanentSessionKey, type ReadingAttachment } from '@/store/readingAssistantStore'
-import { resolveStructuredNote, structuredNoteToMindmapMarkdown, type StructuredNoteDocument } from '@/types/structuredNote'
+import { resolveStructuredNote, type StructuredNoteDocument } from '@/types/structuredNote'
 import {
   loadEditHistory,
   pushEditHistory,
@@ -62,7 +63,7 @@ import { PanelSkeleton, ReaderBodySkeleton } from '@/components/skeletons'
 
 const Idle = lazy(() => import('@/components/Lottie/Idle.tsx'))
 const GenerationProgress = lazy(() => import('./GenerationProgress'))
-const MarkmapEditor = lazy(() => import('@/pages/HomePage/components/MarkmapComponent.tsx'))
+const MindmapView = lazy(() => import('@/pages/HomePage/components/MarkmapComponent.tsx'))
 const RefineNoteDialog = lazy(() => import('./RefineNoteDialog'))
 const GenerationDetailsDialog = lazy(() => import('./GenerationDetailsDialog'))
 const ChatPanel = preloadable(() => import('@/pages/HomePage/components/ChatPanel.tsx'))
@@ -136,10 +137,6 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
   const canUseTranscript = hasTranscript
   const canUseChat = hasReadableBody || hasTranscript
   const [emptyDetailsOpen, setEmptyDetailsOpen] = useState(false)
-  const mindmapMarkdown = useMemo(
-    () => (structuredNote ? structuredNoteToMindmapMarkdown(structuredNote) : selectedContent),
-    [structuredNote, selectedContent],
-  )
   const workspaceTopbar = useWorkspaceTopbar()
   const viewerActive = !workspaceTopbar || workspaceTopbar.active
   const modelName = selectedVersion?.model_name || currentTask?.formData?.model_name || ''
@@ -440,6 +437,41 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
     return true
   }, [currentTaskId, freezeForRightDock])
   const [viewMode, setViewMode] = useState<'map' | 'preview'>('preview')
+  const mindmapTitle = noteTitle(currentTask, '')
+  const mindmapRoot = useMemo(
+    () => (viewMode !== 'map' || !hasReadableBody ? null : structuredNote ? structuredMindmap(structuredNote, mindmapTitle) : markdownMindmap(selectedContent, mindmapTitle)),
+    [viewMode, hasReadableBody, structuredNote, selectedContent, mindmapTitle],
+  )
+  const [mindmapJump, setMindmapJump] = useState<MindmapTarget | null>(null)
+  const openMindmapNode = useCallback((target: MindmapTarget) => {
+    setViewMode('preview')
+    if (target.sectionId) setStructuredAnchor({ sectionId: target.sectionId, blockId: target.blockId, annotationId: target.annotationId, instant: true, nonce: Date.now() })
+    else setMindmapJump(target)
+  }, [])
+  // 旧版笔记的正文是延后载入的，等它出现再定位
+  useEffect(() => {
+    if (!mindmapJump || viewMode !== 'preview') return
+    const started = performance.now()
+    let frame = 0
+    const locate = () => {
+      const body = Array.from(document.querySelectorAll<HTMLElement>('[data-note-task]')).find(item => item.dataset.noteTask === currentTaskId)
+      if (!body?.querySelector('[data-note-block]')) {
+        if (performance.now() - started < 3000) frame = requestAnimationFrame(locate)
+        else setMindmapJump(null)
+        return
+      }
+      const target = findMindmapTarget(body, mindmapJump)
+      if (target) {
+        scrollToChapter(target, 'auto')
+        const block = target.closest('.reading-block') || target
+        block.classList.add('reading-block--flash')
+        setTimeout(() => block.classList.remove('reading-block--flash'), 2400)
+      }
+      setMindmapJump(null)
+    }
+    frame = requestAnimationFrame(locate)
+    return () => cancelAnimationFrame(frame)
+  }, [mindmapJump, viewMode, currentTaskId])
   const [mountedDockTabs, setMountedDockTabs] = useState<{ chat: boolean; transcript: boolean }>({ chat: false, transcript: false })
   useEffect(() => {
     if (!canUseMindmap && viewMode === 'map') {
@@ -465,6 +497,8 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
   const savedReader = useRef({ identity: '', key: '' })
   const readerVersion = `${currentTaskId}:${activeVersionId}`
   const readerIdentity = savedReader.current.identity === readerVersion ? savedReader.current.key : readerVersion
+  const [mindmapVisited, setMindmapVisited] = useState('')
+  useEffect(() => { setMindmapVisited('') }, [currentTaskId])
 
   useEffect(() => {
     if (source?.note_id === currentTaskId && source.version_id) {
@@ -1078,6 +1112,8 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
       viewMode={effectiveViewMode}
       setViewMode={next => {
         if (next === 'map' && !canUseMindmap) return
+        // 再回到正文时停在离开的位置，不重复上一次定位
+        if (next === 'map') { setStructuredAnchor(null); setMindmapVisited(readerIdentity) }
         setViewMode(next)
       }}
       editControls={editControls}
@@ -1088,20 +1124,13 @@ const MarkdownViewer: FC<MarkdownViewerProps> = memo(({ status, dock }) => {
         {hasReadableBody ? (
           effectiveViewMode === 'map' ? (
             <div className="flex w-full flex-1 overflow-hidden bg-background">
-              <div className={'w-full'}>
-                <Suspense fallback={<PanelSkeleton label="正在加载思维导图" />}>
-                  <MarkmapEditor
-                    value={mindmapMarkdown}
-                    onChange={() => {}}
-                    height="100%"
-                    title={noteTitle(currentTask, '思维导图')}
-                  />
-                </Suspense>
-              </div>
+              <Suspense fallback={<PanelSkeleton label="正在加载思维导图" />}>
+                {mindmapRoot && <MindmapView root={mindmapRoot} viewKey={currentTask.id} title={noteTitle(currentTask, '思维导图')} onOpenNode={openMindmapNode} />}
+              </Suspense>
             </div>
           ) : (
             <div className="flex flex-1 overflow-hidden bg-background">
-              <ReaderPane key={readerIdentity} taskId={currentTask.id} versionId={activeVersionId} content={selectedContent || structuredNote?.title || ''} title={noteTitle(currentTask, '笔记')} actions={<>{editControls}{readerActions}</>}>
+              <ReaderPane key={readerIdentity} resume={mindmapVisited === readerIdentity} taskId={currentTask.id} versionId={activeVersionId} content={selectedContent || structuredNote?.title || ''} title={noteTitle(currentTask, '笔记')} actions={<>{editControls}{readerActions}</>}>
                 {studyTask === currentTaskId && (
                   <Suspense fallback={null}>
                     <AudioStudyBar open scope="note" taskId={currentTaskId} title={currentTaskTitle}

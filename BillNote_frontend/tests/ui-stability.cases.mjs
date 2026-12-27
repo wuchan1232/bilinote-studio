@@ -1,5 +1,14 @@
 // 由 scripts/check-ui-stability.mjs 运行。page 的方法见该脚本的 openPage。
 const spread = values => Math.max(...values) - Math.min(...values)
+const mapButton = '.topbar-mode [aria-label="思维导图"]'
+const textButton = '.topbar-mode button:first-of-type'
+const openMindmap = async page => { await page.click(mapButton); await page.waitFor('.mindmap-canvas .markmap-node'); await page.sleep(500) }
+/** 点击导图里的文字或圆点，返回圆点中心 */
+const mindmapNode = (page, text, part = 'circle') => page.evaluate((name, selector) => {
+  const group = [...document.querySelectorAll('.mindmap-canvas .markmap-node')].find(item => item.querySelector('.mm-text').textContent.includes(name))
+  const r = group.querySelector(selector).getBoundingClientRect()
+  return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]
+}, text, part)
 const chatButton = '.workspace-topbar-btn[aria-label="AI 问答"]'
 
 export const cases = [
@@ -593,6 +602,135 @@ export const cases = [
         for (const end = Date.now() + 4000; Date.now() < end && await page.evaluate(() => Boolean(document.querySelector('.settings-page .skeleton-area')));) await page.sleep(100)
         same(before, (await tops('.settings-page > *', count)).map(([left, top]) => [left, top]), `设置 ${name}`)
       }
+    },
+  },
+  {
+    id: 'mindmap-view',
+    title: '导图打开时文字可读，点圆点节点不移位，切换视图后位置和展开状态不变',
+    async run(page, assert) {
+      const state = () => page.evaluate(() => {
+        const svg = document.querySelector('.mindmap-canvas')
+        const box = svg.getBoundingClientRect()
+        const nodes = [...svg.querySelectorAll('.markmap-node .mm-text')].map(item => item.getBoundingClientRect())
+        return {
+          transform: svg.querySelector(':scope > g').getAttribute('transform'),
+          count: nodes.length,
+          scale: Number(svg.querySelector(':scope > g').getAttribute('transform').match(/scale\(([\d.]+)/)[1]),
+          outside: nodes.filter(r => r.left < box.left || r.right > box.right || r.top < box.top || r.bottom > box.bottom).length,
+        }
+      })
+      await openMindmap(page)
+      const opened = await state()
+      assert.ok(opened.scale >= 0.8 && opened.scale <= 1, `打开时的缩放：${opened.scale}`)
+      assert.ok(opened.count >= 9 && opened.outside === 0, `打开时有 ${opened.outside} 个节点在画面外`)
+      assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').filter(item => /^https?:/.test(item.name) && new URL(item.name).origin !== location.origin).length), 0, '导图不应从网上加载资源')
+
+      for (const name of ['压测验收与', '数据库连接池']) {
+        const before = await mindmapNode(page, name)
+        const text = () => mindmapNode(page, name, '.mm-text')
+        const place = await text()
+        const count = (await state()).count
+        await page.clickAt(...before)
+        await page.sleep(500)
+        const after = await text()
+        assert.ok((await state()).count > count, `${name} 没有展开`)
+        assert.ok(Math.abs(after[1] - place[1]) <= 2, `${name} 展开后上下移动了 ${after[1] - place[1]}px`)
+      }
+      const kept = await state()
+      await page.click(textButton)
+      await page.waitFor('.structured-note-shell')
+      await openMindmap(page)
+      const back = await state()
+      assert.deepEqual([back.transform, back.count], [kept.transform, kept.count], '切回导图后位置或展开状态变了')
+
+      await page.click('.mindmap-actions [aria-label="全部展开"]')
+      await page.sleep(500)
+      const all = await state()
+      assert.ok(all.count > kept.count && all.scale >= 0.8, `全部展开后的缩放：${all.scale}`)
+      await page.click('.mindmap-actions [aria-label="看全图"]')
+      await page.sleep(500)
+      assert.equal((await state()).outside, 0, '看全图时仍有节点在画面外')
+      await page.click('.mindmap-actions [aria-label="收起到章节"]')
+      await page.sleep(500)
+      assert.equal((await state()).count, 9)
+    },
+  },
+  {
+    id: 'mindmap-jump',
+    title: '点导图文字回到正文对应位置，旧版笔记也能定位，正文位置不丢',
+    async run(page, assert) {
+      const top = () => page.evaluate(() => Math.round(document.querySelector('[data-testid="reader-viewport"]').scrollTop))
+      const open = async (name, highlight) => {
+        await page.clickAt(...await mindmapNode(page, name, '.mm-text'))
+        await page.waitFor(highlight)
+        await page.sleep(300)
+        return page.evaluate(selector => {
+          const item = document.querySelector(selector)
+          const box = document.querySelector('[data-testid="reader-viewport"]').getBoundingClientRect()
+          const r = item.getBoundingClientRect()
+          return { text: item.textContent.trim(), seen: r.top >= box.top - 2 && r.top < box.bottom - 40 }
+        }, highlight)
+      }
+      await openMindmap(page)
+      const section = await open('事务隔离级别', '.anchor-pulse-highlight')
+      assert.ok(section.seen && section.text.startsWith('事务隔离级别'), JSON.stringify(section))
+      const position = await top()
+      assert.ok(position > 300)
+      await openMindmap(page)
+      await page.click(textButton)
+      await page.waitFor('.structured-note-shell')
+      await page.sleep(700)
+      assert.ok(Math.abs(await top() - position) <= 4, `看完导图回到正文：${position} → ${await top()}`)
+      await openMindmap(page)
+      await page.clickAt(...await mindmapNode(page, '压测验收与'))
+      await page.sleep(500)
+      const block = await open('发布前压测验收核对', '.anchor-pulse-highlight')
+      assert.ok(block.seen && block.text.startsWith('发布前压测验收核对'), JSON.stringify(block))
+
+      await page.click('[data-note-select]:not([aria-current=true])')
+      await page.sleep(900)
+      if (!await page.evaluate(() => Boolean(document.querySelector('.mindmap-canvas')))) await openMindmap(page)
+      await page.sleep(600)
+      const legacy = await open('检查清单', '.reading-block--flash')
+      assert.ok(legacy.seen && legacy.text.includes('检查清单'), JSON.stringify(legacy))
+    },
+  },
+  {
+    id: 'mindmap-export',
+    title: '导图各格式都能导出，内容完整且不引用外部资源',
+    async run(page, assert) {
+      await openMindmap(page)
+      await page.evaluate(() => {
+        const create = URL.createObjectURL
+        window.exported = []
+        URL.createObjectURL = blob => { const url = create.call(URL, blob); window.exported.push(blob); return url }
+        HTMLAnchorElement.prototype.click = function () { window.exportedName = this.download }
+      })
+      const run = async (label, format) => {
+        await page.evaluate(() => { window.exported = []; window.exportedName = '' })
+        await page.click('[aria-label="导出思维导图"]')
+        await page.waitFor('.mindmap-export-menu')
+        await page.evaluate(name => [...document.querySelectorAll('.mindmap-export-menu button')].find(item => item.textContent.trim() === name).setAttribute('data-pick', ''), label)
+        await page.click('.mindmap-export-menu [data-pick]')
+        for (const end = Date.now() + 15000; Date.now() < end && !await page.evaluate(() => window.exportedName);) await page.sleep(100)
+        assert.ok((await page.evaluate(() => window.exportedName)).endsWith(`.${format}`), `${label} 没有导出`)
+        return page.evaluate(async binary => {
+          const blob = window.exported.at(-1)
+          if (!binary) return blob.text()
+          const image = await createImageBitmap(blob)
+          return [image.width, image.height]
+        }, format === 'png')
+      }
+      const svg = await run('SVG 矢量图', 'svg')
+      const nodes = svg.match(/class="[^"]*markmap-node/g)?.length || 0
+      assert.ok(nodes > 60, `SVG 只有 ${nodes} 个节点`)
+      assert.ok(!/<foreignObject|var\(--/.test(svg), 'SVG 应能在其他软件里打开')
+      const [width, height] = await run('PNG 图片', 'png')
+      assert.ok(width > 1500 && height > 1500, `PNG 尺寸 ${width}×${height}`)
+      const html = await run('离线网页', 'html')
+      assert.ok(html.includes('压测验收与容量规划清单') && !/<(?:script|link)[^>]+(?:src|href)=/.test(html))
+      assert.ok((await run('XMind', 'xmind')).startsWith('PK'))
+      assert.equal(await page.evaluate(() => document.querySelectorAll('svg.markmap').length), 1, '导出后留下了多余的画布')
     },
   },
 ]

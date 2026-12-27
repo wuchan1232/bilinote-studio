@@ -233,79 +233,22 @@ export function sectionPlainSummary(section: StructuredSection): string {
   return parts.join('\n').slice(0, 1200)
 }
 
-const MINDMAP_KIND_LABELS: Record<AnnotationKind, string> = {
-  why: '原理',
-  case: '案例',
-  pit: '避坑',
+export interface StructuredSectionIds {
+  sectionId: string
+  /** 本节标题的编号 */
+  start: number
+  takeawayIds: string[]
+  blockIds: string[]
 }
 
-export function structuredNoteToMindmapMarkdown(doc: StructuredNoteDocument): string {
-  const lines: string[] = [`# ${(doc.title || '笔记导图').trim()}`]
-  for (const sec of doc.sections || []) {
-    const headingPrefix = sec.level === 3 ? '###' : '##'
-    const timeSuffix = sec.time_ranges?.length
-      ? ` (${sec.time_ranges.map(r => r.label || formatSeconds(r.start)).join(', ')})`
-      : ''
-    lines.push('', `${headingPrefix} ${(sec.title || '未命名章节').trim()}${timeSuffix}`)
-
-    for (const takeaway of sec.core_takeaways || []) {
-      const text = spansPlainText(takeaway.spans).replace(/\s+/g, ' ').trim()
-      if (text) lines.push(`- **${text}**`)
-    }
-
-    for (const block of sec.blocks || []) {
-      if (block.type === 'paragraph') {
-        const text = spansPlainText(block.spans).replace(/\s+/g, ' ').trim()
-        if (text) lines.push(`- ${text}`)
-      } else if (block.type === 'flow_chain') {
-        const chain = block.steps
-          .map(step => spansPlainText(step).replace(/\s+/g, ' ').trim())
-          .filter(Boolean)
-          .join(' → ')
-        if (chain) lines.push(`- 因果链：${chain}`)
-      } else if (block.type === 'list') {
-        for (const item of block.items || []) {
-          const text = spansPlainText(item).replace(/\s+/g, ' ').trim()
-          if (text) lines.push(`- ${text}`)
-        }
-      } else if (block.type === 'checklist') {
-        for (const item of block.items || []) {
-          const text = spansPlainText(item.spans).replace(/\s+/g, ' ').trim()
-          if (text) lines.push(`- [自查] ${text}`)
-        }
-      } else if (block.type === 'table') {
-        const cols = (block.columns || []).slice(0, 4)
-        for (const row of block.rows || []) {
-          const cells = row.slice(0, cols.length).map(cell => spansPlainText(cell).replace(/\s+/g, ' ').trim())
-          if (!cells.some(Boolean)) continue
-          const lead = cells[0] || cols[0] || '要点'
-          const rest = cells
-            .slice(1)
-            .map((val, idx) => (val ? `${cols[idx + 1] ? `${cols[idx + 1]}：` : ''}${val}` : ''))
-            .filter(Boolean)
-            .join(' · ')
-          lines.push(rest ? `- \`${lead}\` — ${rest}` : `- \`${lead}\``)
-        }
-      } else if (block.type === 'code_block' && block.code?.trim()) {
-        const firstLine = block.code.trim().split(/\r?\n/)[0]?.trim().slice(0, 72)
-        if (firstLine) lines.push(`- 代码示例：\`${firstLine}\``)
-      }
-    }
-
-    const pitAnnotations = (sec.annotations || []).filter(anno => anno.kind === 'pit')
-    const otherAnnotations = (sec.annotations || []).filter(anno => anno.kind !== 'pit')
-
-    for (const anno of otherAnnotations) {
-      const hint = (anno.short_hint || '').replace(/\s+/g, ' ').trim()
-      if (hint) lines.push(`- [${MINDMAP_KIND_LABELS[anno.kind] || '要点'}] ${hint}`)
-    }
-    if (pitAnnotations.length > 0) {
-      lines.push('- 高频避坑')
-      for (const pit of pitAnnotations) {
-        const hint = (pit.short_hint || pit.full_detail || '').replace(/\s+/g, ' ').trim()
-        if (hint) lines.push(`  - [避坑] ${hint}`)
-      }
-    }
-  }
-  return lines.join('\n')
+/** 正文每一段的 data-note-block 编号，按渲染顺序连续递增；阅读页和思维导图共用。 */
+export function structuredBlockIds(doc: Pick<StructuredNoteDocument, 'sections'>): StructuredSectionIds[] {
+  let counter = 0
+  const next = () => `note-block-s-${counter++}`
+  return doc.sections.map((section, index) => ({
+    sectionId: section.id || `sec-${index + 1}`,
+    start: counter++,
+    takeawayIds: (section.core_takeaways || []).map(next),
+    blockIds: (section.blocks || []).map(next),
+  }))
 }

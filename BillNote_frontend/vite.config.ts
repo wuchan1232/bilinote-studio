@@ -51,7 +51,7 @@ export default defineConfig(({ mode }) => {
         output: {
           manualChunks: {
             markdown: ['react-markdown', 'remark-gfm', 'remark-math', 'rehype-katex'],
-            markmap: ['markmap-lib', 'markmap-view', 'markmap-toolbar', 'markmap-common'],
+            markmap: ['markmap-view', 'markmap-common'],
             vendor: ['react', 'react-dom', 'react-router-dom'],
           },
         },

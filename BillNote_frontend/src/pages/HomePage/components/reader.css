@@ -227,44 +227,6 @@ html[data-reduced-motion=true] :is(.reading-outline-shell,.reading-outline-child
 }
 html[data-reduced-motion=true] .reader-viewport { transition:none !important; }
 @media(prefers-reduced-motion:reduce) { .reader-viewport { transition:none !important; } }
-.reader-tools.mindmap-chapter-bar { position: relative; display: flex; flex-shrink: 0; align-items: center; gap: 6px; height: 40px; padding: 4px 12px 4px 14px; border-bottom: 1px solid var(--surface-hairline); font-size: 12px; }
-.mindmap-chapter-bar .reader-tools-content { display: flex; flex: 1; min-width: 0; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; }
-.mindmap-chapter-bar .reader-tools-content::-webkit-scrollbar { display: none; }
-.mindmap-chapter-bar [data-slot=select-trigger].choice-trigger { min-height:30px;height:30px;font-size:12px;padding:3px 8px;line-height:1.4;gap:6px; }
-.mindmap-chapter-bar .reader-chapter-choice { min-width: 90px; width: auto; max-width: 220px; flex: 1; }
-.mindmap-reader .markmap {
-  --markmap-text-color: var(--foreground);
-  --markmap-a-color: var(--reading-accent, var(--primary));
-  --markmap-a-hover-color: var(--reading-accent, var(--primary));
-  --markmap-code-bg: color-mix(in srgb, var(--surface-text) 6%, transparent);
-  --markmap-code-color: var(--foreground);
-  --markmap-circle-open-bg: var(--surface-page, var(--background));
-  --markmap-highlight-bg: color-mix(in srgb, var(--reading-accent, var(--primary)) 16%, transparent);
-  --markmap-highlight-node-bg: color-mix(in srgb, var(--reading-accent, var(--primary)) 15%, transparent);
-  --markmap-font: 400 14px/1.5 var(--ui-font, system-ui, -apple-system, sans-serif);
-  cursor: grab;
-  user-select: none;
-}
-.mindmap-reader .markmap-foreign code {
-  border-radius: 6px;
-  padding: 1px 5px;
-  font-size: 0.88em;
-}
-.mindmap-reader .markmap:active { cursor: grabbing; }
-.mindmap-reader .markmap-foreign { user-select: none; }
-.mindmap-reader.mindmap-selectable .markmap-foreign { user-select: text; cursor: text; }
-.mindmap-chapter-bar .mindmap-hint { flex:1;min-width:0;color:var(--muted-foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
-.mindmap-actions { display:inline-flex; align-items:center; gap:2px; flex-shrink:0; margin-left:auto; }
-.mindmap-action-btn { display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; border-radius:8px; color:var(--muted-foreground); transition:background-color 140ms var(--ease-apple), color 140ms var(--ease-apple), transform 140ms var(--ease-spring); }
-.mindmap-action-btn:hover:not(:disabled) { background:var(--surface-hover); color:var(--foreground); }
-.mindmap-action-btn:active:not(:disabled) { transform:scale(0.95); }
-.mindmap-action-btn[aria-pressed=true] { background:var(--surface-selected); color:var(--text-emphasis); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--primary) 22%, transparent); }
-.mindmap-action-btn:disabled { opacity:.45; cursor:not-allowed; }
-.mindmap-action-btn:focus-visible { outline:2px solid var(--primary); outline-offset:1px; }
-.mindmap-context-menu { position: absolute; z-index: 30; width: 174px; padding: 6px; border: var(--glass-border); border-radius: 15px; background: var(--glass-bg-strong); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); color: var(--popover-foreground); box-shadow: var(--glass-shadow), var(--glass-highlight); font-size: 12px; }
-.mindmap-context-menu button { display: block; width: 100%; padding: 8px 10px; text-align: left; border-radius: 9px; transition: background-color 130ms var(--ease-apple); }
-.mindmap-context-menu button:hover:not(:disabled) { background: var(--surface-hover); color: var(--text-emphasis); }
-.mindmap-context-menu button:disabled { opacity: .4; }
 .reader-display-menu { position:fixed; z-index:60; width:246px; padding:12px; border:var(--glass-border); border-radius:16px; background:var(--glass-bg-strong); backdrop-filter:var(--glass-blur); -webkit-backdrop-filter:var(--glass-blur); color:var(--popover-foreground); box-shadow:var(--glass-shadow), var(--glass-highlight); font-size:12px; animation:outline-card-in .14s var(--ease-apple); }
 .reader-display-group { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:4px 0 8px; }
 .reader-display-group > span { color:var(--muted-foreground); flex-shrink:0; }
