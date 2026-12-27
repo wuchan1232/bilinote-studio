@@ -23,7 +23,7 @@ const doc = {
   sections: [
     section('a', [{ type: 'steps', items: [
       step('st-1', '点导出', { start: 80, end: 90, params: [{ name: '帧率', value: '30 fps' }], caution: [span('先保存')], expect: [span('出现进度条')], fallback: [span('换目录')],
-        check: '没说码率', optional: true, code: { language: 'bash', code: 'a\nb' }, screenshot: shot(80, 'images/1.png') }),
+        unclear: '没说码率', optional: true, code: { language: 'bash', code: 'a\nb' }, screenshot: shot(80, 'images/1.png') }),
     ] }, { type: 'screenshot', ...shot(95, 'images/2.png') }], { outcome: '得到视频' }),
     section('b', [
       { type: 'steps', variant: '方案 A：甲', items: [step('st-2', '甲一'), step('st-3', '甲二')] },
@@ -48,9 +48,9 @@ assert.match(mod.sectionPlainSummary(doc.sections[0]), /点导出[\s\S]*帧率�
 // 编辑
 const first = doc.sections[0].blocks[0].items[0]
 assert.deepEqual(mod.draftToStep(first, mod.stepToDraft(first)), first, '没改内容时应原样保存')
-const edited = mod.draftToStep(first, { ...mod.stepToDraft(first), params: '帧率：60 fps\n16:9\n码率: 8000', caution: '', check: ' ' })
+const edited = mod.draftToStep(first, { ...mod.stepToDraft(first), params: '帧率：60 fps\n16:9\n码率: 8000', caution: '', unclear: ' ' })
 assert.deepEqual(edited.params, [{ name: '帧率', value: '60 fps' }, { name: '', value: '16:9' }, { name: '码率', value: '8000' }])
-assert.ok(!('caution' in edited) && !('check' in edited), '写空的栏目应去掉')
+assert.ok(!('caution' in edited) && !('unclear' in edited), '写空的栏目应去掉')
 assert.equal(mod.updateStep(doc, 'st-3', () => null).sections[1].blocks[0].items.length, 1)
 assert.equal(mod.updateStep(doc, 'st-5', () => null).sections[2].blocks.length, 0, '删空的步骤块应去掉')
 assert.equal(mod.updateStep(doc, 'none', () => null), doc)

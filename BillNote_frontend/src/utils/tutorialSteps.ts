@@ -56,7 +56,7 @@ export function stepShotChoices(step: StructuredStep, frames: readonly SavedFram
 
 const paramLine = ({ name, value }: { name: string; value: string }) => (name ? `${name}：${value}` : value)
 
-export interface StepDraft { action: string; caution: string; params: string; expect: string; fallback: string; check: string }
+export interface StepDraft { action: string; caution: string; params: string; expect: string; fallback: string; unclear: string }
 
 export function stepToDraft(step: StructuredStep): StepDraft {
   return {
@@ -65,7 +65,7 @@ export function stepToDraft(step: StructuredStep): StepDraft {
     params: (step.params || []).map(paramLine).join('\n'),
     expect: spansToInlineMarkup(step.expect),
     fallback: spansToInlineMarkup(step.fallback),
-    check: step.check || '',
+    unclear: step.unclear || '',
   }
 }
 
@@ -84,8 +84,8 @@ export function draftToStep(step: StructuredStep, draft: StepDraft): StructuredS
   })
   if (params.length) next.params = params
   else delete next.params
-  if (draft.check.trim()) next.check = draft.check.trim()
-  else delete next.check
+  if (draft.unclear.trim()) next.unclear = draft.unclear.trim()
+  else delete next.unclear
   return next
 }
 

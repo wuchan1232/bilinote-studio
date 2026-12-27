@@ -10,6 +10,7 @@ from app.gpt.universal_gpt import UniversalGPT
 from app.models.gpt_model import GPTSource
 from app.models.structured_note import (
     extract_structured_note_json,
+    insert_missing_brackets,
     normalize_structured_note,
     serialize_structured_note_to_markdown,
     step_numbers,
@@ -45,12 +46,12 @@ class StepStructureTests(unittest.TestCase):
                          [("在 ", "plain"), ("文件 > 导出", "code"), (" 里选择 ", "plain"), ("MP4", "code")])
         self.assertEqual(step["params"], [{"name": "帧率", "value": "30 fps"}])
         self.assertTrue(step["optional"])
-        for field in ("caution", "expect", "fallback", "code", "check"):
+        for field in ("caution", "expect", "fallback", "code", "unclear"):
             self.assertIn(field, step)
         self.assertEqual(section["quiz"]["correct_key"], "B")
 
     def test_optional_fields_stay_absent_and_resaving_is_stable(self):
-        doc = tutorial(steps_section({"action": "1. 点击保存", "start": "00:10", "params": [], "caution": "", "check": None}))
+        doc = tutorial(steps_section({"action": "1. 点击保存", "start": "00:10", "params": [], "caution": "", "unclear": None}))
         step = doc["sections"][0]["blocks"][0]["items"][0]
         self.assertEqual(set(step), {"id", "action", "start", "end"})
         self.assertEqual(text(step["action"]), "点击保存")
@@ -58,6 +59,12 @@ class StepStructureTests(unittest.TestCase):
         self.assertNotIn("gaps", doc)
         self.assertNotIn("outcome", doc["sections"][0])
         self.assertEqual(normalize_structured_note(json.loads(json.dumps(doc))), doc)
+
+    def test_optional_marker_in_action_becomes_the_flag(self):
+        doc = tutorial(steps_section({"action": "选择麦克风（可选）"}, {"action": "可选：换主题"}, {"action": "打开可选功能"}))
+        steps = doc["sections"][0]["blocks"][0]["items"]
+        self.assertEqual([text(step["action"]) for step in steps], ["选择麦克风", "换主题", "打开可选功能"])
+        self.assertEqual([step.get("optional") for step in steps], [True, True, None])
 
     def test_step_ids_stay_unique_and_keep_existing_ones(self):
         doc = tutorial(steps_section({"id": "st-2", "action": "甲"}, {"action": "乙"}),
@@ -78,7 +85,7 @@ class StepStructureTests(unittest.TestCase):
     def test_markdown_contains_every_field(self):
         doc = tutorial(steps_section(
             {"action": "点 `导出`", "start": 80, "end": 90, "params": [["帧率", "30 fps"]], "caution": "先保存",
-             "expect": "出现进度条", "fallback": "换目录", "check": "没说码率", "optional": True,
+             "expect": "出现进度条", "fallback": "换目录", "unclear": "没说码率", "optional": True,
              "code": {"language": "bash", "code": "a\nb"}, "screenshot": {"timestamp": 85, "image_url": "images/a.jpg", "caption": "面板"}},
             outcome="得到视频"), task={"goal": "一段视频", "needs": ["剪映 5.9"]},
             gaps=[{"start": 100, "end": 130, "text": "点击转场"}], platform="bilibili", video_id="BV1")
@@ -99,6 +106,51 @@ class StepStructureTests(unittest.TestCase):
         doc = extract_structured_note_json(json.dumps({"note_style": "tutorial", "sections": [
             {"title": "章", "steps": [{"action": "点击甲"}]}]}))
         self.assertEqual(doc["sections"][0]["blocks"][0]["type"], "steps")
+
+
+class BrokenJsonTests(unittest.TestCase):
+    # 取自真实模型输出的两种漏写：steps 块没收尾就写章节字段；blocks 漏了 ]。
+    BROKEN = ('{"note_style": "tutorial", "title": "录屏", "sections": ['
+              '{"title": "设置", "blocks": [{"type": "steps", "items": [{"action": "选 ]} 键", "start": "00:14"}], '
+              '"core_takeaways": [{"spans": [{"text": "要点"}]}], "annotations": []}, '
+              '{"title": "录制", "blocks": [{"type": "steps", "items": [{"action": "点开始"}, {"action": "点停止"}]}, '
+              '"core_takeaways": [], "annotations": []}]}]')
+
+    def repair_gpt(self, reply="{}"):
+        gpt = UniversalGPT.__new__(UniversalGPT)
+        gpt.max_request_bytes, gpt.requests = 10 ** 9, []
+        gpt._request_size = lambda messages: 0
+
+        def create(messages):
+            gpt.requests.append(messages[0]["content"])
+            return types.SimpleNamespace(choices=[types.SimpleNamespace(
+                finish_reason="stop", message=types.SimpleNamespace(content=reply, refusal=None))])
+        gpt._chat_completion_create = create
+        return gpt
+
+    def test_missing_brackets_are_restored_without_another_request(self):
+        gpt = self.repair_gpt()
+        doc = gpt._parse_or_fallback_structured(self.BROKEN, types.SimpleNamespace(title="", segment=[]), "tutorial")
+        self.assertEqual(gpt.requests, [])
+        self.assertEqual([[text(step["action"]) for step in section["blocks"][0]["items"]] for section in doc["sections"]],
+                         [["选 ]} 键"], ["点开始", "点停止"]])
+        self.assertEqual(len(doc["sections"][0]["core_takeaways"]), 1)
+
+    def test_truncated_or_valid_json_is_left_alone(self):
+        for size in range(1, self.BROKEN.index('{"title": "录制"')):
+            self.assertIsNone(insert_missing_brackets(self.BROKEN[:size]))
+        self.assertIsNone(insert_missing_brackets('{"a": [1, {"b": "]"}]}'))
+        self.assertIsNone(insert_missing_brackets('{"sections": ["b": 1]}'))
+
+    def test_repair_request_carries_no_example_content(self):
+        gpt = self.repair_gpt()
+        broken = '{"title": "录屏", "sections": [{"title": "设置" "blocks": []}]}'
+        with self.assertRaises(ValueError):
+            gpt._parse_or_fallback_structured(broken, types.SimpleNamespace(title="", segment=[]), "tutorial")
+        self.assertEqual(len(gpt.requests), 1)
+        for example in ("磁盘已满", "原理或背景说明", "30 fps", "文件 > 导出"):
+            self.assertNotIn(example, gpt.requests[0])
+        self.assertIn('"unclear"', gpt.requests[0])
 
 
 class MergeTests(unittest.TestCase):
@@ -231,10 +283,10 @@ class LocalCheckTests(unittest.TestCase):
 
     def test_check_writes_notes_and_skips_when_it_cannot_judge(self):
         def fresh():
-            return tutorial(steps_section({"action": "把帧率设成 45", "start": 0, "end": 10, "check": "没说格式"}))
+            return tutorial(steps_section({"action": "把帧率设成 45", "start": 0, "end": 10, "unclear": "没说格式"}))
         segments = [TranscriptSegment(start=0, end=10, text="调一下帧率")]
         step = check_tutorial(fresh(), segments)["sections"][0]["blocks"][0]["items"][0]
-        self.assertEqual(step["check"], "没说格式；字幕里没有 45")
+        self.assertEqual(step["unclear"], "没说格式；字幕里没有 45")
         # 看过画面、没有时间的正文、知识笔记都不核对
         self.assertEqual(check_tutorial(fresh(), segments, visual=True), fresh())
         self.assertEqual(check_tutorial(fresh(), [TranscriptSegment(start=0, end=0, text="正文")]), fresh())

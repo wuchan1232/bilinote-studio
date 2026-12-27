@@ -352,9 +352,11 @@ def _normalize_checklist(raw: dict[str, Any], valid_anno_ids: set[str]) -> dict[
 
 
 _INLINE_MARK_RE = re.compile(r"`([^`\n]+)`|\*\*([^*\n]+)\*\*")
+_OPTIONAL_HEAD_RE = re.compile(r"^\s*(?:[（(]\s*可选\s*[)）]|可选\s*[：:])\s*")
+_OPTIONAL_TAIL_RE = re.compile(r"\s*[（(]\s*可选\s*[)）]\s*$")
 _ACTION_NUMBER_RE = re.compile(r"^\s*(?:第\s*[一二三四五六七八九十\d]+\s*步\s*[：:，,、.]?|\d{1,3}\s*[.、)）](?!\d))\s*")
 STEP_TEXT_FIELDS = ("caution", "expect", "fallback")
-STEP_LABELS = {"caution": "注意", "expect": "应看到", "fallback": "没成功", "check": "待核对"}
+STEP_LABELS = {"caution": "注意", "expect": "应看到", "fallback": "没成功", "unclear": "待核对"}
 
 
 def _normalize_step_spans(raw: Any, valid_anno_ids: set[str] | None = None) -> list[dict[str, Any]]:
@@ -425,8 +427,13 @@ def _normalize_step(raw: Any, valid_anno_ids: set[str]) -> dict[str, Any] | None
     if not isinstance(raw, dict):
         raw = {"action": raw}
     action = _normalize_step_spans(raw.get("action") or raw.get("spans") or raw.get("text"), valid_anno_ids)
+    marked_optional = False
     if action:
         action[0]["text"] = _ACTION_NUMBER_RE.sub("", action[0]["text"], count=1)
+        # 界面会给可选步骤加标记，正文里再写一遍就重复了。
+        for span, pattern in ((action[0], _OPTIONAL_HEAD_RE), (action[-1], _OPTIONAL_TAIL_RE)):
+            span["text"], hits = pattern.subn("", span["text"], count=1)
+            marked_optional = marked_optional or hits > 0
         action = [span for span in action if span["text"] or span["annotation_id"]]
     if not _spans_plain_text(action):
         return None
@@ -453,11 +460,11 @@ def _normalize_step(raw: Any, valid_anno_ids: set[str]) -> dict[str, Any] | None
     shot = _normalize_shot(raw.get("screenshot"), end)
     if shot:
         step["screenshot"] = shot
-    if raw.get("optional") is True:
+    if raw.get("optional") is True or marked_optional:
         step["optional"] = True
-    check = raw.get("check")
-    if isinstance(check, str) and _strip_inline_time_markers(check).strip():
-        step["check"] = _strip_inline_time_markers(check).strip()[:200]
+    unclear = raw.get("unclear")
+    if isinstance(unclear, str) and _strip_inline_time_markers(unclear).strip():
+        step["unclear"] = _strip_inline_time_markers(unclear).strip()[:200]
     return step
 
 
@@ -928,6 +935,71 @@ def _loads_json_dict(candidate: str) -> dict[str, Any] | None:
     return None
 
 
+# 只会直接写在章节对象里的字段；出现在更深一层时，说明前面漏了收尾括号。
+_SECTION_ONLY_KEYS = frozenset({"core_takeaways", "annotations", "quiz"})
+
+
+def insert_missing_brackets(text: str) -> str | None:
+    """补上模型漏写的中间括号；只插入不删改。内容被截断或无法判断时返回 None，仍走模型修复。"""
+    begin = text.find("{")
+    if begin < 0:
+        return None
+    out: list[str] = []
+    # 每层：括号、所属字段名、这一层最后一个逗号在 out 里的位置
+    stack: list[dict[str, Any]] = []
+    pos, inserted, last_string, field = begin, 0, -1, None
+    while pos < len(text):
+        char = text[pos]
+        if char == '"':
+            try:
+                _, end = json.decoder.scanstring(text, pos + 1, False)
+            except ValueError:
+                return None
+            last_string = len(out)
+            out.append(text[pos:end])
+            pos = end
+            continue
+        if char in "{[":
+            stack.append({"open": char, "field": field, "comma": None})
+            field = None
+        elif char in "}]":
+            opener = "{" if char == "}" else "["
+            if not any(level["open"] == opener for level in stack):
+                return None
+            while stack[-1]["open"] != opener:
+                out.append("}" if stack.pop()["open"] == "{" else "]")
+                inserted += 1
+            stack.pop()
+        elif char == "," and stack:
+            stack[-1]["comma"], field = len(out), None
+        elif char == ":" and stack:
+            field = out[last_string].strip('"') if last_string >= 0 else None
+            keep = None
+            if field in _SECTION_ONLY_KEYS:
+                keep = next((i + 2 for i, level in enumerate(stack[:-1])
+                             if level["field"] == "sections" and stack[i + 1]["open"] == "{"), None)
+            elif stack[-1]["open"] == "[":
+                # 数组里冒出“键: 值”：前面漏了 ]。
+                keep = len(stack) - 1
+            if stack[-1]["open"] == "[" and keep is None:
+                return None
+            if keep is not None and keep < len(stack):
+                comma = stack[-1]["comma"]
+                if comma is None or "".join(out[comma + 1:last_string]).strip() or stack[keep - 1]["open"] != "{":
+                    return None
+                closers = ["}" if level["open"] == "{" else "]" for level in reversed(stack[keep:])]
+                out[comma:comma] = closers
+                inserted += len(closers)
+                last_string += len(closers)
+                del stack[keep:]
+                stack[-1]["comma"] = comma + len(closers)
+        out.append(char)
+        pos += 1
+        if not stack:
+            return "".join(out) if inserted else None
+    return None
+
+
 def extract_json_object(text: str) -> dict[str, Any] | None:
     if not isinstance(text, str):
         return None
@@ -1242,8 +1314,8 @@ def _steps_markdown(block: dict[str, Any], numbers: dict[str, int], anno_map: di
         for field in ("expect", "fallback"):
             if step.get(field):
                 details.append(f"{STEP_LABELS[field]}：{_serialize_spans_md(step[field]).strip()}")
-        if step.get("check"):
-            details.append(f"待核对：{step['check']}")
+        if step.get("unclear"):
+            details.append(f"待核对：{step['unclear']}")
         lines += [f"{pad}- {text}" for text in details]
         code = step.get("code")
         if isinstance(code, dict) and code.get("code"):

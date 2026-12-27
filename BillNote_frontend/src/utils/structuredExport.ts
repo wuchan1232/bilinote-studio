@@ -144,7 +144,7 @@ function stepsMarkdown(block: StructuredStepsBlock, numbers: ReadonlyMap<string,
       ...details.filter(item => item.field === 'caution').map(item => item.text),
       ...params,
       ...details.filter(item => item.field !== 'caution').map(item => item.text),
-      ...(step.check ? [`待核对：${step.check}`] : []),
+      ...(step.unclear ? [`待核对：${step.unclear}`] : []),
     ]) lines.push(`${pad}- ${text}`)
     if (step.code?.code) nested(`\`\`\`${step.code.language || ''}\n${step.code.code}\n\`\`\``)
     if (step.screenshot?.image_url) nested(render.shot(step.screenshot))
@@ -519,7 +519,7 @@ export function renderInteractiveHtml(
         <div class="step-action">${step.optional ? '<small>可选</small> ' : ''}${renderSpansHtml(step.action)} ${step.start == null ? '' : timeHtml(step.start)}</div>
         ${line('注意', renderSpansHtml(step.caution), 'is-caution')}${params ? `<div class="step-params">${params}</div>` : ''}
         ${step.code?.code ? `<pre><code>${escapeHtml(step.code.code)}</code></pre>` : ''}
-        ${line('应看到', renderSpansHtml(step.expect))}${line('没成功', renderSpansHtml(step.fallback))}${line('待核对', escapeHtml(step.check || ''))}
+        ${line('应看到', renderSpansHtml(step.expect))}${line('没成功', renderSpansHtml(step.fallback))}${line('待核对', escapeHtml(step.unclear || ''))}
         ${step.screenshot?.image_url ? shotHtml(step.screenshot) : ''}</div></li>`
     }).join('')
     return `${block.variant ? `<h4>${escapeHtml(block.variant)}</h4>` : ''}<ol class="steps">${items}</ol>`

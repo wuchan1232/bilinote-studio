@@ -148,7 +148,7 @@ def check_tutorial(doc: dict[str, Any], transcript: Iterable[Any], *, context: s
             missing = unsupported_values(step, segments, context)
             if missing:
                 note = f"字幕里没有 {'、'.join(missing[:4])}"
-                step["check"] = f"{step['check']}；{note}" if step.get("check") else note
+                step["unclear"] = f"{step['unclear']}；{note}" if step.get("unclear") else note
     gaps = find_gaps(doc, segments)
     if gaps:
         doc["gaps"] = [{"id": f"gap-{gap['start']}", **gap} for gap in gaps]

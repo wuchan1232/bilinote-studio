@@ -862,6 +862,13 @@ class UniversalGPT(GPT):
         doc = sn.extract_structured_note_json(
             cleaned, fallback_title=source.title or "视频笔记", default_style=note_style
         )
+        if doc is None:
+            # 层级深时模型偶尔漏一个中间括号，本地能补上就不再花一次请求。
+            closed = sn.insert_missing_brackets(cleaned)
+            if closed:
+                doc = sn.extract_structured_note_json(
+                    closed, fallback_title=source.title or "视频笔记", default_style=note_style
+                )
         # 仅当输出形态疑似残缺或偏航 JSON 时发起单轮带完整 Schema 模板的无损修复，避免对纯 Markdown 浪费额外请求。
         looks_like_json = "{" in cleaned or '"sections"' in cleaned or '"chapters"' in cleaned
         if doc is None and looks_like_json:
@@ -870,7 +877,7 @@ class UniversalGPT(GPT):
                 'TUTORIAL_NOTE_SCHEMA_TEMPLATE' if note_style == 'tutorial' else 'STRUCTURED_NOTE_SCHEMA_TEMPLATE',
                 '包含 schema_version=1、note_style、title 与 sections 数组（每节含 id/title/level/time_ranges/core_takeaways/blocks/annotations/quiz）',
             )
-            repaired = self._repair_json_once(cleaned, schema_hint)
+            repaired = self._repair_json_once(cleaned, prompt_contract.schema_shape(schema_hint))
             doc = sn.extract_structured_note_json(
                 repaired, fallback_title=source.title or "视频笔记", default_style=note_style
             )

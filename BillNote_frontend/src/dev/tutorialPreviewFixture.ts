@@ -45,7 +45,7 @@ const steps: StructuredNoteDocument = {
       { type: 'steps', items: [
         step(4, 136, 150, '按 `Shift + A` → 网格 → 棱角球', { params: [{ name: '细分', value: '2' }, { name: '半径', value: '0.6 m' }] }),
         step(5, 178, 200, '依次按 `G` `Z`，向上移到树干顶端', {
-          params: [{ name: '距离', value: '1.1' }], check: '原片只说“大概 1.1”',
+          params: [{ name: '距离', value: '1.1' }], unclear: '原片只说“大概 1.1”',
           screenshot: { timestamp: 198, label: '03:18', caption: '树冠放到树干顶端', image_url: images.tree },
         }),
         step(6, 220, 238, '编辑模式 → 网格 → 变换 → 随机', { optional: true, params: [{ name: '数量', value: '0.1' }] }),

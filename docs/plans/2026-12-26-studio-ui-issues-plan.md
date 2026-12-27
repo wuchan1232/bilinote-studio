@@ -174,15 +174,9 @@ v1.0.2 已于 2026-12-26 发布，`main`（`f1751b0`）已合并进本分支。
 - 导出包含全部节点，与当前展开状态和主题无关。取舍：图片、SVG 和离线网页里的公式显示为原始写法。
 - 代码：`src/utils/mindmap.ts`（内容）、`MarkmapComponent.tsx`（交互）、`mindmapExport.ts`（导出）。检查：`scripts/check-mindmap.mjs` 和界面用例 `mindmap-view`、`mindmap-jump`、`mindmap-export`。
 
-### 教程笔记（设计稿待讨论）
+### 教程笔记（已实施，质量对比未做）
 
-设计稿：[2026-12-27-tutorial-note-design.md](2026-12-27-tutorial-note-design.md)，含调研、结构、旧笔记处理、验收和分期。确认后再实施。
-
-原定要回答的问题：
-
-- 现状：教程和知识两种风格共用同一套结构，只有提示词不同。
-- 设计稿需回答：教程专用的结构（步骤、前置条件、操作结果、常见错误）、旧笔记如何兼容、是否允许旧笔记升级。
-- 同样需要真实模型验收。
+做法、实施情况和没验证的部分见 [2026-12-27-tutorial-note-design.md](2026-12-27-tutorial-note-design.md)。
 
 ## 维护者已确认（2026-12-26）
 

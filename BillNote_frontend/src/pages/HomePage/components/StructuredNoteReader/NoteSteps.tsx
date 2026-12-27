@@ -22,7 +22,7 @@ const STEP_EDITOR_FIELDS: readonly EditorField<keyof StepDraft>[] = [
   { key: 'params', label: '参数', placeholder: '每行一个，如 半径：0.5 m' },
   { key: 'expect', label: '应看到' },
   { key: 'fallback', label: '没成功' },
-  { key: 'check', label: '待核对' },
+  { key: 'unclear', label: '待核对' },
 ]
 
 function StepEditor({ step, frames, saving, resolveSrc, onApply, onCancel }: {
@@ -142,7 +142,7 @@ export default function NoteSteps({
                   )}
                   {step.code?.code && <pre className="note-code-block"><code>{step.code.code}</code></pre>}
                   {results}
-                  {step.check && <p className="note-step-line is-check"><span className="note-step-label">待核对</span><span>{step.check}</span></p>}
+                  {step.unclear && <p className="note-step-line is-check"><span className="note-step-label">待核对</span><span>{step.unclear}</span></p>}
                   {renderUserAnnos(blockId)}
                 </div>
                 {step.screenshot?.image_url && <div className="note-step-shot">{renderShot(step.screenshot)}</div>}

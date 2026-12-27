@@ -70,7 +70,7 @@ export interface StructuredStep {
   screenshot?: StructuredShot
   optional?: boolean
   /** 原片没说清，或数值在字幕里对不上 */
-  check?: string
+  unclear?: string
 }
 
 export interface StructuredStepsBlock {
@@ -270,7 +270,7 @@ export function stepPlainText(step: StructuredStep, number?: number): string {
     const text = spansPlainText(step[field]).trim()
     if (text) lines.push(`${label}：${text}`)
   }
-  if (step.check) lines.push(`待核对：${step.check}`)
+  if (step.unclear) lines.push(`待核对：${step.unclear}`)
   if (step.code?.code) lines.push(`\`\`\`${step.code.language || ''}\n${step.code.code}\n\`\`\``)
   return lines.join('\n')
 }

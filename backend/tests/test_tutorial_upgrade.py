@@ -112,7 +112,7 @@ def test_filling_a_gap_adds_steps_and_keeps_the_rest(storage, monkeypatch):
     before = version["structured"]["sections"][0]["blocks"][0]["items"]
     assert [items[0], items[1], items[3]] == before
     assert items[2]["start"] == 130 and items[2]["id"] not in {item["id"] for item in before}
-    assert items[2]["check"] == "字幕里没有 99"
+    assert items[2]["unclear"] == "字幕里没有 99"
     assert "gaps" not in new["structured"] and old["structured"]["gaps"]
 
 
