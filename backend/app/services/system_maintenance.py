@@ -22,7 +22,7 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-APP_VERSION = os.getenv("APP_VERSION", "1.0.2")
+APP_VERSION = os.getenv("APP_VERSION", "1.1.0")
 GITHUB_RELEASES_API = "https://api.github.com/repos/wuchan1232/bilinote-studio/releases/latest"
 POLICY_LOCK = threading.RLock()
 
@@ -721,7 +721,7 @@ def check_latest_release(*, current_version: str | None = None, timeout: float =
     import httpx
     from app.services.proxy_config_manager import ProxyConfigManager
 
-    curr = (current_version or APP_VERSION).strip() or "1.0.2"
+    curr = (current_version or APP_VERSION).strip() or "1.1.0"
     proxy = ProxyConfigManager().get_proxy_url()
     client_kwargs: dict[str, Any] = {
         "timeout": timeout,

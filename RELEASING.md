@@ -40,7 +40,7 @@
 
 ## 版本、身份与构建
 
-以下应用入口统一对齐到当前发布版本（当前为 `1.0.2`），只更新应用自身版本，不能全局替换第三方版本：
+以下应用入口统一对齐到当前发布版本（当前为 `1.1.0`），只更新应用自身版本，不能全局替换第三方版本：
 
 - `BillNote_frontend/package.json`（前端主锁文件为 `pnpm-lock.yaml`，同步保留 `package-lock.json` 根包版本对齐）。
 - `BillNote_frontend/src-tauri/Cargo.toml` 和 `Cargo.lock` 的 `app` 包。
