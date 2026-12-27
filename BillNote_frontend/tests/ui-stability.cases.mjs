@@ -587,11 +587,17 @@ export const cases = [
       await page.evaluate(() => window.bilinotePreview.unloadLibrary())
       await page.waitFor('.workspace-sidebar .skeleton-area')
       // 看动画设定而不是当下的透明度，机器慢时也不会误判
-      const appear = await page.evaluate(() => {
-        const effect = document.querySelector('.workspace-sidebar .skeleton-area').getAnimations()[0]?.effect
-        return effect && { ...effect.getTiming(), from: effect.getKeyframes()[0].opacity }
-      })
-      assert.ok(appear && appear.delay >= 100 && appear.fill === 'both' && appear.from === '0', `骨架屏应延迟出现：${JSON.stringify(appear)}`)
+      for (const reduced of [false, true]) {
+        const appear = await page.evaluate(value => {
+          const root = document.documentElement, before = root.dataset.reducedMotion
+          if (value) root.dataset.reducedMotion = 'true'
+          const effect = document.querySelector('.workspace-sidebar .skeleton-area').getAnimations()[0]?.effect
+          const result = effect && { ...effect.getTiming(), from: effect.getKeyframes()[0].opacity }
+          if (value) { if (before === undefined) delete root.dataset.reducedMotion; else root.dataset.reducedMotion = before }
+          return result
+        }, reduced)
+        assert.ok(appear && appear.delay >= 100 && appear.fill === 'both' && appear.from === '0', `骨架屏应延迟出现（减少动画：${reduced}）：${JSON.stringify(appear)}`)
+      }
       same(await tops('.workspace-sidebar .skeleton-area > div > div', 5), notes, '笔记列表')
       const area = await tops('.workspace-body .video-source-row', 1)
       same(area.map(([left, top]) => [left, top]), source.map(([left, top]) => [left, top]), '来源行')

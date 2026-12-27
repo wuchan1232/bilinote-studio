@@ -13,6 +13,9 @@
 @keyframes skeleton-appear { from { opacity: 0; } }
 @keyframes skeleton-pulse { 50% { opacity: 0.55; } }
 @media (prefers-reduced-motion: reduce) { .skeleton, .skeleton-text::before { animation: none; } }
+/* 关闭动画时只去掉淡入，仍延迟出现；interface.css 会用 !important 停掉全部动画，这里要盖过它 */
+html[data-reduced-motion=true] .skeleton-area { animation: skeleton-appear 1ms 150ms both !important; }
+@media (prefers-reduced-motion: reduce) { html .skeleton-area { animation: skeleton-appear 1ms 150ms both !important; } }
 
 .reader-skeleton { padding: 11px 36px 0; line-height: 1.85; }
 .reader-skeleton-section + .reader-skeleton-section { margin-top: 1.55em; padding-top: 1.45em; border-top: 1px solid var(--surface-hairline); }
